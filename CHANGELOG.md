@@ -2,6 +2,12 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Corregido
+
+- Academia ya no te trae de vuelta si cambias de sección mientras se abre.
+
 ## [1.1.0] - 2026-12-25
 
 ### Añadido

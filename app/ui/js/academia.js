@@ -30,7 +30,9 @@ const failed = (mine, e) =>
   put(mine, el('p', 'notice', String(e)), button('Conectar de nuevo', connect, 'solid'));
 
 VIEWS.academia = async () => {
-  const s = await invoke('session');
+  const mine = opening,
+    s = await invoke('session');
+  if (mine !== opening) return; // ya se fue a otra sección
   s ? agenda(false) : connect();
 };
 VIEWS.conectar = connect;
@@ -38,8 +40,10 @@ VIEWS.demo = () => agenda(true);
 VIEWS.asistencia = attendance;
 
 async function connect() {
-  const s = await invoke('session').catch(() => null),
-    mine = stage('Conectar Moodle', [button('Ver ejemplo', () => agenda(true))]);
+  const before = opening,
+    s = await invoke('session').catch(() => null);
+  if (before !== opening) return;
+  const mine = stage('Conectar Moodle', [button('Ver ejemplo', () => agenda(true))]);
   const f = el('form');
   f.id = 'connect';
   const field = (name, label, type, hint) => {
@@ -174,7 +178,8 @@ async function forget() {
     return;
   try {
     await invoke('forget');
-    connect();
+    if ($('academia').hidden) staged = 0;
+    else connect();
   } catch (e) {
     problem(e);
   }
@@ -207,7 +212,10 @@ function attended({ name, sessions, percent, url }) {
 }
 
 async function attendance() {
-  if (!(await invoke('session'))) return connect();
+  const before = opening,
+    s = await invoke('session');
+  if (before !== opening) return;
+  if (!s) return connect();
   const mine = stage('Asistencia', [button('Volver a tareas', () => agenda(false))]);
   try {
     const list = await invoke('attendance');
