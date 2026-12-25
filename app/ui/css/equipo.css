@@ -26,9 +26,9 @@
 }
 .gauge svg {
   position: absolute;
-  inset: 0 0 0 40%;
-  width: 60%;
-  height: 100%;
+  inset: 16px 18px auto 40%;
+  width: calc(60% - 18px);
+  height: calc(100% - 60px);
 }
 .gauge polyline {
   fill: none;
@@ -137,6 +137,13 @@
 }
 .tile.dir {
   background: color-mix(in oklab, var(--g6), var(--g3) calc(30% - var(--n) * 3%)) padding-box;
+}
+/* De noche los verdes de fondo son casi negros y el mapa no se distinguiría. */
+[data-theme='noche'] .tile.dir {
+  background: color-mix(in oklab, var(--deep), var(--soft) calc(42% - var(--n) * 3%)) padding-box;
+}
+[data-theme='noche'] .tile {
+  background: color-mix(in oklab, var(--deep), var(--soft) 8%) padding-box;
 }
 .tile b,
 .tile small {

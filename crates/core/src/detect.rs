@@ -80,6 +80,7 @@ pub fn detect(raw: &str) -> Thing {
             "atajo" if shortcut::parse(rest).is_some() => {
                 return shortcut::parse(rest).map(Shortcut::Set).map_or(Thing::Empty, Thing::Shortcut);
             }
+            "atajo" if !sentence => return Thing::Unknown(s.into(), Some("atajo m")),
             "estilo" if !sentence => {
                 return store::Style::parse(rest)
                     .map_or(Thing::Unknown(s.into(), Some("estilo cuaderno")), Thing::Style);
@@ -287,6 +288,7 @@ mod tests {
         assert_eq!(detect("aplicaciones"), Thing::Apps);
         assert_eq!(detect("atajo k"), Thing::Shortcut(Shortcut::Set('K')));
         assert_eq!(detect("estilo académico"), Thing::Style(store::Style::Academico));
+        assert_eq!(detect("atajo q"), Thing::Unknown("atajo q".into(), Some("atajo m")));
         assert_eq!(detect("atajo no"), Thing::Shortcut(Shortcut::Off));
         assert!(matches!(detect("tema océano"), Thing::Theme(_)) && matches!(detect("tema #7d9f88"), Thing::Theme(_)));
         assert!(!matches!(detect("abrir apuntes.md"), Thing::Launch(_)));

@@ -1,7 +1,7 @@
 'use strict';
 // Tema, estilo de lectura y atajo de teclado.
 
-const LETTERS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+const LETTERS = [...'ABCDFGHIJKLMNOPRSTUVWXYZ'];
 
 async function applyTheme(theme) {
   try {
