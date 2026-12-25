@@ -1,6 +1,6 @@
 //! Decide qué es lo que llega. Se ejecuta con cada tecla: rápido, sin red y sin efectos.
 
-use crate::{Thing, apps, calc, store};
+use crate::{Shortcut, Thing, apps, calc, shortcut, store};
 use std::path::{Path, PathBuf};
 
 const DOC_EXT: &[&str] = &[
@@ -22,6 +22,8 @@ const COMMANDS: &[&str] = &[
     "abrir",
     "equipo",
     "espacio",
+    "ajustes",
+    "atajo",
     "app",
     "actualizar",
     "ayuda",
@@ -49,6 +51,9 @@ pub fn detect(raw: &str) -> Thing {
         "limites" | "limits" | "cuota" | "uso" => return Thing::Limits,
         "equipo" | "sistema" | "pc" | "ram" | "cpu" | "memoria" | "procesador" => return Thing::Machine,
         "espacio" | "disco" | "almacenamiento" => return Thing::Space(None),
+        "ajustes" | "configuracion" | "temas" => return Thing::Settings,
+        "atajo" => return Thing::Shortcut(Shortcut::Show),
+        "atajo no" | "atajo quitar" => return Thing::Shortcut(Shortcut::Off),
         "apps" | "aplicaciones" | "favoritas" => return Thing::Apps,
         "notas" | "mis notas" => return Thing::Notes,
         "actualizar" | "update" => return Thing::Update,
@@ -70,8 +75,11 @@ pub fn detect(raw: &str) -> Thing {
             }
             "nota" | "note" => return Thing::Note(rest.into()),
             "espacio" | "disco" if is_local_dir(rest) => return Thing::Space(Some(absolute(rest.trim_matches('"')))),
+            "atajo" if shortcut::parse(rest).is_some() => {
+                return shortcut::parse(rest).map(Shortcut::Set).map_or(Thing::Empty, Thing::Shortcut);
+            }
             "tema" | "theme" if !sentence => {
-                if let Some(t) = store::Theme::parse(&plain(rest)) {
+                if let Some(t) = store::Theme::parse(rest) {
                     return Thing::Theme(t);
                 }
                 return Thing::Unknown(s.into(), Some("tema bosque"));
@@ -159,7 +167,7 @@ fn has_doc_ext(s: &str) -> bool {
 
 /// Con `#` vale #abc o #aabbcc. Sin `#` (PowerShell lo toma por comentario) hacen falta
 /// seis dígitos y al menos una letra, para no confundirlo con un número.
-fn color(low: &str) -> Option<(u8, u8, u8)> {
+pub(crate) fn color(low: &str) -> Option<(u8, u8, u8)> {
     let h = low.strip_prefix('#');
     let hex = h.unwrap_or(low);
     if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -271,6 +279,9 @@ mod tests {
         assert_eq!(detect("disco"), Thing::Space(None));
         assert_eq!(detect("RAM"), Thing::Machine);
         assert_eq!(detect("aplicaciones"), Thing::Apps);
+        assert_eq!(detect("atajo k"), Thing::Shortcut(Shortcut::Set('K')));
+        assert_eq!(detect("atajo no"), Thing::Shortcut(Shortcut::Off));
+        assert!(matches!(detect("tema océano"), Thing::Theme(_)) && matches!(detect("tema #7d9f88"), Thing::Theme(_)));
         assert!(!matches!(detect("abrir apuntes.md"), Thing::Launch(_)));
         assert!(!matches!(detect(r"abrir C:\nada\x"), Thing::Launch(_)));
         assert_eq!(matches!(detect("abrir zzqx"), Thing::Launch(a) if a.id.is_empty()), cfg!(windows));

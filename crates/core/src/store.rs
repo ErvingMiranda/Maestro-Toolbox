@@ -6,32 +6,48 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Bosque y Atardecer están dibujados a mano. Los demás se derivan de un solo color.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Theme {
     #[default]
     Bosque,
     Atardecer,
+    Color(u8, u8, u8),
 }
 
+/// Colores con nombre propio.
+const SEEDS: [(&str, Theme); 4] = [
+    ("océano", Theme::Color(0x5b, 0x8f, 0xa8)),
+    ("lavanda", Theme::Color(0x92, 0x88, 0xb8)),
+    ("café", Theme::Color(0xa5, 0x85, 0x69)),
+    ("noche", Theme::Color(0x56, 0x64, 0x86)),
+];
+
 impl Theme {
+    /// Con o sin tildes, o un color como #7d9f88.
     pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "bosque" => Some(Self::Bosque),
-            "atardecer" => Some(Self::Atardecer),
-            _ => None,
+        let s = crate::plain(s.trim());
+        let seed = || crate::detect::color(&s).map(|(r, g, b)| Self::Color(r, g, b));
+        Self::all().into_iter().find(|t| crate::plain(&t.name()) == s).or_else(seed)
+    }
+    pub fn name(self) -> String {
+        match self {
+            Self::Bosque => "bosque".into(),
+            Self::Atardecer => "atardecer".into(),
+            Self::Color(r, g, b) => match SEEDS.iter().find(|s| s.1 == self) {
+                Some((name, _)) => (*name).into(),
+                None => format!("#{r:02x}{g:02x}{b:02x}"),
+            },
         }
     }
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Bosque => "bosque",
-            Self::Atardecer => "atardecer",
-        }
+    pub fn all() -> [Self; 6] {
+        let [a, b, c, d] = SEEDS.map(|s| s.1);
+        [Self::Bosque, Self::Atardecer, a, b, c, d]
     }
-    pub fn other(self) -> Self {
-        match self {
-            Self::Bosque => Self::Atardecer,
-            Self::Atardecer => Self::Bosque,
-        }
+    /// El siguiente de la lista. Tras uno a medida se vuelve al primero.
+    pub fn next(self) -> Self {
+        let all = Self::all();
+        all.iter().position(|t| *t == self).map_or(Self::Bosque, |i| all[(i + 1) % all.len()])
     }
 }
 
@@ -65,10 +81,10 @@ pub(crate) fn write(name: &str, text: &str) -> Result<(), String> {
 }
 
 pub fn theme() -> Theme {
-    Theme::parse(read("tema.txt").trim()).unwrap_or_default()
+    Theme::parse(&read("tema.txt")).unwrap_or_default()
 }
 pub fn set_theme(t: Theme) -> Result<(), String> {
-    write("tema.txt", t.name())
+    write("tema.txt", &t.name())
 }
 
 /// Las notas más nuevas primero.
@@ -118,6 +134,23 @@ fn recuerda_notas_recientes_y_tema() {
     assert_eq!(theme(), Theme::Bosque);
     set_theme(Theme::Atardecer).unwrap();
     assert_eq!(theme(), Theme::Atardecer);
+    let custom = Theme::parse("#7D9F88").unwrap();
+    set_theme(custom).unwrap();
+    assert_eq!((theme(), custom.name().as_str(), custom.next()), (custom, "#7d9f88", Theme::Bosque));
+    for t in Theme::all() {
+        assert_eq!(Theme::parse(&t.name()), Some(t));
+    }
+    assert_eq!(Theme::parse("cafe"), Theme::parse("Café"));
+    assert_eq!(Theme::parse("nada"), None);
+    #[cfg(windows)]
+    {
+        use crate::shortcut::{get, set};
+        assert_eq!(get(), None);
+        set(Some('K')).unwrap();
+        assert_eq!(get(), Some('K'));
+        set(None).unwrap();
+        assert_eq!(get(), None);
+    }
     add_note("una\nnota  con ñ").unwrap();
     add_note("otra").unwrap();
     assert_eq!(notes(), ["otra", "una nota con ñ"]);

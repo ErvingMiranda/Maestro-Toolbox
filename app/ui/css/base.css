@@ -55,6 +55,30 @@
   --shade: 20, 0, 9;
   --glass: rgba(48, 7, 24, 0.68);
 }
+/* Cualquier otro tema: un color marca el tono y la intensidad se limita para que nada chille. */
+:root[data-theme]:not([data-theme='bosque'], [data-theme='atardecer']) {
+  --dim: 1;
+  --wine: oklch(from var(--seed) 0.25 min(c * 0.5, 0.03) h);
+  --deep: oklch(from var(--seed) 0.32 min(c * 0.6, 0.04) h);
+  --ink: oklch(from var(--seed) 0.96 min(c, 0.012) h);
+  --soft: oklch(from var(--seed) 0.89 min(c, 0.022) h);
+  --g1: oklch(from var(--seed) calc(0.79 * var(--dim)) min(c, 0.05) h);
+  --g2: oklch(from var(--seed) calc(0.67 * var(--dim)) min(c, 0.06) h);
+  --g3: oklch(from var(--seed) calc(0.92 * var(--dim)) min(c, 0.022) h);
+  --g4: oklch(from var(--seed) calc(0.84 * var(--dim)) min(c, 0.04) h);
+  --g5: oklch(from var(--seed) calc(0.58 * var(--dim)) min(c, 0.06) h);
+  --g6: oklch(from var(--seed) calc(0.45 * var(--dim)) min(c, 0.055) h);
+  --mut: oklch(from var(--seed) 0.47 min(c, 0.04) h);
+  --rule: oklch(from var(--seed) 0.88 min(c, 0.02) h);
+  --code: oklch(from var(--seed) 0.93 min(c, 0.015) h);
+  --paper: oklch(from var(--seed) 0.985 min(c, 0.006) h);
+  --link: oklch(from var(--seed) 0.44 min(c * 1.5, 0.09) h);
+  --shade: 10, 12, 16;
+  --glass: oklch(from var(--seed) 0.31 min(c * 0.6, 0.035) h / 0.72);
+}
+:root[data-theme][data-theme='noche'] {
+  --dim: 0.42;
+}
 * {
   box-sizing: border-box;
   min-width: 0;
@@ -195,9 +219,6 @@ nav button {
 nav button[aria-current] {
   color: var(--ink);
   background: rgba(255, 255, 255, 0.14);
-}
-#theme {
-  border: 1px solid var(--line);
 }
 #tray {
   display: flex;
