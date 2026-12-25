@@ -50,11 +50,11 @@ pub fn home() -> PathBuf {
         .join("maestro")
 }
 
-fn read(name: &str) -> String {
+pub(crate) fn read(name: &str) -> String {
     fs::read_to_string(home().join(name)).unwrap_or_default()
 }
 
-fn write(name: &str, text: &str) -> Result<(), String> {
+pub(crate) fn write(name: &str, text: &str) -> Result<(), String> {
     let dir = home();
     let fail = |e: std::io::Error| format!("No pude guardar en {}: {e}", dir.display());
     fs::create_dir_all(&dir).map_err(fail)?;

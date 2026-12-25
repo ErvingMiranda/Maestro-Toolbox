@@ -3,6 +3,7 @@
 
 pub mod academia;
 mod action;
+pub mod apps;
 pub mod calc;
 mod detect;
 pub mod limits;
@@ -17,6 +18,7 @@ pub mod when;
 
 pub use action::{RELEASES, describe, run};
 pub use detect::detect;
+use detect::plain;
 
 use std::path::{Path, PathBuf};
 
@@ -34,6 +36,9 @@ pub enum Thing {
     Connect,
     Limits,
     Notes,
+    Apps,
+    /// Abrir una aplicación. Sin `id`, hay que buscarla al ejecutar.
+    Launch(apps::App),
     Machine,
     /// Qué ocupa una carpeta. Sin ruta, el disco del sistema.
     Space(Option<PathBuf>),

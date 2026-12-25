@@ -239,7 +239,8 @@ nav button[aria-current] {
   font-size: 18px;
   min-height: 40px;
 }
-#q::placeholder {
+#q::placeholder,
+#apps-q::placeholder {
   color: var(--soft);
   opacity: 1;
 }
@@ -322,6 +323,7 @@ code {
   flex: 1;
   display: grid;
   grid-template-columns: 1fr 1fr;
+  align-content: start;
   gap: 28px;
   margin-top: 26px;
   overflow: auto;

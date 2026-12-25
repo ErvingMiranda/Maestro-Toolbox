@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="css/visor.css" />
     <link rel="stylesheet" href="css/vistas.css" />
     <link rel="stylesheet" href="css/equipo.css" />
+    <link rel="stylesheet" href="css/apps.css" />
   </head>
   <body>
     <svg class="defs" aria-hidden="true">
@@ -67,8 +68,9 @@
           <h1>Maestro</h1>
         </button>
         <nav aria-label="Secciones">
-          <button id="go-equipo">Equipo</button><button id="go-academia">Academia</button
-          ><button id="go-limits">Límites</button><button id="theme" title="Cambiar de tema"></button>
+          <button id="go-apps">Apps</button><button id="go-equipo">Equipo</button
+          ><button id="go-academia">Academia</button><button id="go-limits">Límites</button
+          ><button id="theme" title="Cambiar de tema"></button>
         </nav>
       </header>
       <form id="tray">
@@ -82,6 +84,7 @@
       </form>
       <div id="answer" aria-live="polite"></div>
       <section id="start" class="view">
+        <div id="favorites" aria-label="Favoritas"></div>
         <div>
           <h2>Recientes</h2>
           <div id="recents"></div>
@@ -97,6 +100,13 @@
           <div id="ac-tools"></div>
         </div>
         <div id="ac-body" class="scroll"></div>
+      </section>
+      <section id="apps" class="view" hidden>
+        <div class="bar">
+          <h2>Tus aplicaciones</h2>
+          <input id="apps-q" type="search" aria-label="Buscar entre tus aplicaciones" placeholder="Buscar" />
+        </div>
+        <div id="apps-body" class="scroll"></div>
       </section>
       <section id="equipo" class="view" hidden>
         <div class="bar">
@@ -135,6 +145,7 @@
     <script src="js/visor.js"></script>
     <script src="js/academia.js"></script>
     <script src="js/limites.js"></script>
+    <script src="js/apps.js"></script>
     <script src="js/equipo.js"></script>
     <script src="js/espacio.js"></script>
     <script src="js/app.js"></script>

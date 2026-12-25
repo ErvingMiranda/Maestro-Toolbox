@@ -1,6 +1,6 @@
 //! Decide qué es lo que llega. Se ejecuta con cada tecla: rápido, sin red y sin efectos.
 
-use crate::{Thing, calc, store};
+use crate::{Thing, apps, calc, store};
 use std::path::{Path, PathBuf};
 
 const DOC_EXT: &[&str] = &[
@@ -18,6 +18,8 @@ const COMMANDS: &[&str] = &[
     "asistencia",
     "conectar",
     "limites",
+    "apps",
+    "abrir",
     "equipo",
     "espacio",
     "app",
@@ -47,6 +49,7 @@ pub fn detect(raw: &str) -> Thing {
         "limites" | "limits" | "cuota" | "uso" => return Thing::Limits,
         "equipo" | "sistema" | "pc" | "ram" | "cpu" | "memoria" | "procesador" => return Thing::Machine,
         "espacio" | "disco" | "almacenamiento" => return Thing::Space(None),
+        "apps" | "aplicaciones" | "favoritas" => return Thing::Apps,
         "notas" | "mis notas" => return Thing::Notes,
         "actualizar" | "update" => return Thing::Update,
         "nota" | "note" => return Thing::Unknown(s.into(), Some("nota comprar pan")),
@@ -58,6 +61,10 @@ pub fn detect(raw: &str) -> Thing {
     let sentence = s.split_whitespace().count() >= 3;
     if !rest.is_empty() {
         match verb.as_str() {
+            "abrir" | "open" | "lanzar" if !has_doc_ext(rest) && !is_local_file(rest) && is_app(rest, sentence) => {
+                let new = || apps::App { id: String::new(), name: rest.into() };
+                return Thing::Launch(apps::best(rest, apps::known()).unwrap_or_else(new));
+            }
             "ver" | "view" | "abrir" | "open" if !sentence || has_doc_ext(rest) || is_local_file(rest) => {
                 return doc(rest);
             }
@@ -94,6 +101,9 @@ pub fn detect(raw: &str) -> Thing {
     if let Some(v) = calc::eval(s) {
         return Thing::Number(v);
     }
+    if let Some(a) = apps::exact(s) {
+        return Thing::Launch(a);
+    }
     if (!sentence || has_doc_ext(s))
         && let Some(c) = COMMANDS.iter().find(|c| close(&verb, c))
     {
@@ -110,6 +120,12 @@ pub fn detect(raw: &str) -> Thing {
         return Thing::Note(s.into());
     }
     Thing::Unknown(s.into(), None)
+}
+
+/// Una palabra o dos bastan para buscarla luego; una frase entera solo vale si ya se conoce.
+fn is_app(name: &str, sentence: bool) -> bool {
+    let path = name.contains(['/', '\\', '.', '"']);
+    apps::AVAILABLE && !path && (!sentence || apps::best(name, apps::known()).is_some())
 }
 
 fn doc(s: &str) -> Thing {
@@ -171,7 +187,7 @@ fn is_formula(s: &str) -> bool {
 }
 
 /// Minúsculas y sin tildes, para que «límites» y «limites» sean lo mismo.
-fn plain(s: &str) -> String {
+pub(crate) fn plain(s: &str) -> String {
     s.to_lowercase()
         .chars()
         .map(|c| match c {
@@ -254,5 +270,9 @@ mod tests {
         assert!(matches!(detect("espacio src"), Thing::Space(Some(_))));
         assert_eq!(detect("disco"), Thing::Space(None));
         assert_eq!(detect("RAM"), Thing::Machine);
+        assert_eq!(detect("aplicaciones"), Thing::Apps);
+        assert!(!matches!(detect("abrir apuntes.md"), Thing::Launch(_)));
+        assert!(!matches!(detect(r"abrir C:\nada\x"), Thing::Launch(_)));
+        assert_eq!(matches!(detect("abrir zzqx"), Thing::Launch(a) if a.id.is_empty()), cfg!(windows));
     }
 }

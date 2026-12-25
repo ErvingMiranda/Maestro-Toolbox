@@ -2,6 +2,7 @@
 
 use crate::{
     academia::{Agenda, Attendance, State, Task},
+    apps::App,
     limits::Report,
     machine::Machine,
     space::Folder,
@@ -95,6 +96,15 @@ pub fn size(bytes: u64) -> String {
 fn bar(part: u64, total: u64) -> String {
     let filled = (part * 10).checked_div(total).unwrap_or(0).min(10) as usize;
     "█".repeat(filled) + &"░".repeat(10 - filled)
+}
+
+pub fn apps(favorites: &[App], all: &[App]) -> String {
+    let names = |list: &[App]| list.iter().map(|a| format!("  {}", a.name)).collect::<Vec<_>>().join("\n");
+    let mut out = String::new();
+    if !favorites.is_empty() {
+        out = format!("Favoritas\n{}\n\n", names(favorites));
+    }
+    out + &format!("Todas\n{}\n\nPara abrir una: mst abrir nombre", names(all))
 }
 
 pub fn machine(m: &Machine) -> String {
