@@ -1,6 +1,6 @@
 ## Windows 10 y 11
 
-1. Abre la [última versión publicada](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest) y descarga el instalador, `Maestro_1.1.0_x64-setup.exe` (el número cambia con cada versión).
+1. Abre la [última versión publicada](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest) y descarga el instalador, `Maestro_1.1.1_x64-setup.exe` (el número cambia con cada versión).
 2. Ejecútalo. Se instala solo para tu usuario y no pide permisos de administrador.
 3. Si aparece el aviso azul de SmartScreen, lee la sección siguiente.
 4. Al terminar tendrás **Maestro** en el menú Inicio, y los comandos `mst` y `maestro` en el PATH.
@@ -18,13 +18,13 @@ El instalador no tiene firma de código, así que Windows puede decir que proteg
 Para ir un paso más allá, compara el archivo con `SHA256SUMS.txt`, publicado en la misma página:
 
 ```powershell
-Get-FileHash .\Maestro_1.1.0_x64-setup.exe
+Get-FileHash .\Maestro_1.1.1_x64-setup.exe
 ```
 
 Si usas [GitHub CLI](https://cli.github.com), esta orden comprueba que el archivo se construyó en GitHub a partir de este repositorio:
 
 ```powershell
-gh attestation verify .\Maestro_1.1.0_x64-setup.exe --repo ErvingMiranda/Maestro-Toolbox
+gh attestation verify .\Maestro_1.1.1_x64-setup.exe --repo ErvingMiranda/Maestro-Toolbox
 ```
 
 Y si prefieres no confiar en un instalador sin firmar, [compílalo tú](#compilar-desde-el-código).

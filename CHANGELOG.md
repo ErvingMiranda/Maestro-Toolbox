@@ -2,10 +2,11 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
-## [Sin publicar]
+## [1.1.1] - 2026-12-25
 
 ### Corregido
 
+- **Asistencia** explica sus colores al principio y avisa de que un 0% puede deberse a que el docente no puntúa la lista.
 - Academia ya no te trae de vuelta si cambias de sección mientras se abre.
 
 ## [1.1.0] - 2026-12-25
@@ -68,6 +69,7 @@ Primera versión en Rust. Sustituye al Maestro de PowerShell, archivado en [Maes
 - **Delegar** y la agenda clásica con token manual, en Academia.
 - LuaLaTeX, `latexmk` y la opción `--engine`.
 
-[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.0...HEAD
+[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/releases/tag/v1.0.0

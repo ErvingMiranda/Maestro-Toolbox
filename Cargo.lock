@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "maestro-app"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64 0.23.1",
  "maestro-core",
@@ -2467,7 +2467,7 @@ dependencies = [
 
 [[package]]
 name = "maestro-cli"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "maestro-core",
  "ratatui",
@@ -2475,7 +2475,7 @@ dependencies = [
 
 [[package]]
 name = "maestro-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "chrono",
  "keyring",
