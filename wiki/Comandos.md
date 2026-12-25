@@ -73,9 +73,10 @@ Los detalles están en [[Tu equipo|Equipo]] y [[Aplicaciones y atajo|Aplicacione
 | --- | --- |
 | `mst tareas` | Lo que tienes pendiente en Moodle |
 | `mst tareas demo` | Tareas inventadas, para probar sin cuenta |
-| `mst asistencia` | Resumen de sesiones por curso |
+| `mst asistencia` | Tu porcentaje y las sesiones registradas de cada curso |
 | `mst conectar` | Abre la ventana para iniciar sesión en Moodle |
 | `mst limites` | Cuánto te queda de Codex y Claude Code |
+| `mst conectar claude` | Deja que Maestro lea la cuota de Claude Code. `mst desconectar claude` lo deshace |
 
 Los detalles están en [[Academia|Academia]] y [[Límites|Limites]].
 

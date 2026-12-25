@@ -1,3 +1,7 @@
+### ¿Qué le puedo dar?
+
+Pulsa **?** en la ventana: hay una guía con ejemplos que puedes probar con un clic. En la terminal, `mst ayuda`.
+
 ### ¿Por qué hay dos comandos, `mst` y `maestro`?
 
 Son el mismo programa. `maestro` se recuerda y `mst` se escribe rápido.

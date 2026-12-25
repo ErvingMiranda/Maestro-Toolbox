@@ -15,7 +15,7 @@ La vista se actualiza cada dos segundos y deja de medir al salir. Maestro no cie
 
 ## Qué ocupa el disco
 
-Escribe `mst espacio` para medir el disco del sistema, o `mst espacio C:\Users` para una carpeta. En la ventana, pulsa un disco en **Equipo**.
+Escribe `mst espacio` para medir el disco del sistema, o `mst espacio C:\Users` para una carpeta. En la ventana, elige un disco en **Espacio** o en **Equipo**. Puedes ir a otra sección mientras mide: un punto en la pestaña late mientras trabaja y se queda fijo cuando termina.
 
 ![Mapa de una carpeta](https://raw.githubusercontent.com/ErvingMiranda/Maestro-Toolbox/main/docs/assets/espacio.png)
 
