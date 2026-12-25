@@ -66,17 +66,22 @@ const link = (text, url) => button(text, () => invoke('act', { text: url }).catc
 // Una sola vista a la vez. Cada archivo registra aquí las suyas.
 const VIEWS = { inicio: () => home() };
 const SECTIONS = {
+  start: 'go-start',
   apps: 'go-apps',
   equipo: 'go-equipo',
-  espacio: 'go-equipo',
+  espacio: 'go-espacio',
   academia: 'go-academia',
   limits: 'go-limits',
   settings: 'go-settings',
+  guide: 'go-guide',
 };
 let leave = null; // lo que la vista actual debe parar al salir
 let opening = 0; // al cambiar de vista, una lectura lenta ya no debe imponerse
 function view(id) {
   opening++;
+  // La respuesta es de la pantalla donde se dio, y la bandeja vive en Inicio.
+  if ($(id).hidden) $('answer').replaceChildren();
+  $('widgets').hidden = $('tray').hidden = id !== 'start';
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== id;
   $('win').classList.toggle('reading', id === 'reader');
   const button = SECTIONS[id];

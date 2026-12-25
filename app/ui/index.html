@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="css/visor.css" />
     <link rel="stylesheet" href="css/estilos.css" />
     <link rel="stylesheet" href="css/vistas.css" />
+    <link rel="stylesheet" href="css/inicio.css" />
     <link rel="stylesheet" href="css/equipo.css" />
     <link rel="stylesheet" href="css/apps.css" />
     <link rel="stylesheet" href="css/ajustes.css" />
@@ -70,18 +71,35 @@
           <h1>Maestro</h1>
         </button>
         <nav aria-label="Secciones">
-          <button id="go-apps">Apps</button><button id="go-equipo">Equipo</button
+          <button id="go-start">Inicio</button><button id="go-apps">Apps</button
+          ><button id="go-equipo">Equipo</button><button id="go-espacio">Espacio</button
           ><button id="go-academia">Academia</button><button id="go-limits">Límites</button
-          ><button id="go-settings">Ajustes</button>
+          ><button id="go-settings">Ajustes</button
+          ><button id="go-guide" aria-label="Guía: qué puede recibir Maestro" title="Guía">?</button>
         </nav>
       </header>
+      <div id="widgets">
+        <div id="clock">
+          <b id="time"></b>
+          <span id="date"></span>
+        </div>
+        <div id="playing" hidden>
+          <img id="cover" alt="" hidden />
+          <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
+          <div>
+            <small>Sonando ahora</small>
+            <b id="song"></b>
+            <span id="artist"></span>
+          </div>
+        </div>
+      </div>
       <form id="tray">
         <input
           id="q"
           autocomplete="off"
           spellcheck="false"
           aria-label="Escribe, pega o suelta cualquier cosa"
-          placeholder="Dame lo que sea"
+          placeholder="Escribe una cuenta, una nota, una app…"
         /><button type="button" id="pick" title="Ctrl+O">Archivo</button>
       </form>
       <div id="answer" aria-live="polite"></div>
@@ -132,6 +150,10 @@
         </div>
         <div id="limits-body" class="scroll" aria-live="polite"></div>
       </section>
+      <section id="guide" class="view" hidden>
+        <div class="bar"><h2 tabindex="-1">Qué puedes darle a Maestro</h2></div>
+        <div id="guide-body" class="scroll"></div>
+      </section>
       <section id="settings" class="view" hidden>
         <div class="bar"><h2 tabindex="-1">Ajustes</h2></div>
         <div id="settings-body" class="scroll"></div>
@@ -157,6 +179,7 @@
     <script src="js/equipo.js"></script>
     <script src="js/espacio.js"></script>
     <script src="js/ajustes.js"></script>
+    <script src="js/inicio.js"></script>
     <script src="js/app.js"></script>
   </body>
 </html>

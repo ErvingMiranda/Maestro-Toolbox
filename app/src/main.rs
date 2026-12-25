@@ -3,6 +3,7 @@
 
 mod academia;
 mod apps;
+mod home;
 mod machine;
 mod viewer;
 
@@ -218,6 +219,11 @@ fn main() {
             settings,
             set_shortcut,
             limits_read,
+            home::playing,
+            home::playing_cover,
+            home::guide_read,
+            home::claude_link,
+            home::claude_connect,
             apps::apps,
             apps::app_open,
             apps::app_favorite,
