@@ -57,6 +57,8 @@ pub struct Attendance {
     pub name: String,
     /// (registradas, programadas)
     pub sessions: Option<(u32, u32)>,
+    /// Asistencia sobre las sesiones registradas, de 0 a 100, si Moodle la publica.
+    pub percent: Option<u8>,
     pub url: Option<String>,
 }
 
