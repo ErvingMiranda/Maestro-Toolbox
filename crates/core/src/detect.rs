@@ -4,8 +4,8 @@ use crate::{Shortcut, Thing, apps, calc, shortcut, store};
 use std::path::{Path, PathBuf};
 
 const DOC_EXT: &[&str] = &[
-    "md", "markdown", "txt", "tex", "pdf", "html", "htm", "json", "csv", "log", "png", "jpg", "jpeg", "gif", "webp",
-    "svg", "docx", "xlsx", "pptx",
+    "md", "markdown", "txt", "tex", "pdf", "html", "htm", "json", "csv", "ipynb", "log", "png", "jpg", "jpeg", "gif",
+    "webp", "svg", "docx", "xlsx", "pptx",
 ];
 
 const COMMANDS: &[&str] = &[
@@ -14,6 +14,7 @@ const COMMANDS: &[&str] = &[
     "nota",
     "notas",
     "tema",
+    "estilo",
     "tareas",
     "asistencia",
     "conectar",
@@ -59,6 +60,7 @@ pub fn detect(raw: &str) -> Thing {
         "actualizar" | "update" => return Thing::Update,
         "nota" | "note" => return Thing::Unknown(s.into(), Some("nota comprar pan")),
         "ver" | "view" | "abrir" | "open" => return Thing::Unknown(s.into(), Some("ver apuntes.md")),
+        "estilo" => return Thing::Unknown(s.into(), Some("estilo cuaderno")),
         "tema" | "theme" => return Thing::Unknown(s.into(), Some("tema bosque")),
         _ => {}
     }
@@ -77,6 +79,10 @@ pub fn detect(raw: &str) -> Thing {
             "espacio" | "disco" if is_local_dir(rest) => return Thing::Space(Some(absolute(rest.trim_matches('"')))),
             "atajo" if shortcut::parse(rest).is_some() => {
                 return shortcut::parse(rest).map(Shortcut::Set).map_or(Thing::Empty, Thing::Shortcut);
+            }
+            "estilo" if !sentence => {
+                return store::Style::parse(rest)
+                    .map_or(Thing::Unknown(s.into(), Some("estilo cuaderno")), Thing::Style);
             }
             "tema" | "theme" if !sentence => {
                 if let Some(t) = store::Theme::parse(rest) {
@@ -280,6 +286,7 @@ mod tests {
         assert_eq!(detect("RAM"), Thing::Machine);
         assert_eq!(detect("aplicaciones"), Thing::Apps);
         assert_eq!(detect("atajo k"), Thing::Shortcut(Shortcut::Set('K')));
+        assert_eq!(detect("estilo académico"), Thing::Style(store::Style::Academico));
         assert_eq!(detect("atajo no"), Thing::Shortcut(Shortcut::Off));
         assert!(matches!(detect("tema océano"), Thing::Theme(_)) && matches!(detect("tema #7d9f88"), Thing::Theme(_)));
         assert!(!matches!(detect("abrir apuntes.md"), Thing::Launch(_)));

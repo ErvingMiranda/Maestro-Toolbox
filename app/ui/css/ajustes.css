@@ -15,6 +15,28 @@
   border: 1.5px solid transparent;
   cursor: pointer;
 }
+.style {
+  display: grid;
+  gap: 8px;
+  width: 128px;
+  padding: 10px;
+  border: 1.5px solid transparent;
+}
+.style:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.style[aria-pressed='true'] {
+  border-color: var(--ball);
+}
+.style i {
+  display: grid;
+  place-items: center;
+  height: 64px;
+  border-radius: 10px;
+  font: 26px var(--read, Figtree);
+  background: var(--paper);
+  color: var(--wine);
+}
 .theme:hover,
 .own:hover {
   background: rgba(255, 255, 255, 0.1);

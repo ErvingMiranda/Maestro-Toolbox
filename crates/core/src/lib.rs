@@ -6,6 +6,7 @@ mod action;
 pub mod apps;
 pub mod calc;
 mod detect;
+pub mod formats;
 pub mod limits;
 pub mod machine;
 pub mod markdown;
@@ -45,6 +46,7 @@ pub enum Thing {
     Space(Option<PathBuf>),
     Update,
     Theme(store::Theme),
+    Style(store::Style),
     Settings,
     Shortcut(Shortcut),
     Number(String),

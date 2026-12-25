@@ -51,6 +51,32 @@ impl Theme {
     }
 }
 
+/// Cómo se ven los documentos en la ventana.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Style {
+    #[default]
+    Maestro,
+    Academico,
+    Cuaderno,
+    Pizarra,
+}
+
+impl Style {
+    pub const ALL: [Self; 4] = [Self::Maestro, Self::Academico, Self::Cuaderno, Self::Pizarra];
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = crate::plain(s.trim());
+        Self::ALL.into_iter().find(|x| crate::plain(x.name()) == s)
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Maestro => "maestro",
+            Self::Academico => "académico",
+            Self::Cuaderno => "cuaderno",
+            Self::Pizarra => "pizarra",
+        }
+    }
+}
+
 /// MAESTRO_HOME manda; si no, la carpeta de configuración del sistema.
 pub fn home() -> PathBuf {
     let var = |k| env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -85,6 +111,13 @@ pub fn theme() -> Theme {
 }
 pub fn set_theme(t: Theme) -> Result<(), String> {
     write("tema.txt", &t.name())
+}
+
+pub fn style() -> Style {
+    Style::parse(&read("estilo.txt")).unwrap_or_default()
+}
+pub fn set_style(s: Style) -> Result<(), String> {
+    write("estilo.txt", s.name())
 }
 
 /// Las notas más nuevas primero.
@@ -142,6 +175,8 @@ fn recuerda_notas_recientes_y_tema() {
     }
     assert_eq!(Theme::parse("cafe"), Theme::parse("Café"));
     assert_eq!(Theme::parse("nada"), None);
+    set_style(Style::Academico).unwrap();
+    assert_eq!((style(), Style::parse("ACADEMICO")), (Style::Academico, Some(Style::Academico)));
     #[cfg(windows)]
     {
         use crate::shortcut::{get, set};

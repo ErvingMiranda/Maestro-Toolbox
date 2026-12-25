@@ -10,6 +10,7 @@ Estos archivos están en `app/ui/vendor` y viajan dentro de la aplicación. El �
 | --- | --- | --- | --- |
 | [KaTeX](https://katex.org), con sus fuentes | 0.16.47 | MIT | [LICENSE](app/ui/vendor/katex/LICENSE) |
 | [Mermaid](https://mermaid.js.org) | 12.4.1 | MIT | [LICENSE](app/ui/vendor/mermaid/LICENSE), [avisos](app/ui/vendor/mermaid/THIRD_PARTY_NOTICES) |
+| [highlight.js](https://highlightjs.org) | 11.13.0 | BSD-3-Clause | [LICENSE](app/ui/vendor/highlight/LICENSE) |
 | [Figtree](https://github.com/erikdkennedy/figtree) | Fontsource 5.3.1 | OFL-1.1 | [Licencia](app/ui/vendor/fonts/figtree-LICENSE.txt) |
 | [Gabarito](https://github.com/naipefoundry/gabarito) | Fontsource 5.3.1 | OFL-1.1 | [Licencia](app/ui/vendor/fonts/gabarito-LICENSE.txt) |
 
@@ -31,6 +32,11 @@ Las que Maestro usa directamente:
 | [chrono](https://crates.io/crates/chrono) | Fechas | MIT o Apache-2.0 |
 | [regex](https://crates.io/crates/regex) | Búsqueda en texto | MIT o Apache-2.0 |
 | [sha2](https://crates.io/crates/sha2) | Resúmenes SHA-256 | MIT o Apache-2.0 |
+| [sysinfo](https://crates.io/crates/sysinfo) | Procesador, memoria y discos | MIT |
+| [rayon](https://crates.io/crates/rayon) | Medir carpetas en paralelo | MIT o Apache-2.0 |
+| [trash](https://crates.io/crates/trash) | Papelera | MIT |
+| [windows](https://crates.io/crates/windows) | Aplicaciones y accesos directos en Windows | MIT o Apache-2.0 |
+| [tauri-plugin-single-instance](https://crates.io/crates/tauri-plugin-single-instance) | Una sola ventana | Apache-2.0 o MIT |
 | [base64](https://crates.io/crates/base64) | Imágenes incrustadas | MIT o Apache-2.0 |
 
 Entre las que llegan a través de ellas, estas no se ofrecen bajo la licencia MIT, o piden algo más. La tabla corresponde a la versión de Windows:

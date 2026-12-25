@@ -1,0 +1,203 @@
+/* Estilos de lectura, resaltado de código e impresión. */
+
+/* Académico: papel blanco, letra con remates y texto justificado, como un artículo. */
+[data-style='académico'] #doc,
+.style[data-name='académico'] i {
+  --read: 'Latin Modern Roman', 'CMU Serif', Cambria, Georgia, 'Times New Roman', serif;
+  --paper: #fffefb;
+  --wine: #1c1b19;
+  --code: #f3f1ea;
+  --rule: #cfcabd;
+}
+[data-style='académico'] #doc {
+  font-family: var(--read);
+  font-size: 18px;
+  line-height: 1.55;
+  padding-inline: max(24px, calc(50% - 330px));
+  counter-reset: section;
+}
+[data-style='académico'] #doc :is(h1, h2, h3, h4) {
+  font-family: inherit;
+}
+[data-style='académico'] #doc h1 {
+  text-align: center;
+  font-weight: 400;
+  font-size: 32px;
+  margin-bottom: 1.1em;
+}
+[data-style='académico'] #doc :is(p, li) {
+  text-align: justify;
+  hyphens: auto;
+}
+[data-style='académico'] #doc table {
+  display: table;
+  margin: 1.2em auto;
+  border-block: 1.5px solid var(--wine);
+}
+[data-style='académico'] #doc :is(th, td) {
+  border: 0;
+}
+[data-style='académico'] #doc tr:first-child :is(th) {
+  border-bottom: 1px solid var(--wine);
+}
+
+/* Cuaderno: letra a mano sobre renglones. Todo mide un múltiplo del renglón para no salirse. */
+[data-style='cuaderno'] #doc,
+.style[data-name='cuaderno'] i {
+  --read: 'Segoe Print', 'Bradley Hand', 'Comic Neue', 'Patrick Hand', cursive;
+  --paper: #fdfbf3;
+  --wine: #27364f;
+  --code: rgba(39, 54, 79, 0.08);
+  --lines: #c9d8e6;
+}
+[data-style='cuaderno'] #doc {
+  --row: 34px;
+  font-family: var(--read);
+  font-size: 17px;
+  line-height: var(--row);
+  background:
+    linear-gradient(90deg, transparent 46px, #e3a3a0 46px 47.5px, transparent 47.5px) local,
+    repeating-linear-gradient(
+        transparent 0 calc(var(--row) - 1px),
+        var(--lines) calc(var(--row) - 1px) var(--row)
+      )
+      local,
+    var(--paper);
+  padding-block: var(--row);
+  padding-left: max(70px, calc(50% - 360px));
+}
+[data-style='cuaderno'] #doc :is(h1, h2, h3, h4) {
+  font-family: inherit;
+  line-height: var(--row);
+  margin: var(--row) 0 0;
+}
+[data-style='cuaderno'] #doc > :first-child {
+  margin-top: 0;
+}
+[data-style='cuaderno'] #doc h1 {
+  font-size: 27px;
+}
+[data-style='cuaderno'] #doc h2 {
+  font-size: 22px;
+}
+[data-style='cuaderno'] #doc :is(p, ul, ol) {
+  margin: 0 0 var(--row);
+}
+
+/* Pizarra: fondo oscuro para leer de noche. */
+[data-style='pizarra'] #doc,
+.style[data-name='pizarra'] i {
+  --paper: #232b29;
+  --wine: #eceae0;
+  --code: #303a37;
+  --rule: #4b5753;
+  --quote: #34403c;
+  --link: #a9cdb9;
+  --g5: #8fb3a0;
+  --g6: #a9c2b4;
+  --hl-word: #e0b98f;
+  --hl-text: #b4cf9d;
+  --hl-number: #d9a8c0;
+  --hl-name: #9fc3dc;
+  --hl-quiet: #98a59f;
+}
+[data-style='pizarra'] #doc {
+  color-scheme: dark;
+}
+[data-style='pizarra'] #doc :is(h1, h2) {
+  color: #f0dfb4;
+}
+
+/* Código */
+#doc .hljs-comment,
+#doc .hljs-quote,
+#doc .hljs-meta {
+  color: var(--hl-quiet, #66736b);
+}
+#doc :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-tag, .hljs-name) {
+  color: var(--hl-word, #8a4b1f);
+}
+#doc :is(.hljs-string, .hljs-regexp, .hljs-addition) {
+  color: var(--hl-text, #3b6b2f);
+}
+#doc :is(.hljs-number, .hljs-symbol, .hljs-variable, .hljs-template-variable, .hljs-deletion) {
+  color: var(--hl-number, #87375c);
+}
+#doc :is(.hljs-title, .hljs-attr, .hljs-attribute, .hljs-type, .hljs-built_in, .hljs-section) {
+  color: var(--hl-name, #245c80);
+}
+#doc .output {
+  background: none;
+  border-left: 3px solid var(--rule);
+  border-radius: 0;
+  margin-top: -8px;
+}
+
+/* En papel queda solo el documento, sobre blanco. */
+@media print {
+  @page {
+    margin: 18mm;
+    background: #fff;
+  }
+  :root {
+    color-scheme: light !important; /* con el oscuro, los márgenes salen negros */
+  }
+  html,
+  body {
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+  .scene,
+  header,
+  #tray,
+  #answer,
+  #reader > .bar {
+    display: none !important;
+  }
+  main#win,
+  #reader {
+    display: block;
+    position: static;
+    inset: auto;
+    max-width: none;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    backdrop-filter: none !important;
+  }
+  #reader > #doc {
+    --paper: #fff;
+    overflow: visible;
+    padding: 0;
+    background: #fff;
+    border-radius: 0;
+  }
+  [data-style='pizarra'] #reader > #doc {
+    --wine: #1c1b19;
+    --code: #f1f1ee;
+    --quote: #f1f1ee;
+    --rule: #ccc;
+    --link: #1f6448;
+    --hl-word: #8a4b1f;
+    --hl-text: #3b6b2f;
+    --hl-number: #87375c;
+    --hl-name: #245c80;
+    --hl-quiet: #66736b;
+    color-scheme: light;
+  }
+  [data-style='pizarra'] #doc :is(h1, h2) {
+    color: inherit;
+  }
+  #doc :is(pre, table, img, .mermaid, blockquote) {
+    break-inside: avoid;
+  }
+  #doc pre {
+    white-space: pre-wrap;
+  }
+  #doc :is(h1, h2, h3) {
+    break-after: avoid;
+  }
+}

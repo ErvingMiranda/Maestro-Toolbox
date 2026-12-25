@@ -9,7 +9,7 @@ use std::{
 /// Lo que la ventana de Maestro sabe mostrar.
 const VIEWABLE: &[&str] = &[
     "md", "markdown", "txt", "json", "csv", "log", "tex", "pdf", "html", "htm", "png", "jpg", "jpeg", "gif", "webp",
-    "svg",
+    "svg", "ipynb",
 ];
 /// Documentos que se delegan a la aplicación del sistema. Nada ejecutable.
 const EXTERNAL: &[&str] = &["docx", "xlsx", "pptx"];
@@ -19,7 +19,8 @@ pub fn ext(p: &Path) -> String {
 }
 
 pub fn viewable(p: &Path) -> bool {
-    VIEWABLE.contains(&ext(p).as_str())
+    let e = ext(p);
+    VIEWABLE.contains(&e.as_str()) || crate::formats::language(&e).is_some()
 }
 
 /// `arg` es un documento o una vista, como `--academia`.
