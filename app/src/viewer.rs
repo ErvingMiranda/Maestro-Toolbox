@@ -18,7 +18,7 @@ const MAX_PDF: u64 = 200 << 20;
 pub struct View {
     path: String,
     name: String,
-    /// `doc` trae HTML ya limpio; `pdf` y `page` van en el marco; `tex` es la fuente, aún sin compilar.
+    /// `doc` trae HTML ya limpio; `pdf` y `page` van en el marco; `tex` es la fuente, aún sin compilar; `folder`, una carpeta para medir.
     kind: &'static str,
     html: String,
     stamp: String,
@@ -32,6 +32,10 @@ pub struct Framed(Mutex<Option<PathBuf>>);
 #[tauri::command(async)]
 pub fn read(window: WebviewWindow, framed: Shared<Framed>, path: String) -> Result<Option<View>, String> {
     let p = PathBuf::from(&path);
+    if p.is_dir() {
+        let view = View { path, name: file_name(&p), kind: "folder", html: String::new(), stamp: String::new() };
+        return Ok(Some(view));
+    }
     if !p.is_file() {
         return Err(format!("No encuentro {path}"));
     }

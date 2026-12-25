@@ -53,10 +53,10 @@ async function go() {
   const a = answer;
   if (!a?.action) return;
   try {
-    if (a.path) return await open(a.path);
+    if (a.path && !a.view) return await open(a.path);
     if (a.view) {
       clear();
-      return VIEWS[a.view]();
+      return VIEWS[a.view](a.path);
     }
     if (a.action === 'Copiar') {
       await navigator.clipboard.writeText(a.body);

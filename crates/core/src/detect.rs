@@ -18,6 +18,8 @@ const COMMANDS: &[&str] = &[
     "asistencia",
     "conectar",
     "limites",
+    "equipo",
+    "espacio",
     "app",
     "actualizar",
     "ayuda",
@@ -43,6 +45,8 @@ pub fn detect(raw: &str) -> Thing {
         "asistencia" => return Thing::Attendance,
         "conectar" | "conectar moodle" => return Thing::Connect,
         "limites" | "limits" | "cuota" | "uso" => return Thing::Limits,
+        "equipo" | "sistema" | "pc" | "ram" | "cpu" | "memoria" | "procesador" => return Thing::Machine,
+        "espacio" | "disco" | "almacenamiento" => return Thing::Space(None),
         "notas" | "mis notas" => return Thing::Notes,
         "actualizar" | "update" => return Thing::Update,
         "nota" | "note" => return Thing::Unknown(s.into(), Some("nota comprar pan")),
@@ -58,6 +62,7 @@ pub fn detect(raw: &str) -> Thing {
                 return doc(rest);
             }
             "nota" | "note" => return Thing::Note(rest.into()),
+            "espacio" | "disco" if is_local_dir(rest) => return Thing::Space(Some(absolute(rest.trim_matches('"')))),
             "tema" | "theme" if !sentence => {
                 if let Some(t) = store::Theme::parse(&plain(rest)) {
                     return Thing::Theme(t);
@@ -70,6 +75,9 @@ pub fn detect(raw: &str) -> Thing {
 
     if is_local_file(s) {
         return Thing::Doc(absolute(s));
+    }
+    if is_local_dir(s) {
+        return Thing::Space(Some(absolute(s.trim_matches('"'))));
     }
     if let Some((r, g, b)) = color(&low) {
         return Thing::Color(r, g, b);
@@ -118,6 +126,11 @@ fn is_network(s: &str) -> bool {
 
 fn is_local_file(s: &str) -> bool {
     !is_network(s) && Path::new(s).is_file()
+}
+
+fn is_local_dir(s: &str) -> bool {
+    let s = s.trim_matches('"');
+    !is_network(s) && Path::new(s).is_dir()
 }
 
 fn absolute(s: &str) -> PathBuf {
@@ -237,5 +250,9 @@ mod tests {
         assert!(matches!(detect("Cargo.toml"), Thing::Doc(p) if p.is_absolute()));
         assert!(matches!(detect("ver Cargo.toml"), Thing::Doc(_)));
         assert!(matches!(detect("ver nada.md"), Thing::MissingDoc(_)));
+        assert!(matches!(detect("src"), Thing::Space(Some(p)) if p.is_absolute()));
+        assert!(matches!(detect("espacio src"), Thing::Space(Some(_))));
+        assert_eq!(detect("disco"), Thing::Space(None));
+        assert_eq!(detect("RAM"), Thing::Machine);
     }
 }
