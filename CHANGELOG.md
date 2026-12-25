@@ -2,7 +2,7 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
-## [Sin publicar]
+## [1.2.0] - 2026-12-25
 
 ### Añadido
 
@@ -80,7 +80,8 @@ Primera versión en Rust.
 - **Delegar** y la agenda clásica con token manual, en Academia.
 - LuaLaTeX, `latexmk` y la opción `--engine`.
 
-[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.1...HEAD
+[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/releases/tag/v1.0.0
