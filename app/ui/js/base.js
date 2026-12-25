@@ -1,0 +1,125 @@
+// Lo que comparten todas las vistas: crear elementos, avisar, preguntar y cambiar de pantalla.
+'use strict';
+const { invoke, convertFileSrc } = window.__TAURI__.core,
+  { listen } = window.__TAURI__.event;
+const $ = id => document.getElementById(id);
+let current = null,
+  answer = null,
+  turn = 0;
+
+// Todo el texto entra con textContent. El único HTML es el que ya limpió el núcleo.
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+const math = (node, tex, displayMode) => katex.render(tex, node, { displayMode, throwOnError: false });
+const bounce = () => {
+  const l = $('logo');
+  l.classList.remove('drop');
+  void l.getBoundingClientRect();
+  l.classList.add('drop');
+};
+
+function card(title, body, action, kind) {
+  const c = el('div', 'card'),
+    d = el('div');
+  if (!$('answer').firstChild) c.classList.add('new');
+  d.append(el('small', '', title));
+  const b = el(
+    kind === 'code' ? 'pre' : 'p',
+    kind === 'big' || kind === 'color' ? 'big' : kind === 'formula' ? 'math' : '',
+    body,
+  );
+  if (kind === 'formula') math(b, body, false);
+  if (kind === 'color') {
+    const s = el('span', 'swatch');
+    s.style.background = body;
+    b.prepend(s);
+  }
+  d.append(b);
+  c.append(d);
+  if (action) {
+    const k = el('button', '', action);
+    k.type = 'button';
+    k.onclick = go;
+    c.append(k);
+  }
+  $('answer').replaceChildren(c);
+}
+const problem = e => {
+  answer = null;
+  card('No se pudo', String(e));
+};
+
+const button = (text, onclick, cls) => {
+  const b = el('button', cls, text);
+  b.type = 'button';
+  b.onclick = onclick;
+  return b;
+};
+
+const link = (text, url) => button(text, () => invoke('act', { text: url }).catch(problem));
+
+// Una sola vista a la vez. Cada archivo registra aquí las suyas.
+const VIEWS = { inicio: () => home() };
+let opening = 0; // al cambiar de vista, una lectura lenta ya no debe imponerse
+function view(id) {
+  opening++;
+  for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== id;
+  $('win').classList.toggle('reading', id === 'reader');
+  for (const [b, v] of [
+    ['go-academia', 'academia'],
+    ['go-limits', 'limits'],
+  ])
+    v === id ? $(b).setAttribute('aria-current', 'page') : $(b).removeAttribute('aria-current');
+  if (id !== 'reader') current = null;
+}
+
+function ask(title, body, yes, agree) {
+  const d = $('ask'),
+    ok = $('ask-yes');
+  $('ask-title').textContent = title;
+  $('ask-body').replaceChildren(...body);
+  ok.textContent = yes;
+  ok.disabled = !!agree;
+  if (agree) agree.onchange = () => (ok.disabled = !agree.checked);
+  d.returnValue = '';
+  d.showModal();
+  return new Promise(done =>
+    d.addEventListener('close', () => done(d.returnValue === 'yes'), { once: true }),
+  );
+}
+
+const DAY = 864e5;
+function when(ts) {
+  if (!ts) return 'Sin fecha';
+  const d = new Date(ts * 1e3),
+    midnight = x => new Date(x).setHours(0, 0, 0, 0),
+    days = Math.round((midnight(d) - midnight(Date.now())) / DAY);
+  const hour = d.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const day =
+    days === -1
+      ? 'Ayer'
+      : days === 0
+        ? 'Hoy'
+        : days === 1
+          ? 'Mañana'
+          : days > 1 && days < 7
+            ? d.toLocaleDateString('es', { weekday: 'long' }).replace(/^./, c => c.toUpperCase())
+            : d.toLocaleDateString('es', {
+                day: 'numeric',
+                month: 'short',
+                year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+              });
+  return `${day} ${hour}`;
+}
+const size = n =>
+  n == null
+    ? ''
+    : n < 1024
+      ? `${n} B`
+      : n < 1048576
+        ? `${Math.round(n / 1024)} KB`
+        : `${(n / 1048576).toFixed(1).replace('.', ',')} MB`;

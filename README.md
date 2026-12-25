@@ -108,11 +108,11 @@ flowchart LR
         tui["TUI<br/>tui.rs"]
     end
     subgraph app["app"]
-        ui["Vista<br/>ui/app.js<br/>ui/academia.js"]
-        tauri["Tauri<br/>src/main.rs"]
+        ui["Vista<br/>ui/js y ui/css"]
+        tauri["Tauri<br/>src"]
     end
     subgraph core["crates/core"]
-        lib["lib.rs<br/>detect, describe, run"]
+        lib["detect.rs<br/>action.rs"]
         cosas["calc, markdown, tex<br/>academia, limits"]
         base["store, system<br/>say, when"]
     end
@@ -132,7 +132,7 @@ flowchart LR
     style core fill:none,stroke:#7d9f88
 ```
 
-Para lo que no pasa por la bandeja, como mostrar un documento o entregar una tarea, `src/main.rs` llama directo al módulo que toca.
+Para lo que no pasa por la bandeja, como mostrar un documento o entregar una tarea, la ventana llama directo al módulo que toca.
 
 Para compilarlo necesitas Rust 1.101 o posterior y, para la ventana, las [dependencias de Tauri](https://v2.tauri.app/start/prerequisites/):
 
