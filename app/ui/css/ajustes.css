@@ -1,0 +1,70 @@
+/* Ajustes. */
+.themes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.theme,
+.own {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: 104px;
+  padding: 12px 8px 10px;
+  border-radius: 16px;
+  border: 1.5px solid transparent;
+  cursor: pointer;
+}
+.theme:hover,
+.own:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.theme i,
+.own input {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  background: linear-gradient(
+    150deg,
+    oklch(from var(--dot) 0.85 min(c, 0.04) h),
+    oklch(from var(--dot) 0.45 min(c, 0.055) h)
+  );
+}
+.theme[data-name='bosque'] i {
+  background: linear-gradient(150deg, #c0d2bb, #3b5f4e);
+}
+.theme[data-name='atardecer'] i {
+  background: linear-gradient(150deg, #ff9a78, #8e1230);
+}
+.theme[data-name='noche'] i {
+  background: linear-gradient(150deg, #56647f, #1c2130);
+}
+.own input {
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+}
+.own input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.own input::-webkit-color-swatch {
+  border: 0;
+}
+.theme[aria-pressed='true'],
+.own.on {
+  border-color: var(--ball);
+}
+.shortcut {
+  align-items: center;
+  margin-top: 4px;
+}
+select {
+  min-height: 44px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--deep);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 8px 14px;
+}

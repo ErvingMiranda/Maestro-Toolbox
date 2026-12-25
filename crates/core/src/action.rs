@@ -1,6 +1,6 @@
 //! Qué se muestra de cada cosa y qué se hace con ella.
 
-use crate::{Thing, academia, apps, file_name, limits, machine, say, space, store, system, when};
+use crate::{Shortcut, Thing, academia, apps, file_name, limits, machine, say, shortcut, space, store, system, when};
 
 /// Lo que la interfaz muestra antes de actuar: título corto y contenido.
 pub fn describe(t: &Thing) -> (&'static str, String) {
@@ -23,7 +23,11 @@ pub fn describe(t: &Thing) -> (&'static str, String) {
         Thing::Space(None) => ("Espacio en disco", "Enter para medir qué lo ocupa.".into()),
         Thing::Space(Some(p)) => ("Una carpeta", format!("Enter para medir qué ocupa {}", p.display())),
         Thing::Update => ("Actualizar", "Enter para ver la última versión.".into()),
-        Thing::Theme(t) => ("Un tema", t.name().into()),
+        Thing::Theme(t) => ("Un tema", t.name()),
+        Thing::Settings => ("Ajustes", "Enter para cambiar el tema o el atajo.".into()),
+        Thing::Shortcut(Shortcut::Show) => ("El atajo de teclado", "Enter para ver cuál es.".into()),
+        Thing::Shortcut(Shortcut::Set(k)) => ("El atajo de teclado", shortcut::name(*k)),
+        Thing::Shortcut(Shortcut::Off) => ("El atajo de teclado", "Enter para quitarlo.".into()),
         Thing::Number(v) => ("Una cuenta", v.clone()),
         Thing::Color(r, g, b) => ("Un color", format!("rgb({r}, {g}, {b})")),
         Thing::Json(j) => ("JSON válido", j.clone()),
@@ -54,6 +58,15 @@ pub fn run(t: &Thing) -> Result<String, String> {
         }
         Thing::Link(u) => system::open_url(u).map(|_| format!("Abriendo {u}")),
         Thing::Theme(t) => store::set_theme(*t).map(|_| format!("Tema {}", t.name())),
+        Thing::Settings => system::open_window(Some("--ajustes".as_ref())).map(|_| "Abriendo Ajustes".into()),
+        Thing::Shortcut(Shortcut::Show) => Ok(match shortcut::get() {
+            Some(k) => format!("{} abre Maestro.", shortcut::name(k)),
+            None => "No hay atajo. Para ponerlo: mst atajo m".into(),
+        }),
+        Thing::Shortcut(Shortcut::Set(k)) => {
+            shortcut::set(Some(*k)).map(|_| format!("{} abrirá Maestro.", shortcut::name(*k)))
+        }
+        Thing::Shortcut(Shortcut::Off) => shortcut::set(None).map(|_| "Atajo quitado.".into()),
         Thing::Note(n) => store::add_note(n).map(|_| format!("Nota guardada: {n}")),
         Thing::Empty
         | Thing::Help

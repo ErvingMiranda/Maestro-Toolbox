@@ -70,6 +70,7 @@ const SECTIONS = {
   espacio: 'go-equipo',
   academia: 'go-academia',
   limits: 'go-limits',
+  settings: 'go-settings',
 };
 let leave = null; // lo que la vista actual debe parar al salir
 let opening = 0; // al cambiar de vista, una lectura lenta ya no debe imponerse

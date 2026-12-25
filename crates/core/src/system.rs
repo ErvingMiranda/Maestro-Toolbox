@@ -64,6 +64,22 @@ pub fn reveal(p: &Path) -> Result<(), String> {
     open_default(p.parent().unwrap_or(p).as_os_str())
 }
 
+/// COM pide preparar cada hilo; uno propio evita chocar con el de la ventana.
+#[cfg(windows)]
+pub(crate) fn com<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    let run = move || {
+        // SAFETY: se inicia y se cierra en el mismo hilo, y `work` no conserva nada de COM.
+        let ready = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        let out = work();
+        if ready {
+            unsafe { CoUninitialize() };
+        }
+        out
+    };
+    std::thread::spawn(run).join().ok()
+}
+
 fn open_default(target: &OsStr) -> Result<(), String> {
     if cfg!(windows) {
         spawn(OsStr::new("rundll32.exe"), &[OsStr::new("url.dll,FileProtocolHandler"), target])
