@@ -1,36 +1,124 @@
-<!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8"><title>Maestro</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="style.css"></head><body>
-<svg class="defs" aria-hidden="true"><defs>
-<filter id="lens" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%"><feImage id="map" result="map" x="0" y="0" preserveAspectRatio="none"/><feGaussianBlur in="SourceGraphic" stdDeviation="5" result="s"/><feDisplacementMap in="s" in2="map" scale="90" xChannelSelector="R" yChannelSelector="B"/></filter>
-<linearGradient id="a" x2="0" y2="1"><stop class="g1"/><stop offset="1" class="g2"/></linearGradient><linearGradient id="c" x2="1" y2="1"><stop class="g3"/><stop offset="1" class="g4"/></linearGradient><linearGradient id="d" x2="0" y2="1"><stop class="g5"/><stop offset="1" class="g6"/></linearGradient>
-</defs></svg>
-<svg class="scene" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-<rect width="1200" height="800" fill="url(#a)"/>
-<path d="M-50 560C200 180 520 60 1250 -60V-100H-50Z" fill="url(#c)"/>
-<path d="M-50 700C260 300 640 420 860 250S1130 40 1250 60V850H-50Z" fill="url(#d)"/>
-<path class="deep" d="M-50 820C300 520 620 690 880 480S1160 330 1250 340V850H-50Z"/>
-<path class="wine" d="M300 850C560 700 800 800 980 650S1180 560 1250 570V850Z"/>
-<circle class="sun" cx="1010" cy="150" r="74"/>
-</svg>
-<!-- El orden importa: un documento puede traer sus propios id, y getElementById devuelve el primero. Por eso #doc va el último. -->
-<dialog id="ask" aria-labelledby="ask-title"><form method="dialog"><h2 id="ask-title"></h2><div id="ask-body"></div><div class="row"><button value="no">Cancelar</button><button id="ask-yes" value="yes" class="solid"></button></div></form></dialog>
-<main id="win">
-<header>
-<button id="home" aria-label="Maestro, ir al inicio"><svg id="logo" viewBox="0 0 64 64" width="38" height="38" aria-hidden="true"><path d="M9 52V29a11 11 0 0 1 22 0v23M31 29a11 11 0 0 1 22 0v7" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><circle class="ball" cx="53" cy="51" r="6"/></svg><h1>Maestro</h1></button>
-<nav aria-label="Secciones"><button id="go-academia">Academia</button><button id="go-limits">Límites</button><button id="theme" title="Cambiar de tema"></button></nav>
-</header>
-<form id="tray"><input id="q" autocomplete="off" spellcheck="false" aria-label="Escribe, pega o suelta cualquier cosa" placeholder="Dame lo que sea"><button type="button" id="pick" title="Ctrl+O">Archivo</button></form>
-<div id="answer" aria-live="polite"></div>
-<section id="start" class="view">
-<div><h2>Recientes</h2><div id="recents"></div></div>
-<div><h2>Notas</h2><ul id="notes"></ul></div>
-</section>
-<section id="academia" class="view" hidden><div class="bar"><h2 id="ac-title" tabindex="-1">Academia</h2><div id="ac-tools"></div></div><div id="ac-body" class="scroll"></div></section>
-<section id="limits" class="view" hidden><div class="bar"><h2 tabindex="-1">Límites de uso</h2><button id="limits-again">Actualizar</button></div><div id="limits-body" class="scroll" aria-live="polite"></div></section>
-<section id="reader" class="view" hidden><div class="bar"><h2 id="name"></h2><span id="hint">Se actualiza al guardar</span><button id="compile" hidden>Compilar a PDF</button></div><iframe id="frame" title="Documento" hidden></iframe><article id="doc" tabindex="0"></article></section>
-</main>
-<script src="vendor/katex/katex.min.js"></script><script src="app.js"></script><script src="academia.js"></script>
-</body></html>
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>Maestro</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="vendor/katex/katex.min.css" />
+    <link rel="stylesheet" href="css/base.css" />
+    <link rel="stylesheet" href="css/visor.css" />
+    <link rel="stylesheet" href="css/vistas.css" />
+  </head>
+  <body>
+    <svg class="defs" aria-hidden="true">
+      <defs>
+        <filter id="lens" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+          <feImage id="map" result="map" x="0" y="0" preserveAspectRatio="none" />
+          <feGaussianBlur in="SourceGraphic" stdDeviation="5" result="s" />
+          <feDisplacementMap in="s" in2="map" scale="90" xChannelSelector="R" yChannelSelector="B" />
+        </filter>
+        <linearGradient id="a" x2="0" y2="1">
+          <stop class="g1" />
+          <stop offset="1" class="g2" />
+        </linearGradient>
+        <linearGradient id="c" x2="1" y2="1">
+          <stop class="g3" />
+          <stop offset="1" class="g4" />
+        </linearGradient>
+        <linearGradient id="d" x2="0" y2="1">
+          <stop class="g5" />
+          <stop offset="1" class="g6" />
+        </linearGradient>
+      </defs>
+    </svg>
+    <svg class="scene" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect width="1200" height="800" fill="url(#a)" />
+      <path d="M-50 560C200 180 520 60 1250 -60V-100H-50Z" fill="url(#c)" />
+      <path d="M-50 700C260 300 640 420 860 250S1130 40 1250 60V850H-50Z" fill="url(#d)" />
+      <path class="deep" d="M-50 820C300 520 620 690 880 480S1160 330 1250 340V850H-50Z" />
+      <path class="wine" d="M300 850C560 700 800 800 980 650S1180 560 1250 570V850Z" />
+      <circle class="sun" cx="1010" cy="150" r="74" />
+    </svg>
+    <!-- El orden importa: un documento puede traer sus propios id, y getElementById devuelve el primero. Por eso #doc va el último. -->
+    <dialog id="ask" aria-labelledby="ask-title">
+      <form method="dialog">
+        <h2 id="ask-title"></h2>
+        <div id="ask-body"></div>
+        <div class="row">
+          <button value="no">Cancelar</button><button id="ask-yes" value="yes" class="solid"></button>
+        </div>
+      </form>
+    </dialog>
+    <main id="win">
+      <header>
+        <button id="home" aria-label="Maestro, ir al inicio">
+          <svg id="logo" viewBox="0 0 64 64" width="38" height="38" aria-hidden="true">
+            <path
+              d="M9 52V29a11 11 0 0 1 22 0v23M31 29a11 11 0 0 1 22 0v7"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <circle class="ball" cx="53" cy="51" r="6" />
+          </svg>
+          <h1>Maestro</h1>
+        </button>
+        <nav aria-label="Secciones">
+          <button id="go-academia">Academia</button><button id="go-limits">Límites</button
+          ><button id="theme" title="Cambiar de tema"></button>
+        </nav>
+      </header>
+      <form id="tray">
+        <input
+          id="q"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Escribe, pega o suelta cualquier cosa"
+          placeholder="Dame lo que sea"
+        /><button type="button" id="pick" title="Ctrl+O">Archivo</button>
+      </form>
+      <div id="answer" aria-live="polite"></div>
+      <section id="start" class="view">
+        <div>
+          <h2>Recientes</h2>
+          <div id="recents"></div>
+        </div>
+        <div>
+          <h2>Notas</h2>
+          <ul id="notes"></ul>
+        </div>
+      </section>
+      <section id="academia" class="view" hidden>
+        <div class="bar">
+          <h2 id="ac-title" tabindex="-1">Academia</h2>
+          <div id="ac-tools"></div>
+        </div>
+        <div id="ac-body" class="scroll"></div>
+      </section>
+      <section id="limits" class="view" hidden>
+        <div class="bar">
+          <h2 tabindex="-1">Límites de uso</h2>
+          <button id="limits-again">Actualizar</button>
+        </div>
+        <div id="limits-body" class="scroll" aria-live="polite"></div>
+      </section>
+      <section id="reader" class="view" hidden>
+        <div class="bar">
+          <h2 id="name"></h2>
+          <span id="hint">Se actualiza al guardar</span><button id="compile" hidden>Compilar a PDF</button>
+        </div>
+        <iframe id="frame" title="Documento" hidden></iframe>
+        <article id="doc" tabindex="0"></article>
+      </section>
+    </main>
+    <script src="vendor/katex/katex.min.js"></script>
+
+    <script src="js/base.js"></script>
+    <script src="js/visor.js"></script>
+    <script src="js/academia.js"></script>
+    <script src="js/limites.js"></script>
+    <script src="js/app.js"></script>
+  </body>
+</html>

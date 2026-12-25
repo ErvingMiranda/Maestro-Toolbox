@@ -13,7 +13,7 @@ flowchart LR
         app["app<br/>ventana Tauri"]
     end
     subgraph nucleo["crates/core"]
-        lib["lib<br/>detect, describe, run"]
+        lib["detect y action"]
         calc["calc"]
         md["markdown"]
         aca["academia"]
@@ -43,7 +43,9 @@ flowchart LR
 
 | Ruta | Qué hace |
 | --- | --- |
-| `crates/core/src/lib.rs` | `enum Thing` y las tres funciones: `detect`, `describe` y `run` |
+| `crates/core/src/lib.rs` | `enum Thing`: todo lo que Maestro entiende |
+| `crates/core/src/detect.rs` | Decide qué es lo que llega |
+| `crates/core/src/action.rs` | Qué se muestra (`describe`) y qué se hace (`run`) |
 | `crates/core/src/calc.rs` | Cuentas |
 | `crates/core/src/markdown.rs` | Markdown a HTML seguro |
 | `crates/core/src/academia/` | Moodle: sesión, tareas, asistencia, descargas y entregas |
@@ -53,8 +55,9 @@ flowchart LR
 | `crates/core/src/system.rs` | Abrir la ventana, el navegador u otra aplicación |
 | `crates/core/src/say.rs` y `when.rs` | Respuestas largas y fechas en palabras |
 | `crates/cli` | Los programas `mst` y `maestro`, y la interfaz con ratatui |
-| `app/src/main.rs` | Los comandos que la ventana puede pedir |
-| `app/ui` | HTML, CSS y JavaScript de la ventana, sin framework ni empaquetador |
+| `app/src/main.rs` | El arranque y los comandos generales de la ventana |
+| `app/src/viewer.rs` y `academia.rs` | El visor y los comandos de Moodle |
+| `app/ui` | La ventana en HTML, CSS y JavaScript: un archivo por vista, sin framework ni empaquetador |
 
 ## Qué pasa con `mst apuntes.md`
 
@@ -99,7 +102,7 @@ sequenceDiagram
 Lo que viene de fuera se trata como hostil hasta comprobarlo:
 
 - **Documentos.** El HTML crudo de un Markdown se convierte en texto y los enlaces que no son web, correo o ancla se anulan. El HTML se muestra en un marco aislado, sin scripts ni red, y ese marco solo puede pedir el documento abierto en ese momento. Las imágenes solo se cargan desde rutas relativas al documento.
-- **La página de la ventana.** Tiene una política de contenido (CSP) que impide cargar código ajeno, y solo puede pedir los comandos definidos en `app/src/main.rs`.
+- **La página de la ventana.** Tiene una política de contenido (CSP) que impide cargar código ajeno, y solo puede pedir los comandos definidos en `app/src`.
 - **Moodle.** Solo HTTPS y sin seguir redirecciones. Toda escritura sigue el orden plan, confirmación, comprobación. Un plan caduca a los diez minutos o si la tarea cambió, y dos procesos no pueden escribir a la vez.
 - **LaTeX.** Un `.tex` es código. Se compila una copia, solo cuando la persona lo pide, sin escape a la shell y con un minuto como límite.
 
