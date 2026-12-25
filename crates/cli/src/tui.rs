@@ -26,6 +26,19 @@ fn palette(t: store::Theme) -> Palette {
         store::Theme::Atardecer => {
             Palette { bg: c(0x2b0616), ink: c(0xfff4ee), soft: c(0xffc2a1), line: c(0x8e1230), accent: c(0xa5e8ff) }
         }
+        store::Theme::Color(r, g, b) => {
+            let [r, g, b] = [r, g, b].map(i32::from);
+            let gray = (r + g + b) / 3;
+            // Se apaga lo chillón y se acerca a negro o a blanco según para qué sea.
+            let tone = |to: i32, part: i32| {
+                let [r, g, b] = [r, g, b].map(|v| {
+                    let calm = gray + (v - gray).clamp(-36, 36);
+                    (calm + (to - calm) * part / 100).clamp(0, 255) as u8
+                });
+                Color::Rgb(r, g, b)
+            };
+            Palette { bg: tone(0, 76), ink: tone(255, 90), soft: tone(255, 45), line: tone(0, 35), accent: c(0xe6cf9c) }
+        }
     }
 }
 
@@ -86,7 +99,7 @@ impl Tui {
         match code {
             KeyCode::Char('c' | 'q') if ctrl => self.quit = true,
             KeyCode::Char('t') if ctrl => {
-                self.theme = self.theme.other();
+                self.theme = self.theme.next();
                 if let Err(e) = store::set_theme(self.theme) {
                     self.message = Some(Err(e));
                 }

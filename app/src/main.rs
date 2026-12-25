@@ -6,10 +6,10 @@ mod apps;
 mod machine;
 mod viewer;
 
-use maestro_core::{Thing, describe, detect, file_name, limits, run, store};
+use maestro_core::{Thing, describe, detect, file_name, limits, run, shortcut, store};
 use serde::Serialize;
 use std::path::PathBuf;
-use tauri::{Manager, WebviewWindow};
+use tauri::{Emitter, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Serialize)]
@@ -21,10 +21,41 @@ struct Recent {
 
 #[derive(Serialize)]
 struct Home {
-    theme: &'static str,
+    theme: String,
+    /// El color del que sale el tema, si no es de los dibujados a mano.
+    seed: Option<String>,
     recents: Vec<Recent>,
     notes: Vec<String>,
     favorites: Vec<maestro_core::apps::App>,
+}
+
+fn seed(t: store::Theme) -> Option<String> {
+    let store::Theme::Color(r, g, b) = t else { return None };
+    Some(format!("#{r:02x}{g:02x}{b:02x}"))
+}
+
+#[derive(Serialize)]
+struct Settings {
+    themes: Vec<(String, Option<String>)>,
+    shortcut: Option<char>,
+    can_shortcut: bool,
+}
+
+#[tauri::command(async)]
+fn settings() -> Settings {
+    Settings {
+        themes: store::Theme::all().map(|t| (t.name(), seed(t))).into(),
+        shortcut: shortcut::get(),
+        can_shortcut: shortcut::AVAILABLE,
+    }
+}
+
+#[tauri::command(async)]
+fn set_shortcut(key: Option<char>) -> Result<(), String> {
+    match key {
+        Some(k) => shortcut::set(Some(shortcut::parse(&k.to_string()).ok_or("Tiene que ser una letra.")?)),
+        None => shortcut::set(None),
+    }
 }
 
 #[tauri::command]
@@ -36,18 +67,19 @@ fn state() -> Home {
     };
     Home {
         theme: store::theme().name(),
+        seed: seed(store::theme()),
         recents: store::recents().iter().map(recent).collect(),
         notes: store::notes(),
         favorites: maestro_core::apps::favorites(),
     }
 }
 
-/// Con qué se abrió la ventana: un documento, una vista (`--academia`) o nada.
+/// Con qué se abrió la ventana: un documento, una vista (`--academia`, `--ajustes`) o nada.
 #[tauri::command]
 fn initial() -> Option<String> {
     let arg = std::env::args_os().nth(1)?;
-    if arg == "--academia" {
-        return Some("--academia".into());
+    if arg.to_string_lossy().starts_with("--") {
+        return arg.into_string().ok();
     }
     Some(std::path::absolute(arg).ok()?.to_string_lossy().into())
 }
@@ -89,6 +121,8 @@ fn think(text: String) -> Option<Answer> {
         | Thing::Notes
         | Thing::Machine
         | Thing::Apps
+        | Thing::Settings
+        | Thing::Shortcut(_)
         | Thing::Update => ("text", Some("Ver")),
         Thing::Space(_) => ("text", Some("Medir")),
         _ => ("text", None),
@@ -102,6 +136,7 @@ fn think(text: String) -> Option<Answer> {
         Thing::Notes => Some("inicio"),
         Thing::Machine => Some("equipo"),
         Thing::Apps => Some("apps"),
+        Thing::Settings | Thing::Shortcut(_) => Some("ajustes"),
         Thing::Space(_) => Some("espacio"),
         _ => None,
     };
@@ -130,7 +165,17 @@ fn limits_read() -> Vec<limits::Report> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // Sin documento, una sola ventana: el atajo trae la que ya está abierta.
+    if std::env::args_os().nth(1).is_none_or(|a| a.to_string_lossy().starts_with("--")) {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize().and_then(|_| w.show()).and_then(|_| w.set_focus());
+                let _ = w.emit("again", args.get(1));
+            }
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(viewer::Framed::default())
         .manage(machine::Watching::default())
@@ -155,6 +200,8 @@ fn main() {
             academia::download,
             academia::plan,
             academia::confirm,
+            settings,
+            set_shortcut,
             limits_read,
             apps::apps,
             apps::app_open,

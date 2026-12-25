@@ -10,6 +10,7 @@ pub mod limits;
 pub mod machine;
 pub mod markdown;
 pub mod say;
+pub mod shortcut;
 pub mod space;
 pub mod store;
 pub mod system;
@@ -44,6 +45,8 @@ pub enum Thing {
     Space(Option<PathBuf>),
     Update,
     Theme(store::Theme),
+    Settings,
+    Shortcut(Shortcut),
     Number(String),
     Color(u8, u8, u8),
     Json(String),
@@ -53,6 +56,13 @@ pub enum Thing {
     Note(String),
     /// Texto que no encaja en nada. Si se parece a un comando, lleva la sugerencia.
     Unknown(String, Option<&'static str>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Shortcut {
+    Show,
+    Set(char),
+    Off,
 }
 
 pub fn file_name(p: &Path) -> String {

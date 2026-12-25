@@ -115,7 +115,8 @@ mod system {
 #[cfg(windows)]
 mod system {
     use super::App;
-    use std::{ffi::c_void, thread};
+    use crate::system::com;
+    use std::ffi::c_void;
     use windows::{
         Win32::{
             Foundation::SIZE,
@@ -123,7 +124,7 @@ mod system {
                 BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, HBITMAP,
                 ReleaseDC,
             },
-            System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx},
+            System::Com::{CoTaskMemFree, IBindCtx},
             UI::{
                 Shell::{
                     BHID_EnumItems, IEnumShellItems, IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName,
@@ -136,20 +137,6 @@ mod system {
     };
 
     const FOLDER: &str = "shell:AppsFolder";
-
-    /// COM pide preparar cada hilo; uno propio evita chocar con el de la ventana.
-    fn com<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-        let run = move || {
-            // SAFETY: se inicia y se cierra en el mismo hilo, y `work` no conserva nada de COM.
-            let ready = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
-            let out = work();
-            if ready {
-                unsafe { CoUninitialize() };
-            }
-            out
-        };
-        thread::spawn(run).join().ok()
-    }
 
     fn text(item: &IShellItem, kind: SIGDN) -> Result<String> {
         // SAFETY: Windows entrega una cadena suya, que se copia y se libera una sola vez.

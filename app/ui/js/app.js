@@ -1,11 +1,16 @@
 'use strict';
 // La bandeja, la pantalla de inicio y el arranque. Se carga la última.
-const NAMES = { bosque: 'Bosque', atardecer: 'Atardecer' };
+
+// `bosque` y `atardecer` traen sus colores en la hoja de estilo; los demás salen de `seed`.
+function dress(theme, seed) {
+  const root = document.documentElement;
+  root.dataset.theme = theme;
+  seed ? root.style.setProperty('--seed', seed) : root.style.removeProperty('--seed');
+}
 
 async function refresh() {
   const s = await invoke('state');
-  document.documentElement.dataset.theme = s.theme;
-  $('theme').textContent = NAMES[s.theme];
+  dress(s.theme, s.seed);
   $('favorites').replaceChildren(...s.favorites.map(appTile));
   $('recents').replaceChildren(
     ...(s.recents.length
@@ -91,18 +96,6 @@ $('pick').onclick = async () => {
   if (p) open(p);
 };
 $('home').onclick = home;
-$('theme').onclick = async () => {
-  try {
-    await invoke('act', {
-      text: 'tema ' + (document.documentElement.dataset.theme === 'bosque' ? 'atardecer' : 'bosque'),
-    });
-    await refresh();
-    bounce();
-  } catch (e) {
-    problem(e);
-  }
-};
-
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase(),
     c = e.ctrlKey || e.metaKey;
@@ -144,6 +137,12 @@ if (navigator.userAgentData?.brands.some(b => b.brand === 'Chromium')) {
 
 refresh().then(async () => {
   const p = await invoke('initial');
-  p === '--academia' ? VIEWS.academia() : p ? open(p) : $('q').focus();
+  p?.startsWith('--') ? VIEWS[p.slice(2)]?.() : p ? open(p) : $('q').focus();
+});
+// Se volvió a llamar a Maestro con la ventana ya abierta.
+listen('again', ({ payload }) => {
+  if (payload) return VIEWS[payload.slice(2)]?.();
+  $('q').focus();
+  $('q').select();
 });
 watch();
