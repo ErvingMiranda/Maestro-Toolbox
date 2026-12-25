@@ -53,7 +53,7 @@ flowchart LR
 ```
 ````
 
-También puedes escribir una fórmula en la bandeja, como `\frac{1}{2}` o `$x^2$`, y verla dibujada.
+También puedes escribir una fórmula en la bandeja, como `x^2/3` o `\frac{1}{2}`, y verla dibujada. Mira [[cómo se escriben|Comandos#fórmulas]].
 
 ## Imágenes dentro de un Markdown
 

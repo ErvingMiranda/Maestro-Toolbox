@@ -34,7 +34,7 @@ pub fn describe(t: &Thing) -> (&'static str, String) {
         Thing::Json(j) => ("JSON válido", j.clone()),
         Thing::BadJson => ("Parece JSON, pero no se puede leer", "Revisa comas, comillas y llaves.".into()),
         Thing::Link(u) => ("Un enlace", u.clone()),
-        Thing::Formula(f) => ("Una fórmula", f.clone()),
+        Thing::Formula(f) => ("Una fórmula, en LaTeX", f.clone()),
         Thing::Note(n) => ("Una nota", n.clone()),
         Thing::Unknown(s, None) => ("No sé qué es", format!("«{s}». Para guardarlo: nota {s}")),
         Thing::Unknown(s, Some(c)) => ("No sé qué es", format!("«{s}». ¿Querías decir «{c}»?")),

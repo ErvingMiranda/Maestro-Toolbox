@@ -276,6 +276,29 @@ button:disabled {
   color: var(--wine);
   font-weight: 600;
 }
+#tray {
+  flex-wrap: wrap;
+}
+#keys {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 8px 4px 0;
+}
+#tray #math,
+#tray #keys button {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--ink);
+}
+#tray #math[aria-expanded='true'],
+#tray #keys button:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+#keys button {
+  min-width: 44px;
+  padding: 6px 12px;
+}
 .card {
   margin-top: 14px;
   display: flex;

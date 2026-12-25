@@ -33,7 +33,11 @@ pub const GUIDE: [Entry; 12] = [
         &["abrir calculadora", "apps"],
     ),
     entry("Un color", "En hexadecimal, con # o sin él. Te da su valor RGB y una muestra.", &["#7d9f88", "#fa0"]),
-    entry("Una fórmula", "En LaTeX. La verás escrita como en un libro.", &[r"\frac{-b \pm \sqrt{b^2-4ac}}{2a}"]),
+    entry(
+        "Una fórmula",
+        "Como en el cuaderno o en LaTeX. Si tiene incógnitas, la verás dibujada; si no, su resultado.",
+        &["x^2 - 3x + 2 = 0", "e^(x/2) + sen(2x)", "sqrt(2)/2", r"\frac{1}{2}"],
+    ),
     entry("JSON", "Lo ordena para que se lea y avisa si está mal escrito.", &[r#"{"nombre":"Ana","notas":[9,10]}"#]),
     entry("Un enlace", "Se abre en tu navegador.", &["https://es.wikipedia.org"]),
     entry(
