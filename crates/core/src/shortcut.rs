@@ -3,10 +3,11 @@
 
 pub const AVAILABLE: bool = cfg!(windows);
 
+/// Sin Q ni E: Windows trata AltGr como Ctrl + Alt, y con ellas se escriben @ y €.
 pub fn parse(s: &str) -> Option<char> {
     let mut c = s.chars();
     let key = c.next()?.to_ascii_uppercase();
-    (c.next().is_none() && key.is_ascii_uppercase()).then_some(key)
+    (c.next().is_none() && key.is_ascii_uppercase() && !matches!(key, 'E' | 'Q')).then_some(key)
 }
 
 pub fn name(key: char) -> String {
@@ -98,5 +99,5 @@ mod system {
 #[test]
 fn solo_una_letra() {
     assert_eq!((parse("m"), parse("Z")), (Some('M'), Some('Z')));
-    assert_eq!((parse("ñ"), parse("mm"), parse("1"), parse("")), (None, None, None, None));
+    assert_eq!((parse("ñ"), parse("mm"), parse("1"), parse("q")), (None, None, None, None));
 }
