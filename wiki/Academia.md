@@ -31,7 +31,7 @@ La contraseña se usa una vez, para pedirle a Moodle un token, y no se guarda. U
 - Distinguir un borrador guardado de una entrega enviada.
 - Leer el enunciado y descargar los adjuntos.
 - Subir un archivo a una tarea individual que aún no tenga nada, o enviar el borrador que ya guardaste.
-- Consultar tu asistencia por curso, con el porcentaje que calcula Moodle y cuántas sesiones van.
+- Consultar tu asistencia por curso, con el porcentaje que calcula Moodle y cuántas sesiones van. Un 0% no siempre son faltas: Moodle también lo da si tu docente pasa lista sin puntuarla. Compruébalo en **Abrir en Moodle**.
 
 ## Qué no puedes hacer
 

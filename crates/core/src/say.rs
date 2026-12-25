@@ -60,6 +60,9 @@ pub fn attendance(list: &[Attendance]) -> String {
         None => format!("{}, {}: consúltala en Moodle", a.course, a.name),
     };
     let mut out: Vec<String> = list.iter().map(line).collect();
+    if list.iter().any(|a| a.percent == Some(0)) {
+        out.push("Donde pone 0%, Moodle no te suma asistencia. Revisa el detalle: quizá no se puntúa.".into());
+    }
     out.push("Las faltas por fecha solo se ven en Moodle.".into());
     out.join("\n")
 }
@@ -162,6 +165,21 @@ fn dice_los_tamanos_como_windows() {
 
 pub fn notes(list: &[String]) -> String {
     if list.is_empty() { "Todavía no tienes notas. Prueba: mst nota comprar pan".into() } else { list.join("\n") }
+}
+
+#[test]
+fn un_cero_de_asistencia_se_explica() {
+    let of = |percent| {
+        attendance(&[Attendance {
+            course: "Redes".into(),
+            name: "Asistencia".into(),
+            sessions: Some((8, 10)),
+            percent,
+            url: None,
+        }])
+    };
+    assert!(of(Some(0)).contains("quizá no se puntúa"));
+    assert!(!of(Some(90)).contains("puntúa") && !of(None).contains("puntúa"));
 }
 
 #[test]

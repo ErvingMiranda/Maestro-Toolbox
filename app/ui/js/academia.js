@@ -205,10 +205,29 @@ function attended({ name, sessions, percent, url }) {
     present.style.width = `${((done / total) * (percent ?? 0)).toFixed(1)}%`;
     bar.append(logged, present);
     info.append(bar);
+    // Moodle da 0 % tanto si faltaste como si el docente no puntúa: el resumen no los distingue.
+    if (percent === 0)
+      info.append(
+        el('small', '', 'Moodle no te suma asistencia aquí. Revisa el detalle: quizá no se puntúa.'),
+      );
   }
   row.append(info);
   if (url) row.append(link('Abrir en Moodle', url));
   return row;
+}
+
+function legend() {
+  const p = el('p', 'muted legend');
+  for (const [cls, text] of [
+    ['on', 'Asistencia'],
+    ['logged', 'Sesiones ya registradas'],
+    ['', 'Por registrar'],
+  ]) {
+    const s = el('span');
+    s.append(el('i', cls), text);
+    p.append(s);
+  }
+  return p;
 }
 
 async function attendance() {
@@ -221,6 +240,7 @@ async function attendance() {
     const list = await invoke('attendance');
     put(
       mine,
+      ...(list.some(a => a.sessions?.[1]) ? [legend()] : []),
       ...(list.length
         ? [...Map.groupBy(list, a => a.course)].map(([course, items]) => {
             const c = el('section', 'course');
@@ -228,16 +248,7 @@ async function attendance() {
             return c;
           })
         : [el('p', '', 'Moodle no ofrece la asistencia de tus cursos en esta conexión.')]),
-      ...(list.some(a => a.sessions?.[1])
-        ? [
-            el(
-              'p',
-              'muted',
-              'Lo claro de la barra es lo que asististe; lo tenue, las sesiones ya registradas; el resto, las que faltan. El porcentaje lo calcula Moodle.',
-            ),
-          ]
-        : []),
-      el('p', 'muted', 'Las faltas por fecha solo se ven en Moodle.'),
+      el('p', 'muted', 'El porcentaje lo calcula Moodle. Las faltas por fecha solo se ven en Moodle.'),
     );
   } catch (e) {
     failed(mine, e);
