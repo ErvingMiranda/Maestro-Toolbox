@@ -57,6 +57,7 @@
       "ui/vendor/katex/LICENSE": "licencias/katex.txt",
       "ui/vendor/mermaid/LICENSE": "licencias/mermaid.txt",
       "ui/vendor/mermaid/THIRD_PARTY_NOTICES": "licencias/mermaid-terceros.txt",
+      "ui/vendor/highlight/LICENSE": "licencias/highlight.txt",
       "ui/vendor/fonts/figtree-LICENSE.txt": "licencias/figtree.txt",
       "ui/vendor/fonts/gabarito-LICENSE.txt": "licencias/gabarito.txt"
     },

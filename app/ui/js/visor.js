@@ -1,22 +1,36 @@
 'use strict';
 // El visor: documentos, fórmulas, diagramas y recarga al guardar.
 
-// Mermaid pesa 5 MB: solo se carga si el documento trae un diagrama.
-let mermaidReady;
-const loadMermaid = () =>
-  (mermaidReady ??= new Promise((ok, no) => {
+// Lo pesado solo se carga si el documento lo necesita.
+const loading = {};
+const load = src =>
+  (loading[src] ??= new Promise((ok, no) => {
     const s = el('script');
-    s.src = 'vendor/mermaid/mermaid.min.js';
+    s.src = `vendor/${src}`;
     s.onload = ok;
     s.onerror = no;
     document.head.append(s);
   }));
+
+async function highlight(root) {
+  const blocks = [...root.querySelectorAll('pre > code[class^="language-"]')].filter(
+    b => !b.matches('.language-mermaid, .language-plaintext'),
+  );
+  if (!blocks.length) return;
+  await load('highlight/highlight.min.js');
+  for (const b of blocks) {
+    const language = b.className.slice('language-'.length);
+    // Se rehace a partir del texto; el resaltador escapa lo que recibe.
+    if (hljs.getLanguage(language)) b.innerHTML = hljs.highlight(b.textContent, { language }).value;
+  }
+}
+
 let diagram = 0;
 async function diagrams(root) {
   const blocks = root.querySelectorAll('code.language-mermaid');
   if (!blocks.length) return;
-  await loadMermaid();
-  const css = getComputedStyle(document.documentElement),
+  await load('mermaid/mermaid.min.js');
+  const css = getComputedStyle($('doc')),
     c = n => css.getPropertyValue(n).trim();
   mermaid.initialize({
     startOnLoad: false,
@@ -61,11 +75,12 @@ async function show(v) {
   next.innerHTML = v.html;
   for (const m of next.querySelectorAll('.math'))
     math(m, m.textContent, m.classList.contains('math-display'));
-  await diagrams(next).catch(() => {});
+  await Promise.allSettled([diagrams(next), highlight(next)]);
   if (current !== v) return;
   $('doc').replaceChildren(...next.childNodes);
   frame(v.kind === 'pdf' || v.kind === 'page');
   $('compile').hidden = v.kind !== 'tex';
+  $('style').hidden = $('print').hidden = !$('frame').hidden;
   $('hint').textContent =
     v.kind === 'tex' ? 'Compila solo documentos de confianza' : 'Se actualiza al guardar';
   view('reader');
@@ -118,6 +133,19 @@ async function watch() {
     }
   setTimeout(watch, 400);
 }
+
+// Los diagramas llevan los colores dentro: al cambiar de estilo hay que dibujarlos otra vez.
+async function restyle(name) {
+  try {
+    await invoke('act', { text: `estilo ${name}` });
+    await refresh();
+    if (current) await show(current);
+  } catch (e) {
+    problem(e);
+  }
+}
+$('style').onchange = () => restyle($('style').value);
+$('print').onclick = () => invoke('print').catch(problem);
 
 $('doc').onclick = e => {
   const a = e.target.closest('a');

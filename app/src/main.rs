@@ -24,6 +24,7 @@ struct Home {
     theme: String,
     /// El color del que sale el tema, si no es de los dibujados a mano.
     seed: Option<String>,
+    style: &'static str,
     recents: Vec<Recent>,
     notes: Vec<String>,
     favorites: Vec<maestro_core::apps::App>,
@@ -37,6 +38,7 @@ fn seed(t: store::Theme) -> Option<String> {
 #[derive(Serialize)]
 struct Settings {
     themes: Vec<(String, Option<String>)>,
+    styles: [&'static str; 4],
     shortcut: Option<char>,
     can_shortcut: bool,
 }
@@ -45,6 +47,7 @@ struct Settings {
 fn settings() -> Settings {
     Settings {
         themes: store::Theme::all().map(|t| (t.name(), seed(t))).into(),
+        styles: store::Style::ALL.map(store::Style::name),
         shortcut: shortcut::get(),
         can_shortcut: shortcut::AVAILABLE,
     }
@@ -68,6 +71,7 @@ fn state() -> Home {
     Home {
         theme: store::theme().name(),
         seed: seed(store::theme()),
+        style: store::style().name(),
         recents: store::recents().iter().map(recent).collect(),
         notes: store::notes(),
         favorites: maestro_core::apps::favorites(),
@@ -112,7 +116,7 @@ fn think(text: String) -> Option<Answer> {
         Thing::Formula(_) => ("formula", Some("Copiar")),
         Thing::Link(_) => ("text", Some("Abrir")),
         Thing::Note(_) => ("text", Some("Guardar")),
-        Thing::Theme(_) => ("big", Some("Aplicar")),
+        Thing::Theme(_) | Thing::Style(_) => ("big", Some("Aplicar")),
         Thing::Launch(_) => ("big", Some("Abrir")),
         Thing::Tasks(_)
         | Thing::Attendance
@@ -148,7 +152,10 @@ fn think(text: String) -> Option<Answer> {
 #[tauri::command(async)]
 fn act(text: String) -> Result<String, String> {
     match detect(&text) {
-        t @ (Thing::Note(_) | Thing::Theme(_) | Thing::Link(_) | Thing::Launch(_) | Thing::Update) => run(&t),
+        t
+        @ (Thing::Note(_) | Thing::Theme(_) | Thing::Style(_) | Thing::Link(_) | Thing::Launch(_) | Thing::Update) => {
+            run(&t)
+        }
         _ => Err("Aquí no hay nada que hacer.".into()),
     }
 }
@@ -189,6 +196,7 @@ fn main() {
             act,
             viewer::read,
             viewer::compile,
+            viewer::print,
             viewer::stamp,
             pick,
             academia::session,

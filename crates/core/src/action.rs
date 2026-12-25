@@ -24,7 +24,8 @@ pub fn describe(t: &Thing) -> (&'static str, String) {
         Thing::Space(Some(p)) => ("Una carpeta", format!("Enter para medir qué ocupa {}", p.display())),
         Thing::Update => ("Actualizar", "Enter para ver la última versión.".into()),
         Thing::Theme(t) => ("Un tema", t.name()),
-        Thing::Settings => ("Ajustes", "Enter para cambiar el tema o el atajo.".into()),
+        Thing::Style(s) => ("Un estilo de lectura", s.name().into()),
+        Thing::Settings => ("Ajustes", "Enter para cambiar el tema, el estilo o el atajo.".into()),
         Thing::Shortcut(Shortcut::Show) => ("El atajo de teclado", "Enter para ver cuál es.".into()),
         Thing::Shortcut(Shortcut::Set(k)) => ("El atajo de teclado", shortcut::name(*k)),
         Thing::Shortcut(Shortcut::Off) => ("El atajo de teclado", "Enter para quitarlo.".into()),
@@ -58,6 +59,7 @@ pub fn run(t: &Thing) -> Result<String, String> {
         }
         Thing::Link(u) => system::open_url(u).map(|_| format!("Abriendo {u}")),
         Thing::Theme(t) => store::set_theme(*t).map(|_| format!("Tema {}", t.name())),
+        Thing::Style(s) => store::set_style(*s).map(|_| format!("Los documentos se verán en estilo {}.", s.name())),
         Thing::Settings => system::open_window(Some("--ajustes".as_ref())).map(|_| "Abriendo Ajustes".into()),
         Thing::Shortcut(Shortcut::Show) => Ok(match shortcut::get() {
             Some(k) => format!("{} abre Maestro.", shortcut::name(k)),
