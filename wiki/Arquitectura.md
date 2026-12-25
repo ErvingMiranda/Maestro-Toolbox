@@ -33,7 +33,7 @@ La visión completa, con cada módulo y las decisiones de fondo, está en [docs/
 
 ## Añadir una cosa nueva
 
-Supón que quieres que `mst 0b1010` responda `10`. Todo ocurre en `crates/core/src/lib.rs`.
+Supón que quieres que `mst 0b1010` responda `10`. Tocas tres archivos de `crates/core/src`: `lib.rs`, `detect.rs` y `action.rs`.
 
 **1. Dale un nombre** en `enum Thing`:
 

@@ -1,0 +1,6 @@
+app/ui/vendor
+target
+app/gen
+docs
+wiki
+*.md
