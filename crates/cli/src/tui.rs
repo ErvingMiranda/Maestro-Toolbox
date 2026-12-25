@@ -147,7 +147,7 @@ impl Tui {
             return;
         }
         self.scroll.set(0);
-        if matches!(thing, Thing::Tasks(false) | Thing::Attendance | Thing::Limits) {
+        if matches!(thing, Thing::Tasks(false) | Thing::Attendance | Thing::Limits | Thing::Machine | Thing::Space(_)) {
             let (tx, rx) = mpsc::channel();
             thread::spawn(move || tx.send(run(&thing)));
             self.message = None;

@@ -64,16 +64,18 @@ const link = (text, url) => button(text, () => invoke('act', { text: url }).catc
 
 // Una sola vista a la vez. Cada archivo registra aquí las suyas.
 const VIEWS = { inicio: () => home() };
+const SECTIONS = { equipo: 'go-equipo', espacio: 'go-equipo', academia: 'go-academia', limits: 'go-limits' };
+let leave = null; // lo que la vista actual debe parar al salir
 let opening = 0; // al cambiar de vista, una lectura lenta ya no debe imponerse
 function view(id) {
   opening++;
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== id;
   $('win').classList.toggle('reading', id === 'reader');
-  for (const [b, v] of [
-    ['go-academia', 'academia'],
-    ['go-limits', 'limits'],
-  ])
-    v === id ? $(b).setAttribute('aria-current', 'page') : $(b).removeAttribute('aria-current');
+  const button = SECTIONS[id];
+  for (const b of new Set(Object.values(SECTIONS))) $(b).removeAttribute('aria-current');
+  if (button) $(button).setAttribute('aria-current', 'page');
+  leave?.();
+  leave = null;
   if (id !== 'reader') current = null;
 }
 
@@ -115,11 +117,11 @@ function when(ts) {
               });
   return `${day} ${hour}`;
 }
-const size = n =>
-  n == null
-    ? ''
-    : n < 1024
-      ? `${n} B`
-      : n < 1048576
-        ? `${Math.round(n / 1024)} KB`
-        : `${(n / 1048576).toFixed(1).replace('.', ',')} MB`;
+// Como lo dice Windows: 1 GB son 1024 MB.
+function size(n) {
+  if (n == null) return '';
+  let i = 0;
+  for (; n >= 1023.5 && i < 4; i++) n /= 1024;
+  const digits = i > 1 && n < 99.95 ? 1 : 0;
+  return `${n.toFixed(digits).replace('.', ',')} ${['B', 'KB', 'MB', 'GB', 'TB'][i]}`;
+}

@@ -1,0 +1,164 @@
+/* Equipo y el mapa del disco. */
+#eq-uptime,
+#sp-foot {
+  color: var(--soft);
+}
+.gauges {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.gauge {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 16px 18px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.gauge > * {
+  position: relative;
+}
+.gauge b {
+  font: 700 44px/1.05 Gabarito;
+  font-variant-numeric: tabular-nums;
+}
+.gauge svg {
+  position: absolute;
+  inset: 0 0 0 40%;
+  width: 60%;
+  height: 100%;
+}
+.gauge polyline {
+  fill: none;
+  stroke: var(--ball);
+  stroke-width: 2;
+  opacity: 0.75;
+  vector-effect: non-scaling-stroke;
+}
+.gauge progress {
+  margin-top: 10px;
+}
+.disks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+.disk {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  padding: 14px 16px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.disk:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.disk .go {
+  color: var(--ball);
+  font-size: 14px;
+}
+.apps-use {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.apps-use li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 90px 90px;
+  gap: 12px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.apps-use li > * {
+  position: relative;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.apps-use i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+}
+.apps-use li > :nth-child(n + 3) {
+  text-align: right;
+}
+#sp-path,
+#sp-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#sp-tools {
+  justify-content: flex-end;
+}
+#sp-path button {
+  padding: 8px 10px;
+}
+#sp-path button + button::before {
+  content: '›';
+  margin-right: 12px;
+  color: var(--soft);
+}
+#sp-path [aria-current] {
+  font-weight: 700;
+}
+#sp-map {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 0 8px;
+}
+#sp-map > p {
+  padding: 8px;
+}
+#sp-foot {
+  margin: 8px;
+}
+.tile {
+  position: absolute;
+  min-height: 0;
+  padding: 0;
+  border-radius: 9px;
+  border: 1.5px solid transparent;
+  background: color-mix(in oklab, var(--deep), var(--soft) calc(34% - var(--n) * 3%)) padding-box;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  overflow: hidden;
+}
+.tile.dir {
+  background: color-mix(in oklab, var(--g6), var(--g3) calc(30% - var(--n) * 3%)) padding-box;
+}
+.tile b,
+.tile small {
+  padding: 0 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tile b {
+  padding-top: 7px;
+  font-weight: 600;
+}
+.tile:hover:not(:disabled) {
+  filter: brightness(1.14);
+}
+.tile[aria-pressed='true'] {
+  border-color: var(--ball);
+}
+.tile:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.tile:focus-visible {
+  outline-offset: -3px;
+}

@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod academia;
+mod machine;
 mod viewer;
 
 use maestro_core::{Thing, describe, detect, file_name, limits, run, store};
@@ -73,9 +74,14 @@ fn think(text: String) -> Option<Answer> {
         Thing::Link(_) => ("text", Some("Abrir")),
         Thing::Note(_) => ("text", Some("Guardar")),
         Thing::Theme(_) => ("big", Some("Aplicar")),
-        Thing::Tasks(_) | Thing::Attendance | Thing::Connect | Thing::Limits | Thing::Notes | Thing::Update => {
-            ("text", Some("Ver"))
-        }
+        Thing::Tasks(_)
+        | Thing::Attendance
+        | Thing::Connect
+        | Thing::Limits
+        | Thing::Notes
+        | Thing::Machine
+        | Thing::Update => ("text", Some("Ver")),
+        Thing::Space(_) => ("text", Some("Medir")),
         _ => ("text", None),
     };
     let view = match &t {
@@ -85,9 +91,11 @@ fn think(text: String) -> Option<Answer> {
         Thing::Attendance => Some("asistencia"),
         Thing::Limits => Some("limites"),
         Thing::Notes => Some("inicio"),
+        Thing::Machine => Some("equipo"),
+        Thing::Space(_) => Some("espacio"),
         _ => None,
     };
-    let path = if let Thing::Doc(p) = &t { Some(p.to_string_lossy().into()) } else { None };
+    let path = if let Thing::Doc(p) | Thing::Space(Some(p)) = &t { Some(p.to_string_lossy().into()) } else { None };
     Some(Answer { kind, title, body, action, path, view })
 }
 
@@ -115,6 +123,8 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(viewer::Framed::default())
+        .manage(machine::Watching::default())
+        .manage(machine::Measured::default())
         .register_uri_scheme_protocol("doc", |ctx, _| viewer::serve(&ctx.app_handle().state::<viewer::Framed>()))
         .invoke_handler(tauri::generate_handler![
             state,
@@ -135,7 +145,16 @@ fn main() {
             academia::download,
             academia::plan,
             academia::confirm,
-            limits_read
+            limits_read,
+            machine::machine,
+            machine::machine_done,
+            machine::space_scan,
+            machine::space_pick,
+            machine::space_stop,
+            machine::space_progress,
+            machine::space_folder,
+            machine::space_reveal,
+            machine::space_recycle
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo abrir la ventana de Maestro");

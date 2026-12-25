@@ -47,6 +47,23 @@ pub fn open_url(u: &str) -> Result<(), String> {
     open_default(OsStr::new(u))
 }
 
+/// Abre la carpeta que contiene `p` y, donde se puede, lo deja seleccionado.
+pub fn reveal(p: &Path) -> Result<(), String> {
+    if cfg!(target_os = "macos") {
+        return spawn(OsStr::new("open"), &[OsStr::new("-R"), p.as_os_str()]);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // explorer.exe quiere las comillas solo alrededor de la ruta. Un nombre no puede contenerlas.
+        let arg = format!("/select,\"{}\"", p.display());
+        let run = Command::new("explorer.exe").raw_arg(arg).spawn();
+        run.map(drop).map_err(|e| format!("No pude abrir el Explorador: {e}"))
+    }
+    #[cfg(not(windows))]
+    open_default(p.parent().unwrap_or(p).as_os_str())
+}
+
 fn open_default(target: &OsStr) -> Result<(), String> {
     if cfg!(windows) {
         spawn(OsStr::new("rundll32.exe"), &[OsStr::new("url.dll,FileProtocolHandler"), target])
