@@ -6,6 +6,7 @@ async function refresh() {
   const s = await invoke('state');
   document.documentElement.dataset.theme = s.theme;
   $('theme').textContent = NAMES[s.theme];
+  $('favorites').replaceChildren(...s.favorites.map(appTile));
   $('recents').replaceChildren(
     ...(s.recents.length
       ? s.recents.map(r => {
