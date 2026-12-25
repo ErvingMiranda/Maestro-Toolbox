@@ -6,7 +6,7 @@ Maestro no tiene telemetría, cuentas propias ni servidor. Lo que haces se queda
 | --- | --- |
 | Usas Academia | Tu Moodle, directamente y solo por HTTPS |
 | Abres un enlace, o `mst actualizar` | Tu navegador abre esa página |
-| Pides `mst limites` | El programa `codex` de tu equipo, que consulta a su propio servicio |
+| Pides `mst limites` | Los agentes de código que tengas instalados. Cada uno consulta a su propio servicio con su sesión |
 
 Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicaciones y usar la demo de Academia funcionan sin conexión. Maestro no comprueba actualizaciones por su cuenta.
 

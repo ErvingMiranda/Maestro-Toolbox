@@ -5,7 +5,7 @@
 | Versión | Recibe arreglos |
 | --- | --- |
 | 1.x, la última publicada | Sí |
-| 0.9 y anteriores (PowerShell) | No, están archivadas |
+| Las anteriores | No. Actualiza a la última |
 
 ## Reportar un fallo
 
@@ -40,7 +40,7 @@ Este proyecto lo mantiene una persona en su tiempo libre, sin plazos garantizado
 
 - Un programa malicioso que ya se ejecuta con tu usuario: puede leer lo mismo que tú.
 - Un documento LaTeX que decidiste compilar: puede leer tus archivos. Compila solo los de confianza.
-- Fallos de tu Moodle, de Codex, de Claude Code o de tu motor de LaTeX. Repórtalos a sus autores.
+- Fallos de tu Moodle, de tus agentes de código o de tu motor de LaTeX. Repórtalos a sus autores.
 - La falta de firma del instalador, que es conocida. Descárgalo solo de la [página de Releases](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest).
 
 Más detalle en [docs/arquitectura.md](docs/arquitectura.md#fronteras-de-confianza).

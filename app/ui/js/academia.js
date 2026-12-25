@@ -72,12 +72,7 @@ async function connect() {
     note,
     field('site', 'Dirección de tu Moodle', 'url', 'Por ejemplo, https://moodle.example.test'),
     field('account', 'Usuario', 'text'),
-    field(
-      'password',
-      'Contraseña',
-      'password',
-      'No se guarda. Si ya conectaste Maestro 0.9 en este equipo, déjala vacía.',
-    ),
+    field('password', 'Contraseña', 'password', 'No se guarda.'),
     keep,
     ok,
   );

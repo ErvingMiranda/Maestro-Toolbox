@@ -11,7 +11,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-MIT-5d8570?style=flat-square&labelColor=21392d" alt="Licencia MIT"></a>
 </p>
 
-Maestro es **una sola bandeja** para las cosas pequeñas del día: ver un documento, hacer una cuenta, convertir un color, guardar una nota, saber qué tarea toca entregar, abrir una aplicación o descubrir qué llenó el disco. Le suelto lo que tenga a mano y averigua qué es. Estudio Ingeniería en Sistemas y es mi caja de herramientas personal. Si te sirve, es tuya.
+Maestro es **una sola bandeja** para las cosas pequeñas del día: ver un documento, hacer una cuenta, convertir un color, guardar una nota, saber qué tarea toca entregar, abrir una aplicación o descubrir qué llenó el disco. Le sueltas lo que tengas a mano y averigua qué es. Nació como mi caja de herramientas de estudiante de Ingeniería en Sistemas y está pensada para que también sea la tuya.
 
 <img src="docs/assets/demo.webp" width="100%" alt="La ventana de Maestro en uso: se escribe algo en la bandeja y la respuesta aparece al momento.">
 
@@ -46,7 +46,7 @@ También queda en el menú Inicio, por si hoy no tienes ganas de terminal. Para 
 | `mst abrir spotify` | Abre la aplicación |
 | `mst equipo` | Cómo van el procesador, la memoria y los discos |
 | `mst espacio Descargas` | Qué ocupa esa carpeta, de mayor a menor |
-| `mst limites` | Cuánto te queda de Codex y de Claude Code |
+| `mst limites` | Cuánto te queda de Codex, Claude Code, Antigravity, Copilot o Grok Build, según los que uses |
 | `mst` | Abre la interfaz de terminal |
 | `mst app` | Abre la ventana |
 
@@ -99,11 +99,11 @@ La contraseña no se guarda. El token va al almacén de credenciales de tu siste
 
 ## Rápido de verdad
 
-La versión anterior era de PowerShell y tardaba más de medio segundo en sumar dos números. Esta es Rust.
+Está escrito en Rust y no deja nada en segundo plano.
 
 | En mi PC con Windows 11 | Tiempo |
 | --- | --- |
-| Responder a un comando | 15 ms de mediana (la 0.9.0 tardaba 660 ms) |
+| Responder a un comando | 15 ms de mediana |
 | Tener la terminal libre después de `mst apuntes.md` | unos 25 ms |
 | Ver el documento en pantalla | unos 0,8 s |
 
@@ -172,12 +172,12 @@ El porqué de cada pieza está en [docs/arquitectura.md](docs/arquitectura.md).
 
 - **Windows es donde lo uso y lo pruebo.** En macOS y Linux compila y pasa las pruebas automáticas, pero nadie ha usado la ventana a mano. Trátalo como experimental y [cuéntame](https://github.com/ErvingMiranda/Maestro-Toolbox/issues/new/choose) cómo te fue.
 - **El instalador no está firmado.** De ahí el aviso de SmartScreen.
-- **Tus datos se quedan contigo.** Notas, ajustes, favoritas y recientes son archivos de texto en `%APPDATA%\Maestro` o `~/.config/maestro`. No hay telemetría. Solo usa la red para tu Moodle, los enlaces que abres y la CLI de Codex cuando preguntas por tus límites.
+- **Tus datos se quedan contigo.** Notas, ajustes, favoritas y recientes son archivos de texto en `%APPDATA%\Maestro` o `~/.config/maestro`. No hay telemetría. Solo usa la red para tu Moodle, los enlaces que abres y tus agentes de código cuando preguntas por tus límites.
 
 ## Sigue por aquí
 
 La [wiki](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki) tiene las guías completas. Si quieres echar una mano, empieza por [CONTRIBUTING.md](CONTRIBUTING.md). Si encuentras un fallo de seguridad, sigue [SECURITY.md](SECURITY.md) y no abras un issue público. Los cambios de cada versión están en el [CHANGELOG](CHANGELOG.md).
 
-Maestro reemplaza a [Maestro-CLI](https://github.com/ErvingMiranda/Maestro-CLI), mi versión en PowerShell, ya archivada. [Roberto](https://github.com/robertofabiot) y su [moodle-mcp](https://github.com/robertofabiot/moodle-mcp) fueron la referencia para entenderme con Moodle. Gracias.
+[Roberto](https://github.com/robertofabiot) y su [moodle-mcp](https://github.com/robertofabiot/moodle-mcp) fueron la referencia para entenderme con Moodle. Gracias.
 
 [MIT](LICENSE) · Erving Miranda

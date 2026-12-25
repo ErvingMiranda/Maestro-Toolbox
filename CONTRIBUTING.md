@@ -1,6 +1,6 @@
 # Contribuir
 
-Gracias por pasarte. Maestro es la caja de herramientas personal de su autor, abierta para quien le sirva. Los arreglos pequeños son bienvenidos sin avisar; para algo grande, abre antes una [idea](https://github.com/ErvingMiranda/Maestro-Toolbox/issues/new/choose) y así no trabajas de más.
+Gracias por pasarte. Maestro nació como la caja de herramientas de su autor y busca servirle a cualquiera. Si algo solo tiene sentido en un equipo concreto, es un fallo. Los arreglos pequeños son bienvenidos sin avisar; para algo grande, abre antes una [idea](https://github.com/ErvingMiranda/Maestro-Toolbox/issues/new/choose) y así no trabajas de más.
 
 ## Preparar el entorno
 
@@ -27,7 +27,7 @@ npx prettier@3.6.2 --write app/ui
 ```
 
 - Si cambias lógica, deja una prueba que falle sin tu cambio. Van al final del mismo archivo y usan solo `cargo test`.
-- Las pruebas no se conectan a un Moodle real, no ejecutan `codex` ni `claude` de verdad y no leen tus credenciales.
+- Las pruebas no se conectan a un Moodle real, no ejecutan agentes de código de verdad y no leen tus credenciales.
 - Usa datos inventados. La dirección de ejemplo es `https://moodle.example.test`. Nada de correos, tokens ni rutas personales, tampoco en capturas.
 - Si tocas la ventana, pruébala con los dos temas, solo con el teclado y con el movimiento reducido.
 
