@@ -51,7 +51,7 @@ pub fn read() -> Vec<Report> {
             let cmd = codex_command(&dirs).ok_or("No encuentro Codex en el PATH.")?;
             ask_codex(cmd, CODEX_TIMEOUT)
         });
-        let claude = claude_report(&claude_files(), when::now());
+        let claude = claude_report(&claude_files(), when::now(), crate::claude::link().on);
         let codex = Report {
             name: "Codex",
             windows: codex.join().unwrap_or_else(|_| Err("No pude consultar Codex.".into())),
@@ -253,7 +253,7 @@ fn claude_files() -> Vec<PathBuf> {
     [Some(claude_file()), old].into_iter().flatten().collect()
 }
 
-fn claude_report(files: &[PathBuf], now: i64) -> Report {
+fn claude_report(files: &[PathBuf], now: i64, linked: bool) -> Report {
     let readings: Vec<(i64, Vec<Window>)> =
         files.iter().filter_map(|f| parse_claude(&fs::read_to_string(f).ok()?, now)).collect();
     let expired = !readings.is_empty();
@@ -262,6 +262,10 @@ fn claude_report(files: &[PathBuf], now: i64) -> Report {
         Some((measured, windows)) => (Ok(windows), Some(measured)),
         None if expired => (
             Err("La última lectura ya caducó. Se renueva cuando Claude Code responda en una terminal; mientras tanto, usa /usage en Claude.".into()),
+            None,
+        ),
+        None if linked => (
+            Err("Conectado. La cuota llegará con la próxima respuesta de Claude Code en una terminal. Mientras tanto, usa /usage en Claude.".into()),
             None,
         ),
         None => (
@@ -484,7 +488,7 @@ mod tests {
         let old = dir.join("vieja.json");
         let files = [file.clone(), old.clone()];
         let seen = |now| {
-            let r = claude_report(&files, now);
+            let r = claude_report(&files, now, false);
             (r.windows.map(|w| w.len()), r.measured)
         };
         assert_eq!(seen(NOW + 60), (Ok(2), Some(NOW)));
@@ -511,6 +515,8 @@ mod tests {
         fs::write(&old, r#"{"version":1,"source":"otro","measured_utc":"x"}"#).unwrap();
         let none = seen(NOW).0.unwrap_err();
         assert!(none.contains("/usage") && none.contains("mst conectar claude"));
+        let linked = claude_report(&[], 0, true).windows.unwrap_err();
+        assert!(linked.starts_with("Conectado") && linked.contains("/usage"), "{linked}");
         fs::remove_dir_all(dir).unwrap();
     }
 
