@@ -47,6 +47,15 @@ pub fn attendance(list: &[Attendance]) -> String {
         return "Moodle no ofrece la asistencia de tus cursos en esta conexión.".into();
     }
     let line = |a: &Attendance| match a.sessions {
+        Some((done, total)) if a.percent.is_some() => {
+            let percent = a.percent.unwrap_or(0);
+            format!(
+                "{} {percent}% de asistencia, {done} de {total} sesiones registradas. {}, {}",
+                bar(percent.into(), 100),
+                a.course,
+                a.name
+            )
+        }
         Some((done, total)) => format!("{}, {}: {done} de {total} sesiones registradas", a.course, a.name),
         None => format!("{}, {}: consúltala en Moodle", a.course, a.name),
     };
@@ -63,13 +72,16 @@ pub fn limits(reports: &[Report], now: i64) -> String {
             Err(e) => out.extend(e.lines().map(|l| format!("  {l}"))),
             Ok(windows) => {
                 for w in windows {
-                    let filled = usize::from(w.left.min(100)).div_ceil(10);
-                    let bar = "█".repeat(filled) + &"░".repeat(10 - filled);
                     let reset = w.resets.map_or(String::new(), |t| match when::span(t - now).as_str() {
                         "ahora" => ", se renueva ahora".into(),
                         s => format!(", se renueva en {s}"),
                     });
-                    out.push(format!("  {:<8} {bar} {}% libre{reset}", w.label, w.left));
+                    out.push(format!(
+                        "  {:<8} {} {}% libre{reset}",
+                        w.label,
+                        bar(w.left.div_ceil(10).into(), 10),
+                        w.left
+                    ));
                 }
                 if let Some(m) = r.measured {
                     out.push(format!("  Medido {}", when::due(m, now)));

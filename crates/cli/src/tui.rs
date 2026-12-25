@@ -222,7 +222,7 @@ impl Tui {
         let width = Line::raw(&self.input).width();
         let skip = (width + 1).saturating_sub(inner.width as usize) as u16;
         let text = if self.input.is_empty() {
-            Line::styled("Dame lo que sea", Style::new().fg(p.soft))
+            Line::styled("Escribe una cuenta, una nota, un archivo…", Style::new().fg(p.soft))
         } else {
             Line::raw(&self.input)
         };

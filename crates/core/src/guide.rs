@@ -1,0 +1,66 @@
+//! Qué se le puede dar a Maestro. Lo muestra la ventana al pulsar «?».
+
+#[derive(serde::Serialize)]
+pub struct Entry {
+    pub title: &'static str,
+    pub about: &'static str,
+    pub examples: &'static [&'static str],
+}
+
+const fn entry(title: &'static str, about: &'static str, examples: &'static [&'static str]) -> Entry {
+    Entry { title, about, examples }
+}
+
+pub const GUIDE: [Entry; 12] = [
+    entry(
+        "Un archivo",
+        "Ábrelo con el botón Archivo o suéltalo en la ventana. Maestro muestra Markdown, PDF, LaTeX, HTML, CSV, cuadernos de Jupyter, JSON, texto e imágenes; Word, Excel y PowerPoint se abren en su programa.",
+        &[],
+    ),
+    entry(
+        "Una cuenta",
+        "Escríbela tal cual y verás el resultado mientras tecleas. Enter lo copia.",
+        &["(18.5+17)/2", "15000*0.15", "2^10"],
+    ),
+    entry(
+        "Una nota",
+        "Una frase de tres palabras o más se guarda como nota. Si es más corta, empieza por «nota».",
+        &["comprar pan mañana", "nota wifi"],
+    ),
+    entry(
+        "Una aplicación",
+        "Escribe «abrir» y su nombre. En Apps puedes marcar tus favoritas para tenerlas en Inicio.",
+        &["abrir calculadora", "apps"],
+    ),
+    entry("Un color", "En hexadecimal, con # o sin él. Te da su valor RGB y una muestra.", &["#7d9f88", "#fa0"]),
+    entry("Una fórmula", "En LaTeX. La verás escrita como en un libro.", &[r"\frac{-b \pm \sqrt{b^2-4ac}}{2a}"]),
+    entry("JSON", "Lo ordena para que se lea y avisa si está mal escrito.", &[r#"{"nombre":"Ana","notas":[9,10]}"#]),
+    entry("Un enlace", "Se abre en tu navegador.", &["https://es.wikipedia.org"]),
+    entry(
+        "Tu universidad",
+        "Lo que tienes en Moodle: tareas, entregas y asistencia.",
+        &["tareas", "asistencia", "tareas demo"],
+    ),
+    entry(
+        "Tu equipo",
+        "Cómo va el procesador, qué ocupa el disco y cuánto te queda de Codex y Claude.",
+        &["equipo", "espacio", "limites"],
+    ),
+    entry(
+        "El aspecto",
+        "Seis temas, o el que salga de tu color favorito, y cuatro estilos para leer documentos.",
+        &["tema océano", "tema #a58569", "estilo cuaderno", "ajustes"],
+    ),
+    entry("Maestro", "El atajo abre la ventana desde cualquier sitio.", &["atajo", "actualizar"]),
+];
+
+#[test]
+fn todos_los_ejemplos_se_reconocen() {
+    use crate::{Thing, detect};
+    for text in GUIDE.iter().flat_map(|e| e.examples) {
+        let t = detect(text);
+        assert!(!matches!(t, Thing::Empty | Thing::BadJson | Thing::Unknown(..)), "{text}: {t:?}");
+    }
+    assert!(matches!(detect(GUIDE[1].examples[1]), Thing::Number(_)));
+    assert!(matches!(detect(GUIDE[5].examples[0]), Thing::Formula(_)));
+}

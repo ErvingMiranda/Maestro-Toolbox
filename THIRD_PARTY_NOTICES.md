@@ -35,7 +35,7 @@ Las que Maestro usa directamente:
 | [sysinfo](https://crates.io/crates/sysinfo) | Procesador, memoria y discos | MIT |
 | [rayon](https://crates.io/crates/rayon) | Medir carpetas en paralelo | MIT o Apache-2.0 |
 | [trash](https://crates.io/crates/trash) | Papelera | MIT |
-| [windows](https://crates.io/crates/windows) | Aplicaciones y accesos directos en Windows | MIT o Apache-2.0 |
+| [windows](https://crates.io/crates/windows) | Aplicaciones, accesos directos y lo que suena en Windows | MIT o Apache-2.0 |
 | [tauri-plugin-single-instance](https://crates.io/crates/tauri-plugin-single-instance) | Una sola ventana | Apache-2.0 o MIT |
 | [base64](https://crates.io/crates/base64) | Imágenes incrustadas | MIT o Apache-2.0 |
 

@@ -2,7 +2,7 @@
 
 mod tui;
 
-use maestro_core::{Thing, detect, run};
+use maestro_core::{Thing, claude, detect, run};
 use std::{
     io::{IsTerminal, Read, Write, stdin, stdout},
     path::Path,
@@ -10,7 +10,7 @@ use std::{
 };
 
 const HELP: &str = "\
-Dale a Maestro lo que sea y sabrá qué hacer. `maestro` y `mst` son lo mismo.
+Escribe algo y Maestro lo resuelve según lo que sea. `maestro` y `mst` son lo mismo.
 
   mst                      abre la interfaz de terminal
   mst apuntes.md           muestra un documento; se actualiza al guardar
@@ -20,9 +20,10 @@ Dale a Maestro lo que sea y sabrá qué hacer. `maestro` y `mst` son lo mismo.
   mst nota comprar pan     guarda una nota (mst notas las muestra)
 
   mst tareas               lo que tienes pendiente en Moodle
-  mst asistencia           tus sesiones registradas
+  mst asistencia           tu porcentaje y las sesiones registradas
   mst conectar             inicia sesión en Moodle
   mst limites              cuánto te queda de Codex y Claude Code
+  mst conectar claude      deja que Maestro lea esa cuota (mst desconectar claude lo deshace)
 
   mst abrir spotify        abre una aplicación (mst apps las muestra todas)
   mst equipo               procesador, memoria, discos y qué programas pesan más
@@ -60,10 +61,22 @@ pub fn main() -> ExitCode {
         return if text.trim().is_empty() { say(HELP) } else { act(&detect(text)) };
     }
     // Línea de estado de Claude Code: recibe JSON y nunca debe romperle la interfaz.
-    if args == ["estado-claude"] {
+    // Detrás puede venir la línea de estado que ya había: manda la suya si dice algo.
+    if args[0] == "estado-claude" && args.len() <= 2 {
         let mut json = String::new();
         let _ = stdin().take(1 << 20).read_to_string(&mut json);
-        return maestro_core::limits::claude_status_line(&json).map_or(ExitCode::SUCCESS, |l| say(&l));
+        let ours = maestro_core::limits::claude_status_line(&json);
+        let theirs = args.get(1).and_then(|p| claude::forward(p, &json));
+        return theirs.or(ours).map_or(ExitCode::SUCCESS, |l| say(&l));
+    }
+    if let [verb @ ("conectar" | "desconectar"), "claude"] = args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        let (done, said) = match verb {
+            "conectar" => {
+                (claude::connect(), "Listo. La cuota llegará con la próxima respuesta de Claude Code en una terminal.")
+            }
+            _ => (claude::disconnect(), "Listo. La línea de estado de Claude Code quedó como estaba."),
+        };
+        return done.map_or_else(|e| fail(&e), |()| say(said));
     }
     // Varios archivos a la vez, por ejemplo los que expande la shell.
     if args.len() > 1 && args.iter().all(|a| Path::new(a).is_file()) {

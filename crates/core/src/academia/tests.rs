@@ -299,9 +299,9 @@ fn answer(fake: &Shared, root: &str, route: &str, body: &str) -> Answer {
         },
         "tool_mobile_get_content" => {
             assert_eq!((get("args[0][value]"), get("args[1][value]"), get("args[2][value]")), ("99", "7", "42"));
-            let row = |k: &str, n: u8| format!("<ion-row><ion-col>{{{{ 'plugin.mod_attendance.{k}' | translate }}}}</ion-col><ion-col> <b>{n}</b>&nbsp;</ion-col></ion-row>");
-            let done = if f.mode == "impossible" { 40 } else { 26 };
-            ok(format!(r#"{{"disabled":false,"templates":[{{"html":"<ion-grid>{}{}</ion-grid>"}}]}}"#, row("sessionscompleted", done), row("sessionstotal", 31)))
+            let row = |k: &str, n: &str| format!("<ion-row><ion-col>{{{{ 'plugin.mod_attendance.{k}' | translate }}}}</ion-col><ion-col> <b>{n}</b>&nbsp;</ion-col></ion-row>");
+            let done = if f.mode == "impossible" { "40" } else { "26" };
+            ok(format!(r#"{{"disabled":false,"templates":[{{"html":"<ion-grid>{}{}{}</ion-grid>"}}]}}"#, row("sessionscompleted", done), row("percentagesessionscompleted", if f.mode == "sin porcentaje" { "-" } else { "87,5%" }), row("sessionstotal", "31")))
         }
         x => panic!("función inesperada: {x}"),
     }
@@ -698,6 +698,10 @@ fn asistencia_solo_cuenta_lo_que_moodle_publica() {
             ("Cerrado".into(), "Asistencia".into(), None, None),
         ]
     );
+    assert_eq!(attendance().unwrap()[0].percent, Some(88));
+    lab.set(|f| f.mode = "sin porcentaje");
+    let plain = attendance().unwrap().remove(0);
+    assert_eq!((plain.sessions, plain.percent), (Some((26, 31)), None));
     lab.set(|f| f.mode = "impossible");
     assert_eq!(attendance().unwrap()[0].sessions, None);
     lab.set(|f| f.mode = "no-attendance");
