@@ -19,9 +19,10 @@ flowchart TD
     cmd --> detect
     tui --> detect
     win --> detect
-    run --> store[("Notas, tema<br/>y recientes")]
+    run --> store[("Notas, ajustes<br/>y recientes")]
     run --> moodle["Moodle"]
     run --> codex["Codex CLI"]
+    run --> eq["Equipo, espacio<br/>y aplicaciones"]
     run --> os["Navegador o aplicación<br/>del sistema"]
 ```
 

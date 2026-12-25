@@ -8,11 +8,12 @@ Maestro no tiene telemetría, cuentas propias ni servidor. Lo que haces se queda
 | Abres un enlace, o `mst actualizar` | Tu navegador abre esa página |
 | Pides `mst limites` | El programa `codex` de tu equipo, que consulta a su propio servicio |
 
-Nada más. Ver documentos, calcular, tomar notas y usar la demo de Academia funcionan sin conexión. Maestro no comprueba actualizaciones por su cuenta.
+Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicaciones y usar la demo de Academia funcionan sin conexión. Maestro no comprueba actualizaciones por su cuenta.
 
 ## Qué guarda y dónde
 
-- **Notas, tema y recientes**: archivos de texto en tu carpeta de datos. No están cifrados, así que no uses las notas para contraseñas. Mira [[Temas y personalización|Temas-y-personalizacion]].
+- **Notas, ajustes, favoritas y recientes**: archivos de texto en tu carpeta de datos. No están cifrados, así que no uses las notas para contraseñas. Mira [[Temas y personalización|Temas-y-personalizacion]].
+- **Uso del equipo y tamaño de tus carpetas**: en ningún sitio. Se mide al abrir la vista y se olvida al salir.
 - **Token de Moodle**: en el almacén de credenciales del sistema, y solo si pediste recordar la sesión.
 - **Dirección de tu Moodle y usuario**: en `academia.json`, en la misma carpeta de datos, si recordaste la sesión.
 - **Contraseña de Moodle**: en ningún sitio.
@@ -27,6 +28,14 @@ Nada más. Ver documentos, calcular, tomar notas y usar la demo de Academia func
 - Mientras escribes, Maestro no consulta rutas de red como `\\servidor\carpeta`. Solo lo hace si pides abrir una. Windows podría enviar tus credenciales a ese servidor.
 - Los enlaces solo se abren si son `http` o `https`. Office se abre con tu aplicación; un ejecutable, nunca.
 - LaTeX solo se compila cuando pulsas el botón.
+
+- Un cuaderno de Jupyter se muestra con sus resultados guardados. No se ejecuta y el HTML que traiga se omite.
+
+## Cómo se protegen tus archivos
+
+- Borrar es siempre enviar a la Papelera, con confirmación.
+- Solo se puede enviar algo que esté dentro de la carpeta que acabas de medir.
+- Los discos, las carpetas del sistema y las principales de tu usuario están bloqueados.
 
 ## Cómo se protege tu Moodle
 

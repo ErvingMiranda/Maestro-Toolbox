@@ -4,6 +4,26 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [1.1.0] - 2026-12-24
+
+### Añadido
+
+- **Equipo**: procesador, memoria, discos y los programas que más pesan, en vivo.
+- **Espacio**: un mapa de qué ocupa un disco o una carpeta, con envío a la Papelera bajo confirmación.
+- **Apps**: las aplicaciones del menú Inicio, con favoritas en la pantalla de inicio y `mst abrir spotify`. Solo en Windows.
+- `mst atajo m`, para abrir Maestro con Ctrl + Alt + M sin dejar nada en segundo plano. Solo en Windows.
+- Cuatro temas nuevos, océano, lavanda, café y noche, y el tuyo a partir de cualquier color.
+- Cuatro estilos de lectura: Maestro, Académico, Cuaderno y Pizarra.
+- El visor resalta código, muestra los CSV como tabla y abre cuadernos de Jupyter.
+- **Imprimir**, que también guarda en PDF.
+- Vista **Ajustes** con el tema, el estilo y el atajo.
+- `AGENTS.md` y `CLAUDE.md` para trabajar en el repositorio con agentes.
+
+### Cambiado
+
+- Volver a abrir Maestro trae al frente la ventana que ya estaba abierta, en lugar de crear otra.
+- El código se repartió en un archivo por tarea, y la CI comprueba el formato de la ventana y el título de cada Pull Request.
+
 ## [1.0.0] - 2026-12-24
 
 Primera versión en Rust. Sustituye al Maestro de PowerShell, archivado en [Maestro-CLI](https://github.com/ErvingMiranda/Maestro-CLI). Si vienes de ahí, lee [cómo pasar desde la 0.9](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Venir-de-la-0.9).
@@ -35,5 +55,6 @@ Primera versión en Rust. Sustituye al Maestro de PowerShell, archivado en [Maes
 - **Delegar** y la agenda clásica con token manual, en Academia.
 - LuaLaTeX, `latexmk` y la opción `--engine`.
 
-[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.0.0...HEAD
+[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/releases/tag/v1.0.0

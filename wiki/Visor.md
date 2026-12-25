@@ -12,11 +12,31 @@ La terminal queda libre enseguida: la ventana es un proceso aparte.
 | LaTeX | `.tex` | El texto, y el PDF cuando pulses **Compilar a PDF** |
 | PDF | `.pdf` | Dentro de la ventana |
 | HTML | `.html` `.htm` | Vista estática, sin scripts |
-| Datos y texto | `.json` `.csv` `.txt` `.log` | Texto |
+| Código | `.py` `.java` `.c` `.cpp` `.js` `.sql` `.rs` y más | Con colores |
+| Tablas | `.csv` | Tabla, también si separa con punto y coma |
+| Jupyter | `.ipynb` | Las celdas y los resultados guardados, sin ejecutar nada |
+| Datos y texto | `.json` `.txt` `.log` | Texto |
 | Imágenes | `.png` `.jpg` `.jpeg` `.gif` `.webp` `.svg` | Imagen |
 | Office | `.docx` `.xlsx` `.pptx` | Se abre con la aplicación de tu sistema |
 
-Límites de tamaño: 8 MB para texto y HTML, 20 MB por imagen y 200 MB para un PDF.
+De un CSV se muestran las primeras 2000 filas. Límites de tamaño: 8 MB para texto y HTML, 20 MB por imagen y 200 MB para un PDF.
+
+## Estilos de lectura
+
+Elige el que prefieras en la lista de arriba del documento, en **Ajustes** o con `mst estilo cuaderno`. Maestro lo recuerda.
+
+![El mismo apunte en los cuatro estilos](https://raw.githubusercontent.com/ErvingMiranda/Maestro-Toolbox/main/docs/assets/estilos.png)
+
+- **Maestro**: limpio y claro. Es el inicial.
+- **Académico**: letra con remates y texto justificado, como un artículo.
+- **Cuaderno**: letra a mano sobre renglones.
+- **Pizarra**: fondo oscuro para leer de noche.
+
+El estilo se aplica a Markdown, código, tablas, cuadernos y texto. Un PDF, una imagen o un HTML se ven como son.
+
+## Imprimir o guardar en PDF
+
+Pulsa **Imprimir**. En Windows, elige la impresora **Microsoft Print to PDF** si quieres un archivo. Sale solo el documento, sobre papel blanco y con el estilo que tengas puesto.
 
 ## Fórmulas y diagramas
 

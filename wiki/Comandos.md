@@ -43,13 +43,29 @@ $OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 La tubería acepta cualquier texto UTF-8, no solo JSON, hasta 16 MiB.
 
-## Notas y tema
+## Notas y aspecto
 
 | Escribes | Qué pasa |
 | --- | --- |
 | `mst nota comprar pan` | Guarda una nota |
 | `mst notas` | Muestra tus notas, la más nueva primero |
-| `mst tema atardecer` | Cambia el tema: `bosque` o `atardecer` |
+| `mst tema océano` | Cambia el tema: `bosque`, `atardecer`, `océano`, `lavanda`, `café` o `noche` |
+| `mst tema "#7d9f88"` | Crea un tema con ese color |
+| `mst estilo cuaderno` | Cómo se ven los documentos: `maestro`, `académico`, `cuaderno` o `pizarra` |
+| `mst ajustes` | Abre los ajustes en la ventana |
+
+## Equipo y aplicaciones
+
+| Escribes | Qué pasa |
+| --- | --- |
+| `mst equipo` | Procesador, memoria, discos y los programas que más pesan |
+| `mst espacio` | Qué ocupa el disco del sistema |
+| `mst espacio C:\Users` | Qué ocupa esa carpeta |
+| `mst apps` | Tus aplicaciones |
+| `mst abrir spotify` | Abre una aplicación |
+| `mst atajo m` | Ctrl + Alt + M abrirá Maestro. `mst atajo no` lo quita |
+
+Los detalles están en [[Tu equipo|Equipo]] y [[Aplicaciones y atajo|Aplicaciones]].
 
 ## Academia y límites
 
