@@ -9,7 +9,9 @@ const STATES = {
   unknown: 'Estado sin confirmar',
 };
 
-let turnAc = 0; // cada pantalla nueva invalida las respuestas que lleguen tarde
+const RECENT = 30 * 6e4;
+let turnAc = 0, // cada pantalla nueva invalida las respuestas que lleguen tarde
+  staged = 0; // cuándo se abrió la pantalla actual; a cero, hay que consultarla otra vez
 
 function stage(title, tools = []) {
   view('academia');
@@ -18,6 +20,7 @@ function stage(title, tools = []) {
   $('ac-body').replaceChildren(el('p', 'muted busy', 'Consultando Moodle…'));
   $('ac-body').scrollTop = 0;
   $('ac-title').focus();
+  staged = Date.now();
   return ++turnAc;
 }
 const put = (mine, ...nodes) => {
@@ -92,7 +95,8 @@ async function connect() {
     f.password.value = '';
     try {
       await invoke('login', data);
-      if (mine === turnAc && !$('academia').hidden) agenda(false);
+      if ($('academia').hidden) staged = 0;
+      else if (mine === turnAc) agenda(false);
     } catch (err) {
       note.textContent = String(err);
       note.hidden = false;
@@ -175,6 +179,33 @@ async function forget() {
     problem(e);
   }
 }
+// Un registro de asistencia: el porcentaje, una barra y cuánto va del curso.
+function attended({ name, sessions, percent, url }) {
+  const row = el('div', 'file attended'),
+    info = el('div'),
+    [done, total] = sessions ?? [0, 0],
+    detail = !sessions
+      ? 'Consúltala en Moodle'
+      : !total
+        ? 'Todavía sin sesiones'
+        : `${done} de ${total} sesiones registradas`;
+  info.append(el('b', '', percent == null ? name : `${percent}%`));
+  info.append(el('small', '', percent == null ? detail : `${name}, ${detail}`));
+  if (total) {
+    const bar = el('div', 'track'),
+      logged = el('i'),
+      present = el('i', 'on');
+    bar.setAttribute('aria-hidden', 'true');
+    logged.style.width = `${(done / total) * 100}%`;
+    present.style.width = `${((done / total) * (percent ?? 0)).toFixed(1)}%`;
+    bar.append(logged, present);
+    info.append(bar);
+  }
+  row.append(info);
+  if (url) row.append(link('Abrir en Moodle', url));
+  return row;
+}
+
 async function attendance() {
   if (!(await invoke('session'))) return connect();
   const mine = stage('Asistencia', [button('Volver a tareas', () => agenda(false))]);
@@ -183,23 +214,21 @@ async function attendance() {
     put(
       mine,
       ...(list.length
-        ? list.map(a => {
-            const f = el('div', 'file'),
-              d = el('div');
-            d.append(
-              el('b', '', a.course),
-              el('br'),
-              el(
-                'small',
-                '',
-                a.sessions ? `${a.name}: ${a.sessions[0]} de ${a.sessions[1]} sesiones registradas` : a.name,
-              ),
-            );
-            f.append(d);
-            if (a.url) f.append(link('Abrir en Moodle', a.url));
-            return f;
+        ? [...Map.groupBy(list, a => a.course)].map(([course, items]) => {
+            const c = el('section', 'course');
+            c.append(el('h3', '', course), ...items.map(attended));
+            return c;
           })
         : [el('p', '', 'Moodle no ofrece la asistencia de tus cursos en esta conexión.')]),
+      ...(list.some(a => a.sessions?.[1])
+        ? [
+            el(
+              'p',
+              'muted',
+              'Lo claro de la barra es lo que asististe; lo tenue, las sesiones ya registradas; el resto, las que faltan. El porcentaje lo calcula Moodle.',
+            ),
+          ]
+        : []),
       el('p', 'muted', 'Las faltas por fecha solo se ven en Moodle.'),
     );
   } catch (e) {
@@ -309,15 +338,19 @@ async function deliver(course, task, upload) {
     const mine = stage('Enviando a Moodle');
     const d = await invoke('confirm', { plan: p.id });
     // El resultado se dice siempre, aunque la persona ya esté en otra pantalla.
-    if (!$('academia').hidden) await (mine === turnAc ? detail(course, task, d) : agenda(false));
+    if ($('academia').hidden) staged = 0;
+    else await (mine === turnAc ? detail(course, task, d) : agenda(false));
     bounce();
     card('Listo', `Moodle confirmó el resultado de «${p.name}».`);
   } catch (e) {
-    if (!$('academia').hidden) detail(course, task);
+    if ($('academia').hidden) staged = 0;
+    else detail(course, task);
     problem(e);
   } finally {
     delivering = false;
   }
 }
 
-$('go-academia').onclick = VIEWS.academia;
+// La pestaña vuelve a donde estabas. Pulsarla otra vez, o tras un rato, consulta de nuevo.
+$('go-academia').onclick = () =>
+  $('academia').hidden && Date.now() - staged < RECENT ? view('academia') : VIEWS.academia();

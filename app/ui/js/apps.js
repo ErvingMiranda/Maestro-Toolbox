@@ -98,7 +98,6 @@ function filterApps() {
 VIEWS.apps = async () => {
   view('apps');
   const mine = opening;
-  $('apps-q').value = '';
   $('apps-q').focus();
   try {
     if (!(await showApps(false)))

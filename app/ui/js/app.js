@@ -80,10 +80,12 @@ async function go() {
   }
 }
 
+// Lo que estabas escribiendo sigue ahí al volver.
 function home() {
-  clear();
   view('start');
   refresh();
+  hear();
+  if ($('q').value) think();
   $('q').focus();
 }
 
@@ -96,20 +98,21 @@ $('pick').onclick = async () => {
   const p = await invoke('pick');
   if (p) open(p);
 };
-$('home').onclick = home;
+$('home').onclick = $('go-start').onclick = home;
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase(),
     c = e.ctrlKey || e.metaKey;
   if (c && k === 'k') {
     e.preventDefault();
-    $('q').focus();
+    home();
     $('q').select();
   }
   if (c && k === 'o') {
     e.preventDefault();
     $('pick').click();
   }
-  if (k === 'escape' && !$('ask').open) $('answer').firstChild || $('q').value ? clear() : home();
+  if (k === 'escape' && !$('ask').open)
+    $('answer').firstChild || (!$('start').hidden && $('q').value) ? clear() : home();
 });
 listen('tauri://drag-enter', () => $('win').classList.add('over'));
 listen('tauri://drag-leave', () => $('win').classList.remove('over'));
@@ -145,7 +148,10 @@ refresh().then(async () => {
 // Se volvió a llamar a Maestro con la ventana ya abierta.
 listen('again', ({ payload }) => {
   if (payload) return VIEWS[payload.slice(2)]?.();
-  $('q').focus();
+  if (!$('reader').hidden) return; // no quita un documento de delante
+  home();
   $('q').select();
 });
+tick();
+hear();
 watch();
