@@ -40,7 +40,7 @@ jobs:
       - run: npx --yes prettier@3.6.2 --check app/ui
       - run: for f in app/ui/js/*.js; do node --check "$f"; done
   titulo:
-    # El título del Pull Request acaba siendo el commit de main.
+    # El título del Pull Request puede acabar siendo un commit.
     name: Título en Conventional Commits
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
