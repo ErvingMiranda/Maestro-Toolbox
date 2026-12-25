@@ -32,7 +32,7 @@ fn is_date(s: &str) -> bool {
 }
 
 /// Doce cifras significativas esconden el ruido binario de 0.1 + 0.2.
-fn format(v: f64) -> String {
+pub(crate) fn format(v: f64) -> String {
     let r: f64 = format!("{v:.11e}").parse().unwrap_or(v);
     if r == 0.0 {
         "0".into()

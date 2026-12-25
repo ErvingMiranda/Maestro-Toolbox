@@ -1,6 +1,6 @@
 //! Decide qué es lo que llega. Se ejecuta con cada tecla: rápido, sin red y sin efectos.
 
-use crate::{Shortcut, Thing, apps, calc, shortcut, store};
+use crate::{Shortcut, Thing, apps, calc, formula, shortcut, store};
 use std::path::{Path, PathBuf};
 
 const DOC_EXT: &[&str] = &[
@@ -13,6 +13,7 @@ const COMMANDS: &[&str] = &[
     "view",
     "nota",
     "notas",
+    "formula",
     "tema",
     "estilo",
     "tareas",
@@ -60,6 +61,7 @@ pub fn detect(raw: &str) -> Thing {
         "actualizar" | "update" => return Thing::Update,
         "nota" | "note" => return Thing::Unknown(s.into(), Some("nota comprar pan")),
         "ver" | "view" | "abrir" | "open" => return Thing::Unknown(s.into(), Some("ver apuntes.md")),
+        "formula" => return Thing::Unknown(s.into(), Some("formula sqrt(x)/2")),
         "estilo" => return Thing::Unknown(s.into(), Some("estilo cuaderno")),
         "tema" | "theme" => return Thing::Unknown(s.into(), Some("tema bosque")),
         _ => {}
@@ -76,6 +78,7 @@ pub fn detect(raw: &str) -> Thing {
                 return doc(rest);
             }
             "nota" | "note" => return Thing::Note(rest.into()),
+            "formula" if formula(rest, true).is_some() => return formula(rest, true).unwrap_or(Thing::Empty),
             "espacio" | "disco" if is_local_dir(rest) => return Thing::Space(Some(absolute(rest.trim_matches('"')))),
             "atajo" if shortcut::parse(rest).is_some() => {
                 return shortcut::parse(rest).map(Shortcut::Set).map_or(Thing::Empty, Thing::Shortcut);
@@ -119,6 +122,11 @@ pub fn detect(raw: &str) -> Thing {
     if let Some(a) = apps::exact(s) {
         return Thing::Launch(a);
     }
+    if !has_doc_ext(s)
+        && let Some(f) = formula(s, false)
+    {
+        return f;
+    }
     if (!sentence || has_doc_ext(s))
         && let Some(c) = COMMANDS.iter().find(|c| close(&verb, c))
     {
@@ -126,9 +134,6 @@ pub fn detect(raw: &str) -> Thing {
     }
     if has_doc_ext(s) {
         return Thing::MissingDoc(s.into());
-    }
-    if is_formula(s) {
-        return Thing::Formula(s.trim_matches('$').trim().into());
     }
     // Con una o dos palabras, mejor preguntar que guardar basura.
     if sentence {
@@ -192,7 +197,18 @@ pub(crate) fn color(low: &str) -> Option<(u8, u8, u8)> {
     Some(((n >> 16) as u8, (n >> 8) as u8, n as u8))
 }
 
-fn is_formula(s: &str) -> bool {
+/// En LaTeX o como en el cuaderno. Con `sure`, la persona ya dijo que es una fórmula.
+fn formula(s: &str, sure: bool) -> Option<Thing> {
+    if is_latex(s) {
+        return Some(Thing::Formula(s.trim_matches('$').trim().into()));
+    }
+    Some(match formula::read(s, sure)? {
+        formula::Math::Value(v) => Thing::Number(v),
+        formula::Math::Tex(t) => Thing::Formula(t),
+    })
+}
+
+fn is_latex(s: &str) -> bool {
     if s.len() > 2 && s.starts_with('$') && s.ends_with('$') {
         return true;
     }
@@ -259,6 +275,13 @@ mod tests {
         assert_eq!(detect("{a"), Thing::BadJson);
         assert_eq!(detect("\\frac{1}{2}"), Thing::Formula("\\frac{1}{2}".into()));
         assert_eq!(detect("$x^2$"), Thing::Formula("x^2".into()));
+        assert_eq!(detect("x^2/3"), Thing::Formula(r"\frac{x^{2}}{3}".into()));
+        assert_eq!(detect("sqrt(16)"), Thing::Number("4".into()));
+        assert_eq!(detect("fórmula F = ma"), Thing::Formula("F = m a".into()));
+        assert!(matches!(detect("formula 1 este domingo"), Thing::Note(_)));
+        assert!(matches!(detect("formula"), Thing::Unknown(_, Some(_))));
+        assert!(matches!(detect("PIN = 1234"), Thing::Note(_)));
+        assert!(matches!(detect(r"\notas\apuntes.md"), Thing::MissingDoc(_)));
         assert_eq!(detect("comprar pan mañana"), Thing::Note("comprar pan mañana".into()));
     }
 

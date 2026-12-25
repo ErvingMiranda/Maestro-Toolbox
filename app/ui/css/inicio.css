@@ -166,6 +166,13 @@
   padding: 4px;
 }
 @media (max-width: 640px) {
+  #keys {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  #keys button {
+    flex: none;
+  }
   #widgets {
     flex-direction: column;
     align-items: start;

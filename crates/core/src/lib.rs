@@ -8,6 +8,7 @@ pub mod calc;
 pub mod claude;
 mod detect;
 pub mod formats;
+mod formula;
 pub mod guide;
 pub mod limits;
 pub mod machine;

@@ -14,7 +14,7 @@ flowchart LR
     end
     subgraph nucleo["crates/core"]
         lib["detect y action"]
-        calc["calc"]
+        calc["calc y formula"]
         md["markdown y formats"]
         eq["machine, space y apps"]
         aca["academia"]
@@ -51,6 +51,7 @@ flowchart LR
 | `crates/core/src/detect.rs` | Decide qué es lo que llega |
 | `crates/core/src/action.rs` | Qué se muestra (`describe`) y qué se hace (`run`) |
 | `crates/core/src/calc.rs` | Cuentas |
+| `crates/core/src/formula.rs` | Matemáticas escritas como en el cuaderno: su resultado o su LaTeX |
 | `crates/core/src/markdown.rs` | Markdown a HTML seguro |
 | `crates/core/src/formats.rs` | Código, CSV y cuadernos de Jupyter a HTML seguro |
 | `crates/core/src/machine.rs` | Procesador, memoria, discos y programas |
