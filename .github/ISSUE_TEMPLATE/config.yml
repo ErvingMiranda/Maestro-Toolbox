@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Wiki
+    url: https://github.com/ErvingMiranda/Maestro-Toolbox/wiki
+    about: Instalación, comandos y preguntas frecuentes. Quizá la respuesta ya está ahí.
+  - name: Fallo de seguridad
+    url: https://github.com/ErvingMiranda/Maestro-Toolbox/security/advisories/new
+    about: Repórtalo en privado, no en un issue.

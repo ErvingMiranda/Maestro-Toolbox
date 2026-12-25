@@ -1,0 +1,11 @@
+/target
+/target-*
+/app/gen
+/app/bin
+/dist
+.env*
+*.pem
+*.pfx
+*.log
+.DS_Store
+Thumbs.db

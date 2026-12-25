@@ -1,0 +1,77 @@
+//! Abrir cosas fuera de este proceso, sin pasar nunca por un intérprete de comandos.
+
+use std::{
+    ffi::OsStr,
+    path::Path,
+    process::{Command, Stdio},
+};
+
+/// Lo que la ventana de Maestro sabe mostrar.
+const VIEWABLE: &[&str] = &[
+    "md", "markdown", "txt", "json", "csv", "log", "tex", "pdf", "html", "htm", "png", "jpg", "jpeg", "gif", "webp",
+    "svg",
+];
+/// Documentos que se delegan a la aplicación del sistema. Nada ejecutable.
+const EXTERNAL: &[&str] = &["docx", "xlsx", "pptx"];
+
+pub fn ext(p: &Path) -> String {
+    p.extension().unwrap_or_default().to_string_lossy().to_lowercase()
+}
+
+pub fn viewable(p: &Path) -> bool {
+    VIEWABLE.contains(&ext(p).as_str())
+}
+
+/// `arg` es un documento o una vista, como `--academia`.
+pub fn open_window(arg: Option<&OsStr>) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let app = exe.with_file_name(format!("maestro-app{}", std::env::consts::EXE_SUFFIX));
+    if !app.is_file() {
+        return Err(format!("No encuentro la ventana de Maestro en {}", app.display()));
+    }
+    spawn(app.as_os_str(), arg.as_slice())
+}
+
+pub fn open_external_doc(p: &Path) -> Result<(), String> {
+    match ext(p).as_str() {
+        e if EXTERNAL.contains(&e) => open_default(p.as_os_str()),
+        e => Err(format!("Todavía no sé mostrar archivos «.{e}».")),
+    }
+}
+
+pub fn open_url(u: &str) -> Result<(), String> {
+    let l = u.to_ascii_lowercase();
+    if !(l.starts_with("https://") || l.starts_with("http://")) {
+        return Err("Solo abro enlaces http y https.".into());
+    }
+    open_default(OsStr::new(u))
+}
+
+fn open_default(target: &OsStr) -> Result<(), String> {
+    if cfg!(windows) {
+        spawn(OsStr::new("rundll32.exe"), &[OsStr::new("url.dll,FileProtocolHandler"), target])
+    } else if cfg!(target_os = "macos") {
+        spawn(OsStr::new("open"), &[target])
+    } else {
+        spawn(OsStr::new("xdg-open"), &[target])
+    }
+}
+
+/// Lanza y no espera: la terminal queda libre al momento.
+fn spawn(exe: &OsStr, args: &[&OsStr]) -> Result<(), String> {
+    if let Some(log) = std::env::var_os("MAESTRO_UI_LOG") {
+        let line: Vec<_> = std::iter::once(exe).chain(args.iter().copied()).map(|a| a.to_string_lossy()).collect();
+        return std::fs::write(log, line.join("\t")).map_err(|e| e.to_string());
+    }
+    let mut cmd = Command::new(exe);
+    // Sin esto la ventana retiene la salida de `mst`, y `$x = mst apuntes.md` espera a que se cierre.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::inherit_handles(&mut cmd, false);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("No pude abrir {}: {e}", exe.to_string_lossy()))
+}

@@ -1,0 +1,69 @@
+# Contribuir
+
+Gracias por pasarte. Maestro es la caja de herramientas personal de su autor, abierta para quien le sirva. Los arreglos pequeños son bienvenidos sin avisar; para algo grande, abre antes una [idea](https://github.com/ErvingMiranda/Maestro-Toolbox/issues/new/choose) y así no trabajas de más.
+
+## Preparar el entorno
+
+Necesitas Git, Rust 1.101 o posterior y, para la ventana, las [dependencias de Tauri](https://v2.tauri.app/start/prerequisites/) de tu sistema.
+
+```sh
+git clone https://github.com/ErvingMiranda/Maestro-Toolbox.git
+cd Maestro-Toolbox
+cargo build                # los comandos
+cargo build --workspace    # también la ventana
+cargo run -- "2+2"
+```
+
+Para no tocar tus notas reales mientras pruebas, define `MAESTRO_HOME` con una carpeta temporal.
+
+## Antes de enviar un cambio
+
+```sh
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test                 # núcleo y comandos
+cargo test --workspace     # también la ventana
+```
+
+- Si cambias lógica, deja una prueba que falle sin tu cambio. Van al final del mismo archivo y usan solo `cargo test`.
+- Las pruebas no se conectan a un Moodle real, no ejecutan `codex` ni `claude` de verdad y no leen tus credenciales.
+- Usa datos inventados. La dirección de ejemplo es `https://moodle.example.test`. Nada de correos, tokens ni rutas personales, tampoco en capturas.
+- Si tocas la ventana, pruébala con los dos temas, solo con el teclado y con el movimiento reducido.
+
+## Ramas y Pull Requests
+
+`main` está protegida: todo entra por Pull Request con las comprobaciones en verde.
+
+1. Crea una rama desde `main`, por ejemplo `feat/binarios` o `fix/fecha-vencida`.
+2. Haz un cambio por Pull Request. Si te descubres escribiendo «y además», son dos.
+3. Cuenta qué cambia, por qué y cómo lo probaste.
+
+Los commits siguen [Conventional Commits](https://www.conventionalcommits.org/es/v1.0.0/), en español:
+
+```text
+feat: reconoce números binarios
+fix: conserva las tildes al leer desde una tubería
+docs: aclara la instalación en Linux
+chore: actualiza dependencias
+```
+
+## Qué encaja
+
+- **Una cosa que se reconoce por sí misma.** Si la persona tiene que recordar una opción, probablemente no es para la bandeja.
+- **Un propósito por cosa.** Hace algo evidente y nada más.
+- **Rápido.** Un comando local contesta al instante. Nada de red ni de trabajo pesado mientras se escribe.
+- **Igual en todas partes.** Si vive en `crates/core`, funciona en la terminal, en la interfaz de terminal y en la ventana.
+
+El paso a paso para añadir una está en la [wiki](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Arquitectura#añadir-una-cosa-nueva).
+
+## Qué no encaja
+
+- Orquestar agentes o lanzar tareas de IA. Se quitó a propósito al pasar a la 1.0.
+- Telemetría, cuentas propias o servicios intermedios.
+- Escribir en Moodle sin mostrar antes el efecto y pedir confirmación.
+- Sistemas de complementos, archivos de configuración largos u opciones para casos que nadie ha tenido.
+- Una dependencia nueva para lo que se resuelve en pocas líneas.
+
+## Seguridad y convivencia
+
+Los fallos de seguridad van por el [canal privado](SECURITY.md), no por un issue. Al participar aceptas el [código de conducta](CODE_OF_CONDUCT.md). Tu aporte se publica bajo la [licencia MIT](LICENSE) del proyecto.

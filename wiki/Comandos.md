@@ -1,0 +1,105 @@
+La regla es una: escribe `mst` y dale la cosa. No hace falta decir qué es.
+
+`maestro` y `mst` son intercambiables en todos los ejemplos. Las mayúsculas y las tildes dan igual: `mst límites` y `mst limites` hacen lo mismo.
+
+## Darle una cosa
+
+| Escribes | Qué pasa |
+| --- | --- |
+| `mst` | Abre la interfaz de terminal |
+| `mst apuntes.md` | Abre el documento en la ventana y lo refresca cuando guardas |
+| `mst ver apuntes.md` | Lo mismo, más explícito. También valen `view`, `abrir` y `open` |
+| `mst uno.md dos.pdf` | Abre cada archivo |
+| `mst "(18.5+17)/2"` | `17.75` |
+| `mst 7d9f88` | `rgb(125, 159, 136)` |
+| `'{"a":1}' \| mst` | JSON revisado y con sangría |
+| `mst https://example.com` | Abre el enlace en tu navegador |
+| `mst comprar pan mañana` | La guarda como nota, porque es una frase |
+
+### Cuentas
+
+Entiende `+ - * / % ^` y paréntesis, con coma o punto decimal. `50%` es 0.5, `10%3` es el resto y `2^10` es una potencia. Una fecha como `2026-12-24` no se toma por una resta.
+
+### Colores
+
+`mst 7d9f88` funciona sin comillas. Con almohadilla, ponlas (`mst '#7d9f88'`), porque la terminal toma `#` como comentario. La forma corta `#abc` solo vale con almohadilla. En la ventana y en la interfaz de terminal puedes escribir `#7d9f88` tal cual.
+
+### JSON
+
+Lo más seguro es pasarlo por una tubería:
+
+```powershell
+'{"a":1}' | mst
+Get-Content datos.json -Raw -Encoding UTF8 | mst
+```
+
+También vale como argumento, `mst '{"a":1}'`, en Bash, Zsh y PowerShell 7.3 o posterior. Windows PowerShell 5.1 quita las comillas interiores antes de llamar al programa, así que Maestro recibe un JSON roto y te lo dice.
+
+Windows PowerShell 5.1 también cambia tildes y eñes por `?` al enviar texto por una tubería. Se arregla en esa terminal, o en tu perfil, con:
+
+```powershell
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+```
+
+La tubería acepta cualquier texto UTF-8, no solo JSON, hasta 16 MiB.
+
+## Notas y tema
+
+| Escribes | Qué pasa |
+| --- | --- |
+| `mst nota comprar pan` | Guarda una nota |
+| `mst notas` | Muestra tus notas, la más nueva primero |
+| `mst tema atardecer` | Cambia el tema: `bosque` o `atardecer` |
+
+## Academia y límites
+
+| Escribes | Qué pasa |
+| --- | --- |
+| `mst tareas` | Lo que tienes pendiente en Moodle |
+| `mst tareas demo` | Tareas inventadas, para probar sin cuenta |
+| `mst asistencia` | Resumen de sesiones por curso |
+| `mst conectar` | Abre la ventana para iniciar sesión en Moodle |
+| `mst limites` | Cuánto te queda de Codex y Claude Code |
+
+Los detalles están en [[Academia|Academia]] y [[Límites|Limites]].
+
+## El programa
+
+| Escribes | Qué pasa |
+| --- | --- |
+| `mst app` | Abre la ventana |
+| `mst actualizar` | Muestra tu versión y abre la página de Releases |
+| `mst ayuda` | Resumen de comandos. También `--help` y `-h` |
+| `mst --version` | Número de versión |
+| `mst estado-claude` | Uso interno: línea de estado de Claude Code. Mira la página [Límites](Limites#activar-la-cuota-de-claude-code) |
+
+## Cómo decide
+
+Maestro prueba en este orden y se queda con lo primero que encaje: orden conocida, archivo que existe, color, JSON, enlace, cuenta, errata de una orden, archivo que no existe, fórmula y, por último, nota.
+
+- **Si te equivocas, sugiere.** `mst viw` responde `¿Querías decir «view»?`.
+- **Tres palabras o más forman una frase**, y las frases se guardan como nota. `mst ver si llueve mañana` es una nota, no la orden `ver`.
+- **Con una o dos palabras que no reconoce, pregunta** en vez de guardar algo que quizá no querías. Para guardarlas, usa `mst nota`.
+- **Un archivo tiene prioridad** sobre lo que parezca su nombre. Las órdenes tienen prioridad sobre los archivos.
+
+## Interfaz de terminal
+
+Se abre con `mst` a secas y responde mientras escribes.
+
+| Tecla | Acción |
+| --- | --- |
+| `Enter` | Actuar sobre lo escrito |
+| `↓` `↑` | Elegir un documento reciente, o moverte por una respuesta larga |
+| `RePág` `AvPág` | Moverte más rápido por una respuesta larga |
+| `Ctrl+T` | Cambiar de tema |
+| `Ctrl+U` | Vaciar la bandeja |
+| `Esc` | Vaciar o volver; si no hay nada que vaciar, salir |
+| `Ctrl+C` o `Ctrl+Q` | Salir |
+
+## En tus scripts
+
+La respuesta va a la salida estándar y los errores a la de errores. El código de salida es `0` si todo fue bien y `1` si no.
+
+```powershell
+$media = mst "(18.5+17)/2"
+```

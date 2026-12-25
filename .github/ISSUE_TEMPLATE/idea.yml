@@ -1,0 +1,29 @@
+name: Una idea
+description: Algo que Maestro debería reconocer o hacer mejor
+labels: [enhancement]
+body:
+  - type: textarea
+    id: situacion
+    attributes:
+      label: ¿Qué estabas intentando hacer?
+      description: La situación real, no la solución. Es lo que más ayuda.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: ¿Qué te gustaría darle a Maestro y qué debería responder?
+      placeholder: "Escribir: mst 0b1010. Que responda: 10"
+    validations:
+      required: true
+  - type: textarea
+    id: alternativa
+    attributes:
+      label: ¿Cómo lo resuelves hoy?
+  - type: checkboxes
+    id: encaja
+    attributes:
+      label: Antes de enviar
+      options:
+        - label: Leí [qué encaja y qué no](https://github.com/ErvingMiranda/Maestro-Toolbox/blob/main/CONTRIBUTING.md#qué-encaja)
+          required: true

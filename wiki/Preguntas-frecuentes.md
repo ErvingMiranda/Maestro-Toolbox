@@ -1,0 +1,47 @@
+### ¿Por qué hay dos comandos, `mst` y `maestro`?
+
+Son el mismo programa. `maestro` se recuerda y `mst` se escribe rápido.
+
+### ¿Por qué hacen falta comillas en `mst "(18.5+17)/2"`?
+
+Por la terminal, no por Maestro: para ella los paréntesis tienen significado propio. `mst 18*3` funciona sin comillas en PowerShell. En la ventana y en la interfaz de terminal nunca hacen falta.
+
+### Pasé un JSON correcto y dice que no se puede leer
+
+Seguramente usas Windows PowerShell 5.1, que quita las comillas interiores. Pásalo por una tubería: `'{"a":1}' | mst`. Más detalles en [[Comandos|Comandos#json]].
+
+### Escribí algo y lo guardó como nota
+
+Tres palabras o más que no son otra cosa se guardan como nota. Si no la querías, pulsa **Quitar** junto a ella en la ventana, o borra su línea en `notas.md`, dentro de [[tu carpeta de datos|Temas-y-personalizacion#tus-datos-son-archivos-de-texto]].
+
+### Dice que no encuentra la ventana
+
+`mst` busca `maestro-app` en su misma carpeta. Pasa cuando compilaste solo los comandos o copiaste `mst` suelto. Mira [[Instalación|Instalacion#compilar-desde-el-código]].
+
+### `maestro` abre el programa antiguo
+
+El Maestro de PowerShell se instalaba como una función del perfil, y PowerShell prefiere las funciones a los programas. Quítala como se explica en [[Venir de la 0.9|Venir-de-la-0.9]]. Mientras tanto, `mst` abre el nuevo.
+
+### ¿Funciona con el Moodle de mi universidad?
+
+Si tiene activado el servicio móvil y entras con usuario y contraseña en la propia página de Moodle, debería. Si entras con SSO, no. Mira [[Academia|Academia#si-no-puedes-entrar]].
+
+### ¿Puede entregar una tarea sin que me entere?
+
+No. Cada escritura en Moodle muestra antes qué va a pasar y espera tu confirmación.
+
+### ¿Por qué el diagrama o la fórmula no se dibuja?
+
+Revisa la sintaxis: el bloque debe empezar con ` ```mermaid ` y la fórmula ir entre `$` o `$$`. Si en otra herramienta se ve bien, [repórtalo](https://github.com/ErvingMiranda/Maestro-Toolbox/issues/new/choose) con el fragmento.
+
+### ¿Trae LaTeX?
+
+No, usa el que tengas instalado: Tectonic, pdfLaTeX o XeLaTeX. Mira qué puede y qué no en [[Visor|Visor#latex]].
+
+### ¿Se actualiza solo?
+
+No. `mst actualizar` abre la página de Releases cuando tú quieras.
+
+### ¿Hay versión para el teléfono?
+
+No.

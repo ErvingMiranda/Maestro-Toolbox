@@ -1,0 +1,44 @@
+Maestro no tiene telemetría, cuentas propias ni servidor. Lo que haces se queda en tu equipo.
+
+## Con quién se comunica
+
+| Cuándo | Con quién |
+| --- | --- |
+| Usas Academia | Tu Moodle, directamente y solo por HTTPS |
+| Abres un enlace, o `mst actualizar` | Tu navegador abre esa página |
+| Pides `mst limites` | El programa `codex` de tu equipo, que consulta a su propio servicio |
+
+Nada más. Ver documentos, calcular, tomar notas y usar la demo de Academia funcionan sin conexión. Maestro no comprueba actualizaciones por su cuenta.
+
+## Qué guarda y dónde
+
+- **Notas, tema y recientes**: archivos de texto en tu carpeta de datos. No están cifrados, así que no uses las notas para contraseñas. Mira [[Temas y personalización|Temas-y-personalizacion]].
+- **Token de Moodle**: en el almacén de credenciales del sistema, y solo si pediste recordar la sesión.
+- **Dirección de tu Moodle y usuario**: en `academia.json`, en la misma carpeta de datos, si recordaste la sesión.
+- **Contraseña de Moodle**: en ningún sitio.
+- **Cuota de Claude Code**: porcentajes y horas, si activaste la [[línea de estado|Limites]].
+- **PDF compilados de LaTeX**: en la carpeta temporal del sistema. Al compilar, Maestro borra los que tengan más de una semana.
+
+## Cómo se protege de un documento ajeno
+
+- El HTML dentro de un Markdown se muestra como texto y los enlaces ejecutables se anulan.
+- Los archivos HTML se ven aislados, con los scripts apagados y sin acceso a internet.
+- Un Markdown solo puede cargar imágenes que estén junto a él. Ni internet ni carpetas de red.
+- Mientras escribes, Maestro no consulta rutas de red como `\\servidor\carpeta`. Solo lo hace si pides abrir una. Windows podría enviar tus credenciales a ese servidor.
+- Los enlaces solo se abren si son `http` o `https`. Office se abre con tu aplicación; un ejecutable, nunca.
+- LaTeX solo se compila cuando pulsas el botón.
+
+## Cómo se protege tu Moodle
+
+- Solo HTTPS, y las redirecciones se bloquean para que el token no acabe en otro sitio.
+- Cada entrega se confirma antes y se comprueba después. Mira [[Academia|Academia#entregar-un-archivo]].
+
+## Lo que no puede evitar
+
+- Un programa malicioso que ya se ejecute con tu usuario puede leer lo mismo que tú, incluido el almacén de credenciales.
+- Un documento LaTeX en el que confiaste y no debías puede leer tus archivos al compilar.
+- El instalador no está firmado. Descárgalo solo de la [página de Releases](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest).
+
+## Encontré un fallo de seguridad
+
+No abras un issue público. Usa el [reporte privado de GitHub](https://github.com/ErvingMiranda/Maestro-Toolbox/security/advisories/new). El proceso está en [SECURITY.md](https://github.com/ErvingMiranda/Maestro-Toolbox/blob/main/SECURITY.md).

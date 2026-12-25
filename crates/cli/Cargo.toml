@@ -1,0 +1,19 @@
+[package]
+name = "maestro-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+default-run = "mst"
+
+[[bin]]
+name = "maestro"
+path = "src/bin/maestro.rs"
+
+[[bin]]
+name = "mst"
+path = "src/bin/mst.rs"
+
+[dependencies]
+maestro-core = { path = "../core" }
+ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }

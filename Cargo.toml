@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/cli", "app"]
+# `cargo build` y `cargo test` no compilan la ventana salvo que se pida con -p maestro-app.
+default-members = ["crates/core", "crates/cli"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+
+[profile.release]
+strip = true
+lto = "thin"

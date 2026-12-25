@@ -1,0 +1,64 @@
+name: Algo no funciona
+description: Maestro hizo algo distinto de lo que esperabas
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Los issues son públicos. No pegues contraseñas, tokens, la dirección de tu Moodle ni datos de tus compañeros.
+        Si es un fallo de seguridad, usa el [reporte privado](https://github.com/ErvingMiranda/Maestro-Toolbox/security/advisories/new).
+  - type: textarea
+    id: que-paso
+    attributes:
+      label: ¿Qué pasó?
+      description: Qué escribiste o soltaste, qué hizo Maestro y qué esperabas.
+      placeholder: |
+        Escribí: mst apuntes.md
+        Pasó: la ventana se abrió en blanco
+        Esperaba: ver el documento
+    validations:
+      required: true
+  - type: textarea
+    id: repetir
+    attributes:
+      label: ¿Cómo se repite?
+      description: Los pasos, y un archivo pequeño de ejemplo si hace falta.
+    validations:
+      required: true
+  - type: dropdown
+    id: donde
+    attributes:
+      label: ¿Dónde?
+      options:
+        - Terminal (mst o maestro)
+        - Interfaz de terminal
+        - Ventana
+        - Academia
+        - Instalación
+    validations:
+      required: true
+  - type: dropdown
+    id: sistema
+    attributes:
+      label: Sistema
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión
+      description: Lo que responde `mst --version`.
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: textarea
+    id: mensaje
+    attributes:
+      label: Mensaje de error
+      description: Cópialo tal cual, sin datos personales.
+      render: text

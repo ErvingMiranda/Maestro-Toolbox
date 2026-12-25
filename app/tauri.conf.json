@@ -1,0 +1,74 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Maestro",
+  "identifier": "io.github.ervingmiranda.maestro",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "Maestro",
+        "width": 1080,
+        "height": 760,
+        "minWidth": 380,
+        "minHeight": 420,
+        "center": true,
+        "backgroundColor": "#14251d"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost; frame-src doc: http://doc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "publisher": "Erving Miranda",
+    "copyright": "© 2026 Erving Miranda",
+    "category": "Utility",
+    "shortDescription": "Tu caja de herramientas: le das la cosa y sabe qué hacer.",
+    "homepage": "https://github.com/ErvingMiranda/Maestro-Toolbox",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
+    "windows": {
+      "nsis": {
+        "languages": [
+          "Spanish"
+        ],
+        "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh",
+        "installerIcon": "icons/icon.ico"
+      }
+    },
+    "resources": {
+      "../LICENSE": "LICENSE.txt",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "ui/vendor/katex/LICENSE": "licencias/katex.txt",
+      "ui/vendor/mermaid/LICENSE": "licencias/mermaid.txt",
+      "ui/vendor/mermaid/THIRD_PARTY_NOTICES": "licencias/mermaid-terceros.txt",
+      "ui/vendor/fonts/figtree-LICENSE.txt": "licencias/figtree.txt",
+      "ui/vendor/fonts/gabarito-LICENSE.txt": "licencias/gabarito.txt"
+    },
+    "targets": [
+      "nsis",
+      "app",
+      "dmg",
+      "deb",
+      "appimage"
+    ],
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  }
+}
