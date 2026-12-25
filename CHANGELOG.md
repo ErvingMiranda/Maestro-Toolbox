@@ -15,6 +15,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ### Cambiado
 
 - Cambiar de sección ya no pierde nada: la medición de un disco sigue, y Academia, Límites, Equipo y Apps vuelven como estaban.
+- La bandeja te invita a probar: «Escribe algo y mira qué pasa…».
 - La bandeja aparece solo en Inicio. `Ctrl+K` te lleva a ella desde cualquier sección.
 
 ## [1.1.0] - 2026-12-24
