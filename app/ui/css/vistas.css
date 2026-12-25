@@ -42,6 +42,9 @@ h2[tabindex]:focus {
 .scroll h3:first-child {
   margin-top: 4px;
 }
+#limits-body section + section {
+  margin-top: 24px;
+}
 .task {
   display: grid;
   grid-template-columns: 150px 1fr;

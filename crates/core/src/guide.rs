@@ -41,13 +41,13 @@ pub const GUIDE: [Entry; 12] = [
     entry("JSON", "Lo ordena para que se lea y avisa si está mal escrito.", &[r#"{"nombre":"Ana","notas":[9,10]}"#]),
     entry("Un enlace", "Se abre en tu navegador.", &["https://es.wikipedia.org"]),
     entry(
-        "Tu universidad",
+        "Tus clases",
         "Lo que tienes en Moodle: tareas, entregas y asistencia.",
         &["tareas", "asistencia", "tareas demo"],
     ),
     entry(
         "Tu equipo",
-        "Cómo va el procesador, qué ocupa el disco y cuánto te queda de Codex y Claude.",
+        "Cómo va el procesador, qué ocupa el disco y cuánto te queda de tus agentes de código, como Codex, Claude o Copilot.",
         &["equipo", "espacio", "limites"],
     ),
     entry(
