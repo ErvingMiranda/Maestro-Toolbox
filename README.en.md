@@ -11,7 +11,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-5d8570?style=flat-square&labelColor=21392d" alt="MIT licence"></a>
 </p>
 
-Maestro is **a single tray** for the small things in a day: reading a document, a quick sum, converting a colour, keeping a note, finding out which assignment is due. I drop in whatever I have and it works out what it is. I study Systems Engineering and this is my personal toolbox. You're welcome to it.
+Maestro is **a single tray** for the small things in a day: reading a document, a quick sum, converting a colour, keeping a note, finding out which assignment is due, opening an app, or seeing what filled up the disk. I drop in whatever I have and it works out what it is. I study Systems Engineering and this is my personal toolbox. You're welcome to it.
 
 The program itself speaks Spanish. The commands are short and few, so you won't need much of it.
 
@@ -19,7 +19,7 @@ The program itself speaks Spanish. The commands are short and few, so you won't 
 
 ## Try it
 
-1. Download `Maestro_1.0.0_x64-setup.exe` from the [latest release](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest). It's for Windows 10 and 11 and needs no admin rights.
+1. Download `Maestro_1.1.0_x64-setup.exe` from the [latest release](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest). It's for Windows 10 and 11 and needs no admin rights.
 2. Run it. It isn't code-signed yet, so SmartScreen may warn you.
 3. Open a **new** terminal and hand it something:
 
@@ -44,11 +44,27 @@ It's in the Start menu too. For macOS, Linux or building it yourself, see the [i
 | `mst https://…` | Opens it in your browser |
 | `mst nota buy bread` | Saves a note |
 | `mst tareas` | What you still have due in Moodle |
+| `mst abrir spotify` | Opens that app |
+| `mst equipo` | Processor, memory and disk usage |
+| `mst espacio Downloads` | What takes up space in that folder, largest first |
 | `mst limites` | How much Codex and Claude Code quota you have left |
 | `mst` | Opens the terminal interface |
 | `mst app` | Opens the window |
 
-**The viewer** renders Markdown with KaTeX formulas and Mermaid diagrams offline, plus PDF, images, JSON, CSV, text and HTML with scripts turned off. LaTeX is compiled with the engine you already have, and only when you press the button. Office documents open in your usual app.
+**The viewer** renders Markdown with KaTeX formulas and Mermaid diagrams offline, plus PDF, images, highlighted code, CSV as a table, Jupyter notebooks, JSON, text and HTML with scripts turned off. There are four reading styles, and printing also saves to PDF. LaTeX is compiled with the engine you already have, and only when you press the button. Office documents open in your usual app.
+
+<img src="docs/assets/estilos.png" width="100%" alt="The same calculus note in the four reading styles: Maestro, academic, notebook and blackboard.">
+
+**Your computer.** `mst equipo` shows processor, memory, disks and the heaviest programs. `mst espacio` draws a disk or folder as a map where bigger means heavier. You can send what you don't need to the Recycle Bin, always after confirming.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/equipo.png" alt="The Equipo view with processor, memory, disks and programs, using sample data."></td>
+    <td width="50%"><img src="docs/assets/espacio.png" alt="A map of a sample folder where each rectangle is as big as the space it takes."></td>
+  </tr>
+</table>
+
+**Your apps** (Windows only for now). Everything in your Start menu, with your favourites on the home screen. `mst atajo m` makes **Ctrl + Alt + M** open Maestro from anywhere; Windows watches for the shortcut, so nothing stays running.
 
 **Academia** connects to your Moodle: due dates, attendance, task details and attachments. You can upload a file or submit a draft; Maestro shows you what it's about to do, waits for your confirmation and then checks in Moodle that it went through. Your password is never stored, and the token goes to your system's credential store. `mst tareas demo` lets you look around without an account.
 
@@ -66,16 +82,11 @@ The previous version was written in PowerShell and took over half a second to ad
 
 These come from a single machine. Yours will differ.
 
-## Forest and Sunset
+## Make it yours
 
-I liked both palettes, so they became two themes. Switch with `mst tema bosque`, `mst tema atardecer`, or from the window.
+There are six themes, and you can make your own from any colour with `mst tema "#7d9f88"`. Very intense colours are softened so the window stays comfortable.
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/assets/ventana-bosque.png" alt="The Maestro window in the Bosque theme, in muted greens."></td>
-    <td width="50%"><img src="docs/assets/ventana-atardecer.png" alt="The same window in the Atardecer theme, in wine, coral and sky blue."></td>
-  </tr>
-</table>
+<img src="docs/assets/temas.webp" width="100%" alt="The Maestro window in the Bosque, Atardecer, Océano, Lavanda, Café and Noche themes.">
 
 ## How it's built
 
@@ -98,12 +109,12 @@ The [Spanish README](README.md#cómo-está-hecho) has a diagram of the code.
 - **Windows is where I use and test it.** On macOS and Linux it compiles and passes the automated tests, but nobody has tried the window by hand. Treat it as experimental.
 - **The installer isn't signed**, hence the SmartScreen warning.
 - **Moodle needs its mobile app service enabled.** Sites that sign in through SSO aren't supported, and group submissions open in Moodle.
-- **Your data stays with you.** Notes, theme and recent files are plain text in `%APPDATA%\Maestro` or `~/.config/maestro`. There is no telemetry. The network is used only for your Moodle, the links you open, and Codex's own CLI when you ask for your limits.
+- **Your data stays with you.** Notes, settings, favourites and recent files are plain text in `%APPDATA%\Maestro` or `~/.config/maestro`. There is no telemetry. The network is used only for your Moodle, the links you open, and Codex's own CLI when you ask for your limits.
 
 ## Where to go next
 
 The [wiki](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki), [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) are in Spanish; issues in English are fine.
 
-Maestro replaces [Maestro-CLI](https://github.com/ErvingMiranda/Maestro-CLI), my PowerShell version, now archived. [Roberto](https://github.com/robertofabiot) and his [moodle-mcp](https://github.com/robertofabiot/moodle-mcp) were my reference for talking to Moodle. Thank you.
+Maestro replaces [Maestro-CLI](https://github.com/ErvingMiranda/Maestro-CLI), my PowerShell version, now archived. [Roberto](https://github.com/robertofabiot) and the [moodle-mcp](https://github.com/robertofabiot/moodle-mcp) project were my reference for talking to Moodle. Thank you.
 
 [MIT](LICENSE) · Erving Miranda

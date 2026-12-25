@@ -11,6 +11,7 @@ mst "(18.5+17)/2"       # 17.75
 mst 7d9f88              # rgb(125, 159, 136)
 mst apuntes.md          # abre el documento en la ventana
 mst nota comprar pan    # guarda una nota
+mst equipo              # procesador, memoria y discos
 mst tareas demo         # tareas inventadas, sin cuenta
 mst                     # la interfaz de terminal
 ```
@@ -20,10 +21,12 @@ mst                     # la interfaz de terminal
 ## Qué quieres hacer
 
 - Leer un Markdown, un PDF o un documento LaTeX: [[Visor|Visor]]
+- Saber qué llena el disco o cómo va la memoria: [[Tu equipo|Equipo]]
+- Abrir tus aplicaciones, o Maestro con el teclado: [[Aplicaciones y atajo|Aplicaciones]]
 - Ver tus tareas de Moodle o entregar un archivo: [[Academia|Academia]]
 - Saber cuánto te queda de Codex y Claude Code: [[Límites|Limites]]
 - Consultar todo lo que entiende `mst`: [[Comandos|Comandos]]
-- Cambiar los colores o mover tus datos: [[Temas y personalización|Temas-y-personalizacion]]
+- Cambiar los colores, el estilo de lectura o mover tus datos: [[Temas y personalización|Temas-y-personalizacion]]
 - Saber qué guarda y con quién se comunica: [[Privacidad y seguridad|Privacidad-y-seguridad]]
 - Entender el código o añadir algo: [[Arquitectura|Arquitectura]]
 - Pasar desde el Maestro de PowerShell: [[Venir de la 0.9|Venir-de-la-0.9]]

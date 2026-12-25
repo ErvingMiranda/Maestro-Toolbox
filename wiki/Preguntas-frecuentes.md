@@ -34,6 +34,14 @@ No. Cada escritura en Moodle muestra antes qué va a pasar y espera tu confirmac
 
 Revisa la sintaxis: el bloque debe empezar con ` ```mermaid ` y la fórmula ir entre `$` o `$$`. Si en otra herramienta se ve bien, [repórtalo](https://github.com/ErvingMiranda/Maestro-Toolbox/issues/new/choose) con el fragmento.
 
+### ¿Maestro consume recursos cuando no lo uso?
+
+No. Al cerrar la ventana no queda nada abierto, ni siquiera con el atajo de teclado puesto: de ese se encarga Windows.
+
+### ¿Puede borrar algo importante al revisar el disco?
+
+Nada se borra solo. Tú eliges qué enviar a la Papelera, confirmas y puedes recuperarlo. Las carpetas de Windows y las principales de tu usuario están bloqueadas. Mira [[Tu equipo|Equipo#qué-ocupa-el-disco]].
+
 ### ¿Trae LaTeX?
 
 No, usa el que tengas instalado: Tectonic, pdfLaTeX o XeLaTeX. Mira qué puede y qué no en [[Visor|Visor#latex]].

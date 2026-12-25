@@ -15,7 +15,8 @@ flowchart LR
     subgraph nucleo["crates/core"]
         lib["detect y action"]
         calc["calc"]
-        md["markdown"]
+        md["markdown y formats"]
+        eq["machine, space y apps"]
         aca["academia"]
         lim["limits"]
         tex["tex"]
@@ -26,10 +27,12 @@ flowchart LR
     app --> lib
     app --> md
     app --> aca
+    app --> eq
     app --> tex
     app --> lim
     lib --> calc
     lib --> aca
+    lib --> eq
     lib --> lim
     lib --> store
     lib --> sys
@@ -38,6 +41,7 @@ flowchart LR
     lim --> codex["codex app-server"]
     tex --> motor["Tectonic, pdfLaTeX o XeLaTeX"]
     store --> disco["Archivos de texto"]
+    eq --> win["Sistema operativo"]
     sys --> so["Navegador y aplicaciones"]
 ```
 
@@ -48,15 +52,20 @@ flowchart LR
 | `crates/core/src/action.rs` | Qué se muestra (`describe`) y qué se hace (`run`) |
 | `crates/core/src/calc.rs` | Cuentas |
 | `crates/core/src/markdown.rs` | Markdown a HTML seguro |
+| `crates/core/src/formats.rs` | Código, CSV y cuadernos de Jupyter a HTML seguro |
+| `crates/core/src/machine.rs` | Procesador, memoria, discos y programas |
+| `crates/core/src/space.rs` | Medir carpetas y enviar a la Papelera |
+| `crates/core/src/apps.rs` y `shortcut.rs` | Aplicaciones del menú Inicio y atajo de teclado, en Windows |
 | `crates/core/src/academia/` | Moodle: sesión, tareas, asistencia, descargas y entregas |
 | `crates/core/src/limits.rs` | Cuota de Codex y de Claude Code |
 | `crates/core/src/tex.rs` | LaTeX a PDF con el motor instalado |
-| `crates/core/src/store.rs` | Tema, notas y recientes |
+| `crates/core/src/store.rs` | Tema, estilo, notas, favoritas y recientes |
 | `crates/core/src/system.rs` | Abrir la ventana, el navegador u otra aplicación |
 | `crates/core/src/say.rs` y `when.rs` | Respuestas largas y fechas en palabras |
 | `crates/cli` | Los programas `mst` y `maestro`, y la interfaz con ratatui |
 | `app/src/main.rs` | El arranque y los comandos generales de la ventana |
 | `app/src/viewer.rs` y `academia.rs` | El visor y los comandos de Moodle |
+| `app/src/machine.rs` y `apps.rs` | Los comandos de Equipo, Espacio y Apps |
 | `app/ui` | La ventana en HTML, CSS y JavaScript: un archivo por vista, sin framework ni empaquetador |
 
 ## Qué pasa con `mst apuntes.md`
@@ -91,9 +100,15 @@ sequenceDiagram
 
 **Se consulta la fecha del archivo en lugar de vigilarlo.** Es barato, funciona igual en los tres sistemas y soporta los editores que guardan reemplazando el archivo.
 
-**La ventana no usa framework.** Son unas pocas pantallas. Sin paso de compilación, lo que está en `app/ui` es lo que se ejecuta. KaTeX, Mermaid y las fuentes están en `app/ui/vendor` para funcionar sin conexión.
+**La ventana no usa framework.** Son unas pocas pantallas. Sin paso de compilación, lo que está en `app/ui` es lo que se ejecuta. KaTeX, Mermaid, highlight.js y las fuentes están en `app/ui/vendor` para funcionar sin conexión.
 
-**Archivos de texto, no una base de datos.** El tema, las notas y los recientes caben en tres archivos que puedes leer y editar. Los que se reescriben se guardan aparte y se renombran, para que un corte no los deje vacíos.
+**Archivos de texto, no una base de datos.** El tema, las notas y los recientes caben en unos pocos archivos que puedes leer y editar. Los que se reescriben se guardan aparte y se renombran, para que un corte no los deje vacíos.
+
+**El atajo de teclado es del acceso directo.** Windows ya permite dar una combinación a un acceso directo del menú Inicio. Escucharla nosotros obligaría a tener Maestro siempre abierto.
+
+**Un tema es un color.** Océano, lavanda, café y noche son una línea cada uno: el CSS deriva la paleta con `oklch()` y limita la intensidad. Bosque y Atardecer están dibujados a mano.
+
+**El disco se mide en memoria y en paralelo.** No hay índice guardado que pueda quedar viejo. Al salir de la vista se suelta todo.
 
 **Los enlaces y documentos se abren sin pasar por una shell.** Un nombre de archivo raro es un argumento, nunca una orden.
 
@@ -103,6 +118,8 @@ Lo que viene de fuera se trata como hostil hasta comprobarlo:
 
 - **Documentos.** El HTML crudo de un Markdown se convierte en texto y los enlaces que no son web, correo o ancla se anulan. El HTML se muestra en un marco aislado, sin scripts ni red, y ese marco solo puede pedir el documento abierto en ese momento. Las imágenes solo se cargan desde rutas relativas al documento.
 - **La página de la ventana.** Tiene una política de contenido (CSP) que impide cargar código ajeno, y solo puede pedir los comandos definidos en `app/src`.
+- **Tus archivos.** La ventana solo puede mandar a la Papelera algo que esté dentro de lo que se acaba de medir. El núcleo vuelve a comprobarlo y rechaza discos, carpetas del sistema y las principales del usuario.
+- **Aplicaciones.** Se abren por su identificador, y solo si están en la lista del menú Inicio.
 - **Moodle.** Solo HTTPS y sin seguir redirecciones. Toda escritura sigue el orden plan, confirmación, comprobación. Un plan caduca a los diez minutos o si la tarea cambió, y dos procesos no pueden escribir a la vez.
 - **LaTeX.** Un `.tex` es código. Se compila una copia, solo cuando la persona lo pide, sin escape a la shell y con un minuto como límite.
 

@@ -31,6 +31,8 @@ Este proyecto lo mantiene una persona en su tiempo libre, sin plazos garantizado
 | Un `.tex` malicioso | No compila hasta que lo pides. Compila una copia con el motor instalado |
 | Un sitio que intenta quedarse con el token | Solo HTTPS y redirecciones bloqueadas |
 | Alguien lee los archivos de Maestro | El token está en el almacén de credenciales del sistema y la contraseña no se guarda |
+| Borrar algo por error | Solo Papelera, con confirmación. Discos, carpetas del sistema y las principales del usuario están bloqueados |
+| Un cuaderno de Jupyter preparado | No se ejecuta. El HTML de sus resultados se omite |
 | Una entrega equivocada | Se muestra el efecto, se pide confirmación y se comprueba el resultado |
 | Un nombre de archivo o enlace preparado | Se pasan como argumento, sin shell. Solo se abren enlaces `http` y `https`, y nunca un ejecutable |
 

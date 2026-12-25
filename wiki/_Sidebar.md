@@ -9,6 +9,8 @@
 **Usar**
 
 - [[Visor|Visor]]
+- [[Tu equipo|Equipo]]
+- [[Aplicaciones y atajo|Aplicaciones]]
 - [[Academia|Academia]]
 - [[Límites|Limites]]
 - [[Temas y personalización|Temas-y-personalizacion]]
