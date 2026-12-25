@@ -23,6 +23,7 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test                 # núcleo y comandos
 cargo test --workspace     # también la ventana
+npx prettier@3.6.2 --write app/ui
 ```
 
 - Si cambias lógica, deja una prueba que falle sin tu cambio. Van al final del mismo archivo y usan solo `cargo test`.
@@ -32,7 +33,7 @@ cargo test --workspace     # también la ventana
 
 ## Ramas y Pull Requests
 
-`main` está protegida: todo entra por Pull Request con las comprobaciones en verde.
+`main` está protegida: todo entra por Pull Request con las comprobaciones en verde. El título del Pull Request será el commit de `main`, y una comprobación revisa que siga el formato de abajo.
 
 1. Crea una rama desde `main`, por ejemplo `feat/binarios` o `fix/fecha-vencida`.
 2. Haz un cambio por Pull Request. Si te descubres escribiendo «y además», son dos.
@@ -53,6 +54,8 @@ chore: actualiza dependencias
 - **Un propósito por cosa.** Hace algo evidente y nada más.
 - **Rápido.** Un comando local contesta al instante. Nada de red ni de trabajo pesado mientras se escribe.
 - **Igual en todas partes.** Si vive en `crates/core`, funciona en la terminal, en la interfaz de terminal y en la ventana.
+
+Si trabajas con un agente de código, dale [AGENTS.md](AGENTS.md): tiene el mapa del repositorio, las órdenes y las reglas. `CLAUDE.md` apunta al mismo archivo.
 
 El paso a paso para añadir una está en la [wiki](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Arquitectura#añadir-una-cosa-nueva).
 
