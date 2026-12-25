@@ -19,7 +19,7 @@ The program itself speaks Spanish. The commands are short and few, so you won't 
 
 ## Try it
 
-1. Download `Maestro_1.1.0_x64-setup.exe` from the [latest release](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest). It's for Windows 10 and 11 and needs no admin rights.
+1. Download `Maestro_1.1.1_x64-setup.exe` from the [latest release](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest). It's for Windows 10 and 11 and needs no admin rights.
 2. Run it. It isn't code-signed yet, so SmartScreen may warn you.
 3. Open a **new** terminal and hand it something:
 
