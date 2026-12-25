@@ -1,6 +1,6 @@
 //! Qué se muestra de cada cosa y qué se hace con ella.
 
-use crate::{Thing, academia, file_name, limits, say, store, system, when};
+use crate::{Thing, academia, file_name, limits, machine, say, space, store, system, when};
 
 /// Lo que la interfaz muestra antes de actuar: título corto y contenido.
 pub fn describe(t: &Thing) -> (&'static str, String) {
@@ -17,6 +17,9 @@ pub fn describe(t: &Thing) -> (&'static str, String) {
         Thing::Connect => ("Conectar Moodle", "Enter para iniciar sesión en la ventana.".into()),
         Thing::Limits => ("Límites de uso", "Enter para consultar Codex y Claude Code.".into()),
         Thing::Notes => ("Tus notas", "Enter para verlas.".into()),
+        Thing::Machine => ("Tu equipo", "Enter para ver procesador, memoria y discos.".into()),
+        Thing::Space(None) => ("Espacio en disco", "Enter para medir qué lo ocupa.".into()),
+        Thing::Space(Some(p)) => ("Una carpeta", format!("Enter para medir qué ocupa {}", p.display())),
         Thing::Update => ("Actualizar", "Enter para ver la última versión.".into()),
         Thing::Theme(t) => ("Un tema", t.name().into()),
         Thing::Number(v) => ("Una cuenta", v.clone()),
@@ -63,6 +66,12 @@ pub fn run(t: &Thing) -> Result<String, String> {
         Thing::Connect => system::open_window(Some("--academia".as_ref())).map(|_| "Abriendo Academia".into()),
         Thing::Limits => Ok(say::limits(&limits::read(), when::now())),
         Thing::Notes => Ok(say::notes(&store::notes())),
+        Thing::Machine => machine::read().map(|m| say::machine(&m)),
+        Thing::Space(p) => {
+            let root = p.clone().unwrap_or_else(space::default_root);
+            let scan = space::Scan::new(&root, &space::Progress::default())?;
+            Ok(scan.folder(&root).map(|f| say::folder(&f)).unwrap_or_default())
+        }
         Thing::Update => {
             system::open_url(RELEASES).map(|_| format!("Tienes la {}. Abriendo {RELEASES}", env!("CARGO_PKG_VERSION")))
         }

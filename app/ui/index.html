@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="css/base.css" />
     <link rel="stylesheet" href="css/visor.css" />
     <link rel="stylesheet" href="css/vistas.css" />
+    <link rel="stylesheet" href="css/equipo.css" />
   </head>
   <body>
     <svg class="defs" aria-hidden="true">
@@ -66,8 +67,8 @@
           <h1>Maestro</h1>
         </button>
         <nav aria-label="Secciones">
-          <button id="go-academia">Academia</button><button id="go-limits">Límites</button
-          ><button id="theme" title="Cambiar de tema"></button>
+          <button id="go-equipo">Equipo</button><button id="go-academia">Academia</button
+          ><button id="go-limits">Límites</button><button id="theme" title="Cambiar de tema"></button>
         </nav>
       </header>
       <form id="tray">
@@ -97,6 +98,21 @@
         </div>
         <div id="ac-body" class="scroll"></div>
       </section>
+      <section id="equipo" class="view" hidden>
+        <div class="bar">
+          <h2 tabindex="-1">Tu equipo</h2>
+          <span id="eq-uptime"></span>
+        </div>
+        <div id="eq-body" class="scroll"></div>
+      </section>
+      <section id="espacio" class="view" hidden>
+        <div class="bar">
+          <nav id="sp-path" aria-label="Carpeta actual"></nav>
+          <div id="sp-tools"></div>
+        </div>
+        <div id="sp-map" role="group" aria-label="Mapa del espacio"></div>
+        <p id="sp-foot" class="muted" aria-live="polite"></p>
+      </section>
       <section id="limits" class="view" hidden>
         <div class="bar">
           <h2 tabindex="-1">Límites de uso</h2>
@@ -119,6 +135,8 @@
     <script src="js/visor.js"></script>
     <script src="js/academia.js"></script>
     <script src="js/limites.js"></script>
+    <script src="js/equipo.js"></script>
+    <script src="js/espacio.js"></script>
     <script src="js/app.js"></script>
   </body>
 </html>

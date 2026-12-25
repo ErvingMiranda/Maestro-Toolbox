@@ -96,6 +96,7 @@ async function open(path) {
     clear();
     bounce();
     await refresh();
+    if (v?.kind === 'folder') return VIEWS.espacio(v.path);
     v ? await show(v) : card('Listo', 'Abierto con la aplicación de tu sistema.');
   } catch (e) {
     problem(e);

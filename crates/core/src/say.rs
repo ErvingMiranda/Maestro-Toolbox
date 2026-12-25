@@ -3,6 +3,8 @@
 use crate::{
     academia::{Agenda, Attendance, State, Task},
     limits::Report,
+    machine::Machine,
+    space::Folder,
     when,
 };
 
@@ -75,6 +77,65 @@ pub fn limits(reports: &[Report], now: i64) -> String {
         }
     }
     out.join("\n")
+}
+
+/// Como lo dice Windows: 1 GB son 1024 MB.
+pub fn size(bytes: u64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB"];
+    let mut n = bytes as f64;
+    let mut i = 0;
+    while n >= 1023.5 && i + 1 < units.len() {
+        n /= 1024.0;
+        i += 1;
+    }
+    let digits = usize::from(i > 1 && n < 99.95);
+    format!("{n:.digits$} {}", units[i]).replace('.', ",")
+}
+
+fn bar(part: u64, total: u64) -> String {
+    let filled = (part * 10).checked_div(total).unwrap_or(0).min(10) as usize;
+    "█".repeat(filled) + &"░".repeat(10 - filled)
+}
+
+pub fn machine(m: &Machine) -> String {
+    let row = |name: &str, used, total| format!("{name:<11} {} {} de {}", bar(used, total), size(used), size(total));
+    let mut out = vec![
+        format!("{:<11} {} {:.0}% de {} núcleos", "Procesador", bar(m.cpu.round() as u64, 100), m.cpu, m.cores),
+        row("Memoria", m.memory.used, m.memory.total),
+    ];
+    out.extend(m.disks.iter().map(|d| row(&format!("Disco {}", d.path.display()), d.usage.used, d.usage.total)));
+    out.push(format!("Encendido desde hace {}", when::span(m.uptime as i64)));
+    out.push(String::new());
+    out.push("Lo que más memoria usa".into());
+    out.extend(m.apps.iter().map(|a| format!("  {:>8}  {}", size(a.memory), a.name)));
+    out.join("\n")
+}
+
+pub fn folder(f: &Folder) -> String {
+    let mut out = vec![
+        format!("{}: {} en {} archivo{}", f.path.display(), size(f.size), f.files, if f.files == 1 { "" } else { "s" }),
+        String::new(),
+    ];
+    let row = |name: &str, bytes| format!("  {:>8}  {}  {name}", size(bytes), bar(bytes, f.size));
+    out.extend(
+        f.items.iter().take(15).map(|i| row(&if i.dir { format!("{}/", i.name) } else { i.name.clone() }, i.size)),
+    );
+    let rest: u64 = f.items.iter().skip(15).map(|i| i.size).sum();
+    if rest > 0 {
+        out.push(row("todo lo demás", rest));
+    }
+    if f.denied > 0 {
+        out.push(String::new());
+        out.push(format!("Hay {} carpetas del sistema que no se dejan leer.", f.denied));
+    }
+    out.join("\n")
+}
+
+#[test]
+fn dice_los_tamanos_como_windows() {
+    let said: Vec<String> = [0, 999, 2048, 1 << 20, 5_600_000_000, 1 << 40].into_iter().map(size).collect();
+    assert_eq!(said, ["0 B", "999 B", "2 KB", "1,0 MB", "5,2 GB", "1,0 TB"]);
+    assert_eq!((bar(5, 10), bar(0, 0)), ("█████░░░░░".into(), "░░░░░░░░░░".into()));
 }
 
 pub fn notes(list: &[String]) -> String {

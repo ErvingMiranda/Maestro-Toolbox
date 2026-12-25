@@ -24,6 +24,9 @@ Dale a Maestro lo que sea y sabrá qué hacer. `maestro` y `mst` son lo mismo.
   mst conectar             inicia sesión en Moodle
   mst limites              cuánto te queda de Codex y Claude Code
 
+  mst equipo               procesador, memoria, discos y qué programas pesan más
+  mst espacio C:\\Users     qué ocupa una carpeta (sin ruta, el disco del sistema)
+
   mst app                  abre la ventana
   mst tema atardecer       cambia el tema (bosque, atardecer)
   mst actualizar           busca la última versión

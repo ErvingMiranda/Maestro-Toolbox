@@ -6,8 +6,10 @@ mod action;
 pub mod calc;
 mod detect;
 pub mod limits;
+pub mod machine;
 pub mod markdown;
 pub mod say;
+pub mod space;
 pub mod store;
 pub mod system;
 pub mod tex;
@@ -32,6 +34,9 @@ pub enum Thing {
     Connect,
     Limits,
     Notes,
+    Machine,
+    /// Qué ocupa una carpeta. Sin ruta, el disco del sistema.
+    Space(Option<PathBuf>),
     Update,
     Theme(store::Theme),
     Number(String),
