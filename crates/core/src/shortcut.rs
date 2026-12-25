@@ -14,13 +14,14 @@ pub fn name(key: char) -> String {
     format!("Ctrl + Alt + {key}")
 }
 
-pub use system::{get, set};
+pub use system::{get, give_to, set};
 
 #[cfg(not(windows))]
 mod system {
     pub fn get() -> Option<char> {
         None
     }
+    pub fn give_to(_: isize) {}
     pub fn set(_: Option<char>) -> Result<(), String> {
         Err("El atajo lo pone Maestro solo en Windows. En tu sistema, créalo en los ajustes de teclado.".into())
     }
@@ -32,13 +33,18 @@ mod system {
     use std::{env, path::PathBuf};
     use windows::{
         Win32::{
-            System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ, STGM_READWRITE},
+            Foundation::{HWND, LPARAM, WPARAM},
+            System::{
+                Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ, STGM_READWRITE},
+                Threading::GetCurrentThreadId,
+            },
             UI::{
                 Controls::{HOTKEYF_ALT, HOTKEYF_CONTROL},
                 Shell::{IShellLinkW, SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify, ShellLink},
+                WindowsAndMessaging::{EnumThreadWindows, SendMessageW, WM_GETHOTKEY, WM_SETHOTKEY},
             },
         },
-        core::{HSTRING, Interface, Result},
+        core::{BOOL, HSTRING, Interface, Result},
     };
 
     const CTRL_ALT: u16 = ((HOTKEYF_CONTROL | HOTKEYF_ALT) << 8) as u16;
@@ -48,6 +54,27 @@ mod system {
         match env::var_os("APPDATA").filter(|_| env::var_os("MAESTRO_HOME").is_none()) {
             Some(d) => PathBuf::from(d).join(r"Microsoft\Windows\Start Menu\Programs\Maestro.lnk"),
             None => store::home().join("Maestro.lnk"),
+        }
+    }
+
+    /// Windows da el atajo a la primera ventana que crea el programa, y la de Tauri es una interna
+    /// que no se ve. Se le pasa a la de verdad: si no, repetir el atajo no la trae al frente.
+    pub fn give_to(window: isize) {
+        unsafe extern "system" fn pass(from: HWND, to: LPARAM) -> BOOL {
+            let to = HWND(to.0 as *mut _);
+            // SAFETY: son ventanas de este mismo hilo y los mensajes solo llevan números.
+            unsafe {
+                let key = SendMessageW(from, WM_GETHOTKEY, None, None).0 as usize;
+                if key != 0 && from != to {
+                    SendMessageW(from, WM_SETHOTKEY, Some(WPARAM(0)), None);
+                    SendMessageW(to, WM_SETHOTKEY, Some(WPARAM(key)), None);
+                }
+            }
+            true.into()
+        }
+        // SAFETY: `pass` solo se usa durante la llamada.
+        unsafe {
+            let _ = EnumThreadWindows(GetCurrentThreadId(), Some(pass), LPARAM(window));
         }
     }
 

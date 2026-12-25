@@ -188,6 +188,13 @@ fn main() {
         .manage(machine::Watching::default())
         .manage(machine::Measured::default())
         .register_uri_scheme_protocol("doc", |ctx, _| viewer::serve(&ctx.app_handle().state::<viewer::Framed>()))
+        .setup(|app| {
+            #[cfg(windows)]
+            if let Some(w) = app.get_webview_window("main") {
+                shortcut::give_to(w.hwnd()?.0 as isize);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             state,
             initial,
