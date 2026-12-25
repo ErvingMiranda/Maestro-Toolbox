@@ -91,4 +91,4 @@ cp target/release/mst target/release/maestro target/release/maestro-app ~/.local
 1. Si conectaste Moodle, [[cierra la sesión|Academia#cerrar-la-sesión]] antes. El desinstalador no borra el almacén de credenciales.
 2. En Windows, ve a **Configuración → Aplicaciones → Aplicaciones instaladas → Maestro → Desinstalar**. Si lo compilaste, borra los tres programas.
 3. Tus notas, el tema y los recientes siguen en `%APPDATA%\Maestro` (Windows) o `~/.config/maestro` (macOS y Linux). Borra esa carpeta solo si no quieres conservarlos.
-4. Si usabas `mst estado-claude`, quita `statusLine` de la configuración de Claude Code. Mira [[Límites|Limites#quitarlo]].
+4. Si conectaste Claude Code, escribe `mst desconectar claude` antes de desinstalar. Mira [[Límites|Limites#quitarlo]].

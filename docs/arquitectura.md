@@ -58,6 +58,9 @@ flowchart LR
 | `crates/core/src/apps.rs` y `shortcut.rs` | Aplicaciones del menú Inicio y atajo de teclado, en Windows |
 | `crates/core/src/academia/` | Moodle: sesión, tareas, asistencia, descargas y entregas |
 | `crates/core/src/limits.rs` | Cuota de Codex y de Claude Code |
+| `crates/core/src/claude.rs` | Conectar con la línea de estado de Claude Code sin quitar la que hubiera |
+| `crates/core/src/media.rs` | Qué está sonando, en Windows |
+| `crates/core/src/guide.rs` | La guía de «?». Una prueba comprueba que sus ejemplos se reconocen |
 | `crates/core/src/tex.rs` | LaTeX a PDF con el motor instalado |
 | `crates/core/src/store.rs` | Tema, estilo, notas, favoritas y recientes |
 | `crates/core/src/system.rs` | Abrir la ventana, el navegador u otra aplicación |
@@ -66,6 +69,7 @@ flowchart LR
 | `app/src/main.rs` | El arranque y los comandos generales de la ventana |
 | `app/src/viewer.rs` y `academia.rs` | El visor y los comandos de Moodle |
 | `app/src/machine.rs` y `apps.rs` | Los comandos de Equipo, Espacio y Apps |
+| `app/src/home.rs` | Lo que suena, la guía y la conexión con Claude Code |
 | `app/ui` | La ventana en HTML, CSS y JavaScript: un archivo por vista, sin framework ni empaquetador |
 
 ## Qué pasa con `mst apuntes.md`
