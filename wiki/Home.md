@@ -24,12 +24,11 @@ mst                     # la interfaz de terminal
 - Saber qué llena el disco o cómo va la memoria: [[Tu equipo|Equipo]]
 - Abrir tus aplicaciones, o Maestro con el teclado: [[Aplicaciones y atajo|Aplicaciones]]
 - Ver tus tareas de Moodle o entregar un archivo: [[Academia|Academia]]
-- Saber cuánto te queda de Codex y Claude Code: [[Límites|Limites]]
+- Saber cuánto te queda de Codex, Claude Code, Copilot y otros agentes: [[Límites|Limites]]
 - Consultar todo lo que entiende `mst`: [[Comandos|Comandos]]
 - Cambiar los colores, el estilo de lectura o mover tus datos: [[Temas y personalización|Temas-y-personalizacion]]
 - Saber qué guarda y con quién se comunica: [[Privacidad y seguridad|Privacidad-y-seguridad]]
 - Entender el código o añadir algo: [[Arquitectura|Arquitectura]]
-- Pasar desde el Maestro de PowerShell: [[Venir de la 0.9|Venir-de-la-0.9]]
 
 ## Dónde funciona
 

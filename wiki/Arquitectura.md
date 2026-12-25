@@ -21,7 +21,7 @@ flowchart TD
     win --> detect
     run --> store[("Notas, ajustes<br/>y recientes")]
     run --> moodle["Moodle"]
-    run --> codex["Codex CLI"]
+    run --> codex["Agentes de código"]
     run --> eq["Equipo, espacio<br/>y aplicaciones"]
     run --> os["Navegador o aplicación<br/>del sistema"]
 ```

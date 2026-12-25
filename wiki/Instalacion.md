@@ -40,8 +40,6 @@ El PATH es la lista de carpetas donde la terminal busca programas.
    Get-Command mst, maestro
    ```
 
-3. Si `maestro` aparece como `Function`, es el Maestro antiguo de PowerShell. Mira [[Venir de la 0.9|Venir-de-la-0.9]].
-
 ## macOS y Linux (experimental)
 
 El código compila y pasa las pruebas en ambos sistemas, pero nadie ha probado la ventana a mano. Si algo falla, [cuéntalo](https://github.com/ErvingMiranda/Maestro-Toolbox/issues/new/choose): ayuda mucho.

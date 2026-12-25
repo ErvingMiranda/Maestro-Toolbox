@@ -22,11 +22,7 @@ Tres palabras o más que no son otra cosa se guardan como nota. Si no la quería
 
 `mst` busca `maestro-app` en su misma carpeta. Pasa cuando compilaste solo los comandos o copiaste `mst` suelto. Mira [[Instalación|Instalacion#compilar-desde-el-código]].
 
-### `maestro` abre el programa antiguo
-
-El Maestro de PowerShell se instalaba como una función del perfil, y PowerShell prefiere las funciones a los programas. Quítala como se explica en [[Venir de la 0.9|Venir-de-la-0.9]]. Mientras tanto, `mst` abre el nuevo.
-
-### ¿Funciona con el Moodle de mi universidad?
+### ¿Funciona con mi Moodle?
 
 Si tiene activado el servicio móvil y entras con usuario y contraseña en la propia página de Moodle, debería. Si entras con SSO, no. Mira [[Academia|Academia#si-no-puedes-entrar]].
 

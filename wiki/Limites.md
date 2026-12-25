@@ -2,16 +2,35 @@
 mst limites
 ```
 
-Muestra cuánto te queda de Codex y de Claude Code y cuándo se renueva. No lee tus tokens ni gasta cuota. También valen `limits`, `cuota` y `uso`, y en la ventana está en **Límites**.
+Muestra cuánto te queda en los agentes de código que tengas instalados y cuándo se renueva. No hay que elegir nada: Maestro busca cuáles hay y enseña solo esos. No lee tus tokens ni gasta cuota. También valen `limits`, `cuota` y `uso`, y en la ventana está en **Límites**.
 
 ```text
 Codex
   5 horas  █████░░░░░ 41% libre, se renueva en 1 h
 ```
 
-## Cuota de Codex
+## Qué agentes conoce
 
-No hay que configurar nada. Maestro le pregunta al propio programa `codex` de tu equipo, que usa la sesión que ya tengas iniciada. Si no está en el PATH o no has entrado en tu cuenta, te lo dice. Puede tardar unos segundos.
+| Agente | Qué hace falta | Qué verás |
+| --- | --- | --- |
+| Codex | Nada más | 5 horas y semanal |
+| Claude Code | [Conectarlo una vez](#activar-la-cuota-de-claude-code) | 5 horas y semanal |
+| Antigravity CLI | La versión 1.5.28 o posterior | 5 horas y semanal, separadas en Gemini y Claude y GPT |
+| GitHub Copilot CLI | Nada más | Lo incluido al mes en tu plan |
+| Grok Build | La versión 2 o posterior | La cuota de tu plan, semanal o mensual |
+| Cursor | No se puede leer | Dónde mirarla |
+| Gemini CLI | No se puede leer | Dónde mirarla |
+
+Maestro le pregunta al programa de cada agente, que usa la sesión que ya tengas iniciada. Si falta entrar en tu cuenta o actualizarlo, te lo dice. Cada uno arranca al momento de preguntar, así que puede tardar unos segundos, y la primera vez más.
+
+> [!NOTE]
+> Codex y Claude Code están probados con cuentas reales. Antigravity, Copilot y Grok Build siguen el formato que publican sus programas, pero todavía no se han probado con una cuenta. Si usas uno y no cuadra, [cuéntalo](https://github.com/ErvingMiranda/Maestro-Toolbox/issues/new/choose).
+
+**Cursor y Gemini CLI.** El editor Cursor solo enseña su cuota en sus ajustes y en su página, y Gemini CLI, dentro de la conversación con `/stats model`. Hay programas que la leen usando el token guardado en tu equipo. Maestro no lo hace. Google pasó las cuentas gratuitas y de Google One a Antigravity CLI, y [Grok Build](https://docs.grok.com/build/whats-new) es ahora el programa de terminal de Cursor: con esos dos sí se puede.
+
+**Copilot.** Su programa todavía no dice bien cuándo se renueva, así que Maestro muestra el día 1 del mes siguiente, que es cuando GitHub reinicia lo incluido en el plan.
+
+¿Falta el tuyo? Si tiene una orden para consultar la cuota, [propónlo](https://github.com/ErvingMiranda/Maestro-Toolbox/issues/new/choose).
 
 ## Activar la cuota de Claude Code
 

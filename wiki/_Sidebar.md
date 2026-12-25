@@ -4,7 +4,6 @@
 
 - [[Instalación|Instalacion]]
 - [[Comandos|Comandos]]
-- [[Venir de la 0.9|Venir-de-la-0.9]]
 
 **Usar**
 
