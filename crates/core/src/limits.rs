@@ -261,11 +261,11 @@ fn claude_report(files: &[PathBuf], now: i64) -> Report {
     let (windows, measured) = match current {
         Some((measured, windows)) => (Ok(windows), Some(measured)),
         None if expired => (
-            Err("La última lectura ya caducó. Se renueva cuando Claude Code responde; mientras tanto, usa /usage en Claude.".into()),
+            Err("La última lectura ya caducó. Se renueva cuando Claude Code responda en una terminal; mientras tanto, usa /usage en Claude.".into()),
             None,
         ),
         None => (
-            Err("Claude Code solo muestra su cuota por dentro. Usa /usage en Claude o configura statusLine con: mst estado-claude".into()),
+            Err("Todavía no hay lectura de Claude Code. Conéctalo con «mst conectar claude» o en Límites, y llegará con su próxima respuesta en una terminal. Mientras tanto, usa /usage en Claude.".into()),
             None,
         ),
     };
@@ -317,7 +317,7 @@ fn save_claude(json: &str, file: &Path, now: i64) -> Option<String> {
     Some(format!("Claude {}", line.join(" | ")))
 }
 
-fn write_atomic(file: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write_atomic(file: &Path, text: &str) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -510,7 +510,7 @@ mod tests {
         fs::write(&file, "{roto").unwrap();
         fs::write(&old, r#"{"version":1,"source":"otro","measured_utc":"x"}"#).unwrap();
         let none = seen(NOW).0.unwrap_err();
-        assert!(none.contains("/usage") && none.contains("mst estado-claude"));
+        assert!(none.contains("/usage") && none.contains("mst conectar claude"));
         fs::remove_dir_all(dir).unwrap();
     }
 

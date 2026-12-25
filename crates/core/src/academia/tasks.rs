@@ -170,8 +170,8 @@ pub fn agenda(m: &Moodle) -> Res<Agenda> {
     })
 }
 
-/// Los dos conteos de la vista móvil. Se leen por sus claves de traducción, que no cambian de idioma.
-fn sessions(v: &Value) -> Option<(u32, u32)> {
+/// Los conteos y el porcentaje de la vista móvil. Se leen por sus claves de traducción, que no cambian de idioma.
+fn sessions(v: &Value) -> Option<(u32, u32, Option<u8>)> {
     macro_rules! re {
         ($re:expr) => {{
             static R: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).expect("regex fija"));
@@ -182,16 +182,24 @@ fn sessions(v: &Value) -> Option<(u32, u32)> {
         return None;
     }
     let mut found: HashMap<String, u32> = HashMap::new();
+    let mut percent = None;
     for html in v["templates"].as_array()?.iter().filter_map(|t| t["html"].as_str()) {
         let html = re!(r"(?is)<!--.*?(?:-->|\z)|<script\b[^>]*>.*?(?:</script\s*>|\z)").replace_all(html, "");
         for row in re!(r"(?s)<ion-row\b[^>]*>(.*?)</ion-row>").captures_iter(&html) {
             let cols: Vec<_> = re!(r"(?s)<ion-col\b[^>]*>(.*?)</ion-col>").captures_iter(&row[1]).collect();
             let [label, value] = &cols[..] else { continue };
-            let Some(key) = re!(r"plugin\.mod_attendance\.(sessionscompleted|sessionstotal)\b").captures(&label[1])
+            let Some(key) =
+                re!(r"plugin\.mod_attendance\.((?:percentage)?sessionscompleted|sessionstotal)\b").captures(&label[1])
             else {
                 continue;
             };
             let n = decode(&strip_tags(&value[1])).trim().to_string();
+            if &key[1] == "percentagesessionscompleted" {
+                // Con decimales, coma según el idioma, o un guion si aún no hay sesiones.
+                let n = n.trim_end_matches('%').trim().replace(',', ".").parse::<f32>().ok();
+                percent = n.filter(|n| (0.0..=100.0).contains(n)).map(|n| n.round() as u8);
+                continue;
+            }
             let n = number(&Value::String(n), 9)? as u32;
             if found.insert(key[1].into(), n).is_some() {
                 return None;
@@ -199,7 +207,7 @@ fn sessions(v: &Value) -> Option<(u32, u32)> {
         }
     }
     let (done, total) = (*found.get("sessionscompleted")?, *found.get("sessionstotal")?);
-    (done <= total).then_some((done, total))
+    (done <= total).then_some((done, total, percent.filter(|_| done > 0)))
 }
 
 pub fn attendance(m: &Moodle) -> Res<Vec<Attendance>> {
@@ -234,7 +242,13 @@ pub fn attendance(m: &Moodle) -> Res<Vec<Attendance>> {
             ],
         ))?;
         let Some(sections) = sections.as_array() else {
-            return Ok(vec![Attendance { course: course_name, name: "Asistencia".into(), sessions: None, url: None }]);
+            return Ok(vec![Attendance {
+                course: course_name,
+                name: "Asistencia".into(),
+                sessions: None,
+                percent: None,
+                url: None,
+            }]);
         };
         let mut out = vec![];
         for module in sections.iter().filter_map(|s| s["modules"].as_array()).flatten() {
@@ -261,7 +275,8 @@ pub fn attendance(m: &Moodle) -> Res<Vec<Attendance>> {
             out.push(Attendance {
                 course: course_name.clone(),
                 name: m.line(module["name"].as_str().unwrap_or("")),
-                sessions: counts,
+                sessions: counts.map(|(done, total, _)| (done, total)),
+                percent: counts.and_then(|c| c.2),
                 url: module_id.map(|i| m.site.url(&format!("mod/attendance/view.php?id={i}"))),
             });
         }
