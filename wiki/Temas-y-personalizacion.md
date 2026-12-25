@@ -32,7 +32,7 @@ En Windows el cristal de la ventana refracta el fondo. En macOS y Linux se ve un
 
 | Tecla | Acción |
 | --- | --- |
-| `Ctrl+K` | Ir a la bandeja |
+| `Ctrl+K` | Ir a la bandeja, en Inicio |
 | `Ctrl+O` | Elegir un archivo |
 | `Enter` | Hacer lo que propone la tarjeta |
 | `Esc` | Vaciar la bandeja y cerrar la tarjeta; si no hay nada, volver al inicio |

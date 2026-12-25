@@ -13,11 +13,12 @@ Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicac
 ## Qué guarda y dónde
 
 - **Notas, ajustes, favoritas y recientes**: archivos de texto en tu carpeta de datos. No están cifrados, así que no uses las notas para contraseñas. Mira [[Temas y personalización|Temas-y-personalizacion]].
-- **Uso del equipo y tamaño de tus carpetas**: en ningún sitio. Se mide al abrir la vista y se olvida al salir.
+- **Uso del equipo y tamaño de tus carpetas**: en ningún sitio. Se mide cuando lo pides y se olvida al cerrar la ventana.
+- **Lo que está sonando**: en ningún sitio. En Windows, Inicio le pregunta al sistema el título, el artista y la carátula mientras lo tienes a la vista.
 - **Token de Moodle**: en el almacén de credenciales del sistema, y solo si pediste recordar la sesión.
 - **Dirección de tu Moodle y usuario**: en `academia.json`, en la misma carpeta de datos, si recordaste la sesión.
 - **Contraseña de Moodle**: en ningún sitio.
-- **Cuota de Claude Code**: porcentajes y horas, si activaste la [[línea de estado|Limites]].
+- **Cuota de Claude Code**: porcentajes y horas, si [[conectaste Claude Code|Limites]]. Maestro cambia entonces una clave de su `settings.json`, con tu permiso, y deja una copia al lado.
 - **PDF compilados de LaTeX**: en la carpeta temporal del sistema. Al compilar, Maestro borra los que tengan más de una semana.
 
 ## Cómo se protege de un documento ajeno
