@@ -64,7 +64,13 @@ const link = (text, url) => button(text, () => invoke('act', { text: url }).catc
 
 // Una sola vista a la vez. Cada archivo registra aquí las suyas.
 const VIEWS = { inicio: () => home() };
-const SECTIONS = { equipo: 'go-equipo', espacio: 'go-equipo', academia: 'go-academia', limits: 'go-limits' };
+const SECTIONS = {
+  apps: 'go-apps',
+  equipo: 'go-equipo',
+  espacio: 'go-equipo',
+  academia: 'go-academia',
+  limits: 'go-limits',
+};
 let leave = null; // lo que la vista actual debe parar al salir
 let opening = 0; // al cambiar de vista, una lectura lenta ya no debe imponerse
 function view(id) {

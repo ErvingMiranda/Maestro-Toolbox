@@ -1,0 +1,63 @@
+/* Aplicaciones y favoritas. */
+#apps-q {
+  min-height: 44px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.12);
+  padding: 8px 14px;
+}
+.app-grid,
+#favorites {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+  gap: 6px;
+}
+#favorites {
+  grid-column: 1 / -1;
+}
+#favorites:empty {
+  display: none;
+}
+.cell {
+  position: relative;
+}
+.app {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 8px 10px;
+  font-size: 14px;
+  line-height: 1.25;
+}
+.app canvas {
+  width: 40px;
+  height: 40px;
+}
+.app span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.app:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.star {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-height: 34px;
+  padding: 2px 9px;
+  color: var(--ball);
+  opacity: 0;
+}
+.star[aria-pressed='true'],
+.star:focus-visible,
+.cell:hover .star {
+  opacity: 1;
+}

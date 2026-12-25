@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod academia;
+mod apps;
 mod machine;
 mod viewer;
 
@@ -23,6 +24,7 @@ struct Home {
     theme: &'static str,
     recents: Vec<Recent>,
     notes: Vec<String>,
+    favorites: Vec<maestro_core::apps::App>,
 }
 
 #[tauri::command]
@@ -32,7 +34,12 @@ fn state() -> Home {
         name: file_name(p),
         folder: p.parent().map(file_name).unwrap_or_default(),
     };
-    Home { theme: store::theme().name(), recents: store::recents().iter().map(recent).collect(), notes: store::notes() }
+    Home {
+        theme: store::theme().name(),
+        recents: store::recents().iter().map(recent).collect(),
+        notes: store::notes(),
+        favorites: maestro_core::apps::favorites(),
+    }
 }
 
 /// Con qué se abrió la ventana: un documento, una vista (`--academia`) o nada.
@@ -74,12 +81,14 @@ fn think(text: String) -> Option<Answer> {
         Thing::Link(_) => ("text", Some("Abrir")),
         Thing::Note(_) => ("text", Some("Guardar")),
         Thing::Theme(_) => ("big", Some("Aplicar")),
+        Thing::Launch(_) => ("big", Some("Abrir")),
         Thing::Tasks(_)
         | Thing::Attendance
         | Thing::Connect
         | Thing::Limits
         | Thing::Notes
         | Thing::Machine
+        | Thing::Apps
         | Thing::Update => ("text", Some("Ver")),
         Thing::Space(_) => ("text", Some("Medir")),
         _ => ("text", None),
@@ -92,6 +101,7 @@ fn think(text: String) -> Option<Answer> {
         Thing::Limits => Some("limites"),
         Thing::Notes => Some("inicio"),
         Thing::Machine => Some("equipo"),
+        Thing::Apps => Some("apps"),
         Thing::Space(_) => Some("espacio"),
         _ => None,
     };
@@ -99,11 +109,11 @@ fn think(text: String) -> Option<Answer> {
     Some(Answer { kind, title, body, action, path, view })
 }
 
-/// Notas, temas y enlaces. Los documentos van por `read` y copiar lo hace la vista.
-#[tauri::command]
+/// Notas, temas, enlaces y aplicaciones. Los documentos van por `read` y copiar lo hace la vista.
+#[tauri::command(async)]
 fn act(text: String) -> Result<String, String> {
     match detect(&text) {
-        t @ (Thing::Note(_) | Thing::Theme(_) | Thing::Link(_) | Thing::Update) => run(&t),
+        t @ (Thing::Note(_) | Thing::Theme(_) | Thing::Link(_) | Thing::Launch(_) | Thing::Update) => run(&t),
         _ => Err("Aquí no hay nada que hacer.".into()),
     }
 }
@@ -146,6 +156,10 @@ fn main() {
             academia::plan,
             academia::confirm,
             limits_read,
+            apps::apps,
+            apps::app_open,
+            apps::app_favorite,
+            apps::app_icon,
             machine::machine,
             machine::machine_done,
             machine::space_scan,
