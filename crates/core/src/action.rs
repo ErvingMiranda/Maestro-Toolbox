@@ -15,7 +15,7 @@ pub fn describe(t: &Thing) -> (&'static str, String) {
         Thing::Tasks(false) => ("Tus tareas", "Enter para consultar Moodle.".into()),
         Thing::Attendance => ("Tu asistencia", "Enter para consultar Moodle.".into()),
         Thing::Connect => ("Conectar Moodle", "Enter para iniciar sesión en la ventana.".into()),
-        Thing::Limits => ("Límites de uso", "Enter para consultar Codex y Claude Code.".into()),
+        Thing::Limits => ("Límites de uso", "Enter para ver cuánto te queda de tus agentes.".into()),
         Thing::Notes => ("Tus notas", "Enter para verlas.".into()),
         Thing::Apps => ("Tus aplicaciones", "Enter para verlas.".into()),
         Thing::Launch(a) => ("Una aplicación", a.name.clone()),

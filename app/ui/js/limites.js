@@ -1,5 +1,5 @@
 'use strict';
-// Cuota de Codex y Claude Code. Al volver se ve la última lectura, y solo se repite si ya es vieja.
+// Cuota de los agentes que haya instalados. Al volver se ve la última lectura, y solo se repite si ya es vieja.
 
 const FRESH = 5 * 6e4;
 let readAt = 0;
@@ -53,45 +53,73 @@ async function claudeLink() {
   );
 }
 
+function renews(s) {
+  const m = Math.ceil(s / 60);
+  if (m < 1) return 'Se renueva ahora';
+  if (m < 60) return `Se renueva en ${m} min`;
+  if (m < 1440) return `Se renueva en ${Math.floor(m / 60)} h ${m % 60} min`;
+  return `Se renueva en ${Math.floor(m / 1440)} d ${Math.floor((m % 1440) / 60)} h`;
+}
+
+function meter(name, w) {
+  const m = el('div', 'meter'),
+    top = el('div'),
+    p = el('progress');
+  p.max = 100;
+  p.value = w.left;
+  p.setAttribute('aria-label', `${name}, ${w.label}`);
+  top.append(el('b', '', w.label), el('span', '', `${w.left}% libre`));
+  m.append(top, p);
+  if (w.resets) m.append(el('small', 'muted', renews(w.resets - Date.now() / 1e3)));
+  return m;
+}
+
+// Cada agente aparece en cuanto responde: uno lento no retrasa a los demás.
+async function readAgent(name, box) {
+  const show = (...parts) => box.replaceChildren(el('h3', '', name), ...parts);
+  try {
+    const [r, link] = await Promise.all([
+      invoke('limits_read', { name }),
+      name === 'Claude' ? claudeLink() : null,
+    ]);
+    show(
+      ...('Err' in r.windows ? [el('p', 'notice', r.windows.Err)] : r.windows.Ok.map(w => meter(name, w))),
+      ...(r.measured ? [el('p', 'muted', `Medido: ${when(r.measured).toLowerCase()}`)] : []),
+      ...(link ? [link] : []),
+    );
+  } catch (e) {
+    show(el('p', 'notice', String(e)));
+  }
+}
+
 async function readLimits() {
   const body = $('limits-body'),
     again = $('limits-again');
   again.disabled = true;
-  if (!readAt) body.replaceChildren(el('p', 'muted busy', 'Consultando…'));
-  const span = s => {
-    const m = Math.ceil(s / 60);
-    return m < 1
-      ? 'ahora'
-      : m < 60
-        ? `en ${m} min`
-        : m < 1440
-          ? `en ${Math.floor(m / 60)} h ${m % 60} min`
-          : `en ${Math.floor(m / 1440)} d ${Math.floor((m % 1440) / 60)} h`;
-  };
   try {
-    const [list, claude] = await Promise.all([invoke('limits_read'), claudeLink()]);
-    readAt = Date.now();
+    const names = await invoke('limits_agents');
+    // Al actualizar se conserva la lectura anterior hasta que llegue la nueva.
+    const old = new Map([...body.children].map(b => [b.dataset.agent, b])),
+      boxes = names.map(name => {
+        if (old.has(name)) return old.get(name);
+        const box = el('section');
+        box.dataset.agent = name;
+        box.append(el('h3', '', name), el('p', 'muted busy', 'Consultando…'));
+        return box;
+      });
     body.replaceChildren(
-      ...list.flatMap(r => [
-        el('h3', '', r.name),
-        ...('Err' in r.windows
-          ? [el('p', 'notice', r.windows.Err)]
-          : r.windows.Ok.map(w => {
-              const m = el('div', 'meter'),
-                top = el('div'),
-                p = el('progress');
-              p.max = 100;
-              p.value = w.left;
-              p.setAttribute('aria-label', `${r.name}, ${w.label}`);
-              top.append(el('b', '', w.label), el('span', '', `${w.left}% libre`));
-              m.append(top, p);
-              if (w.resets) m.append(el('small', 'muted', `Se renueva ${span(w.resets - Date.now() / 1e3)}`));
-              return m;
-            })),
-        ...(r.measured ? [el('p', 'muted', `Medido: ${when(r.measured).toLowerCase()}`)] : []),
-        ...(r.name === 'Claude' ? [claude] : []),
-      ]),
+      ...(boxes.length
+        ? boxes
+        : [
+            el(
+              'p',
+              'notice',
+              'No encuentro ningún agente en este equipo. Aquí verás cuánto te queda de Codex, Claude Code, Antigravity, Copilot o Grok Build cuando los instales.',
+            ),
+          ]),
     );
+    await Promise.all(names.map((name, i) => readAgent(name, boxes[i])));
+    readAt = Date.now();
   } catch (e) {
     body.replaceChildren(el('p', 'notice', String(e)));
   }

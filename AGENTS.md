@@ -11,6 +11,7 @@ Maestro es una bandeja: recibe texto o un archivo, decide qué es y actúa. Esta
 | cambiar la ayuda o los argumentos | `crates/cli/src/lib.rs` |
 | cambiar la interfaz de terminal | `crates/cli/src/tui.rs` |
 | añadir un comando que la ventana pueda pedir | `app/src/`, y registrarlo en `main.rs` |
+| que Límites conozca otro agente | `crates/core/src/limits/agents.rs` y `AGENTS`, en `limits.rs` |
 | cambiar una pantalla | `app/ui/js/<vista>.js` y `app/ui/css/` |
 
 ## Órdenes
