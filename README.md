@@ -17,7 +17,7 @@ Maestro es **una sola bandeja** para las cosas pequeñas del día: ver un docume
 
 ## Pruébalo
 
-1. Descarga `Maestro_1.1.1_x64-setup.exe` de la [última versión](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest). Es para Windows 10 y 11, y se instala sin permisos de administrador.
+1. Descarga `Maestro_1.2.0_x64-setup.exe` de la [última versión](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest). Es para Windows 10 y 11, y se instala sin permisos de administrador.
 2. Ejecútalo. Todavía no está firmado, así que SmartScreen puede avisarte. [Aquí explico cómo comprobar el archivo](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Instalacion#el-aviso-de-smartscreen).
 3. Abre una terminal **nueva** y dale algo:
 
