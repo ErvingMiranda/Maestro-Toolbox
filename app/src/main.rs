@@ -168,8 +168,13 @@ fn pick(window: WebviewWindow) -> Option<String> {
 }
 
 #[tauri::command(async)]
-fn limits_read() -> Vec<limits::Report> {
-    limits::read()
+fn limits_agents() -> Vec<&'static str> {
+    limits::installed()
+}
+
+#[tauri::command(async)]
+fn limits_read(name: String) -> Option<limits::Report> {
+    limits::read_one(&name)
 }
 
 fn main() {
@@ -218,6 +223,7 @@ fn main() {
             academia::confirm,
             settings,
             set_shortcut,
+            limits_agents,
             limits_read,
             home::playing,
             home::playing_cover,

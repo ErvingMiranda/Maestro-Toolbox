@@ -1,22 +1,17 @@
-//! Cuánto te queda de Codex y Claude Code. No lee tokens ni gasta cuota.
+//! Cuánto te queda de los agentes que tengas instalados. No lee tokens ni gasta cuota.
+
+mod agents;
 
 use std::{
-    env, fs,
-    io::{self, BufRead, BufReader, Write},
+    env, fs, io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::mpsc::{self, Receiver, RecvTimeoutError},
     thread,
-    time::{Duration, Instant},
 };
 
 use chrono::DateTime;
 use serde_json::{Map, Value, json};
 
-use crate::{
-    tex::{Tree, find_program, is_program, path_dirs},
-    when,
-};
+use crate::{tex::path_dirs, when};
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Window {
@@ -36,143 +31,61 @@ pub struct Report {
     pub measured: Option<i64>,
 }
 
-const CODEX_TIMEOUT: Duration = Duration::from_secs(30);
-const CLOSED: &str = "Codex se cerró sin responder.";
-const STRANGE: &str = "Codex respondió en un formato que no reconozco.";
+/// Los que Maestro conoce, en el orden en que se muestran.
+const AGENTS: [&str; 7] = ["Codex", "Claude", "Antigravity", "Copilot", "Grok Build", "Cursor", "Gemini CLI"];
 /// Las dos ventanas que Claude Code entrega: nombre, minutos y etiqueta corta.
 const CLAUDE_WINDOWS: [(&str, i64, &str); 2] = [("five_hour", 300, "5h"), ("seven_day", 10080, "7d")];
 const CLAUDE_SOURCE: &str = "claude-code-statusline";
 
-/// Consulta ambos a la vez. Puede tardar unos segundos.
+/// Los que hay en este equipo. No arranca ninguno.
+pub fn installed() -> Vec<&'static str> {
+    let dirs = dirs();
+    let has = |name: &str| match name {
+        "Claude" => {
+            agents::command(name, &dirs).is_some()
+                || crate::claude::link().on
+                || claude_files().iter().any(|f| f.is_file())
+        }
+        // Grok Build ya da la cuota que comparte con Cursor.
+        "Cursor" => agents::command(name, &dirs).is_some() && agents::command("Grok Build", &dirs).is_none(),
+        _ => agents::command(name, &dirs).is_some(),
+    };
+    AGENTS.into_iter().filter(|a| has(a)).collect()
+}
+
+/// Consulta uno. Arranca su programa, así que puede tardar.
+pub fn read_one(name: &str) -> Option<Report> {
+    let name = AGENTS.into_iter().find(|a| *a == name)?;
+    if name == "Claude" {
+        return Some(claude_report(&claude_files(), when::now(), crate::claude::link().on));
+    }
+    let windows = agents::command(name, &dirs())
+        .ok_or_else(|| format!("Ya no encuentro {name} en este equipo."))
+        .and_then(|cmd| agents::ask(name, cmd));
+    Some(Report { name, windows, measured: None })
+}
+
+/// Consulta todos a la vez.
 pub fn read() -> Vec<Report> {
     thread::scope(|s| {
-        let codex = s.spawn(|| {
-            let dirs = path_dirs(&env::var_os("PATH").unwrap_or_default());
-            let cmd = codex_command(&dirs).ok_or("No encuentro Codex en el PATH.")?;
-            ask_codex(cmd, CODEX_TIMEOUT)
-        });
-        let claude = claude_report(&claude_files(), when::now(), crate::claude::link().on);
-        let codex = Report {
-            name: "Codex",
-            windows: codex.join().unwrap_or_else(|_| Err("No pude consultar Codex.".into())),
-            measured: None,
-        };
-        vec![codex, claude]
+        let asked: Vec<_> = installed().into_iter().map(|a| s.spawn(move || read_one(a))).collect();
+        asked.into_iter().filter_map(|t| t.join().ok()?).collect()
     })
+}
+
+/// El PATH y las carpetas de los instaladores: una ventana abierta desde el menú no siempre hereda el de la terminal.
+fn dirs() -> Vec<PathBuf> {
+    let home = env::home_dir().unwrap_or_default();
+    let mut dirs = path_dirs(&env::var_os("PATH").unwrap_or_default());
+    let grok = env::var_os("GROK_HOME").map_or_else(|| home.join(".grok"), PathBuf::from);
+    dirs.extend([home.join(".local/bin"), grok.join("bin")]);
+    dirs.extend(env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("agy/bin")));
+    dirs
 }
 
 /// Para usarlo como `statusLine` de Claude Code: recibe su JSON, guarda la cuota y devuelve la línea.
 pub fn claude_status_line(json: &str) -> Option<String> {
     save_claude(json, &claude_file(), when::now())
-}
-
-// --- Codex ---
-
-fn codex_command(dirs: &[PathBuf]) -> Option<Command> {
-    dirs.iter().find_map(|dir| {
-        let exe = find_program(std::slice::from_ref(dir), "codex");
-        let shim = dir.join("codex.cmd");
-        let mut cmd = if let Some(exe) = exe {
-            Command::new(exe)
-        } else if cfg!(windows) && is_program(&shim) {
-            // npm deja un .cmd; llamar a Node directamente evita pasar por cmd.exe.
-            let js = dir.join("node_modules/@openai/codex/bin/codex.js");
-            match find_program(dirs, "node") {
-                Some(node) if js.is_file() => {
-                    let mut c = Command::new(node);
-                    c.arg(js);
-                    c
-                }
-                _ => Command::new(shim),
-            }
-        } else {
-            return None;
-        };
-        // Desde su propia carpeta: cmd.exe busca «node» primero en la carpeta actual.
-        cmd.args(["app-server", "--stdio"]).current_dir(dir);
-        Some(cmd)
-    })
-}
-
-fn ask_codex(mut cmd: Command, timeout: Duration) -> Result<Vec<Window>, String> {
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut tree = Tree::spawn(&mut cmd).map_err(|e| format!("No pude iniciar Codex: {e}"))?;
-    let deadline = Instant::now() + timeout;
-    let mut input = tree.child.stdin.take().ok_or(CLOSED)?;
-    let output = tree.child.stdout.take().ok_or(CLOSED)?;
-    let (tx, rx) = mpsc::channel();
-    // Leer en otro hilo permite respetar el límite aunque Codex no escriba nada.
-    // Termina solo: al salir de aquí muere el árbol y se cierra la tubería.
-    thread::spawn(move || {
-        for line in BufReader::new(output).split(b'\n').map_while(Result::ok) {
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
-
-    let mut send = |msg: Value| writeln!(input, "{msg}").map_err(|_| CLOSED.to_string());
-    send(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-        "clientInfo": {"name": "maestro", "version": env!("CARGO_PKG_VERSION")},
-        "capabilities": {"experimentalApi": true}
-    }}))?;
-    answer(&rx, 1, deadline)?;
-    send(json!({"jsonrpc": "2.0", "method": "initialized"}))?;
-    send(json!({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}}))?;
-    let windows = codex_windows(&answer(&rx, 2, deadline)?);
-    if windows.is_empty() {
-        return Err(STRANGE.into());
-    }
-    Ok(windows)
-}
-
-fn answer(rx: &Receiver<Vec<u8>>, id: i64, deadline: Instant) -> Result<Value, String> {
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err("Codex no respondió a tiempo.".into());
-        }
-        let line = match rx.recv_timeout(left) {
-            Ok(line) => line,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => return Err(CLOSED.into()),
-        };
-        let Ok(mut msg) = serde_json::from_slice::<Value>(&line) else {
-            continue;
-        };
-        // El servidor numera también sus propias peticiones: sin resultado ni error no es para nosotros.
-        if msg["id"] != id {
-            continue;
-        }
-        if let Some(e) = msg.get("error").filter(|e| !e.is_null()) {
-            return Err(rpc_error(e["message"].as_str().unwrap_or_default()));
-        }
-        if let Some(result) = msg.get_mut("result") {
-            return Ok(result.take());
-        }
-    }
-}
-
-fn rpc_error(message: &str) -> String {
-    let low = message.to_lowercase();
-    let auth = [
-        "not logged in",
-        "not authenticated",
-        "unauthorized",
-        "unauthorised",
-        "authentication required",
-        "login required",
-        "please log in",
-        "please sign in",
-        "auth required",
-    ];
-    if auth.iter().any(|a| low.contains(a)) {
-        return "Codex no tiene la sesión iniciada. Ejecuta: codex login".into();
-    }
-    match redact(message) {
-        m if m.is_empty() => "Codex respondió con un error.".into(),
-        m => format!("Codex respondió con un error: {m}"),
-    }
 }
 
 /// Prefiere tapar de más: esto solo se usa en mensajes de error.
@@ -204,41 +117,6 @@ fn redact(text: &str) -> String {
         hide_next = next_is_value;
     }
     out.join(" ").chars().take(140).collect()
-}
-
-fn codex_windows(result: &Value) -> Vec<Window> {
-    let pair = |limits: &Value| {
-        ["primary", "secondary"].map(|name| {
-            let w = &limits[name];
-            window(w, w["windowDurationMins"].as_i64())
-        })
-    };
-    let mut found: Vec<(i64, Window)> =
-        result["rateLimitsByLimitId"].as_object().into_iter().flat_map(Map::values).flat_map(pair).flatten().collect();
-    if found.is_empty() {
-        found = pair(&result["rateLimits"]).into_iter().flatten().collect();
-    }
-    found.sort_by_key(|(mins, _)| match mins {
-        300 => (0, 0),
-        10080 => (1, 0),
-        m => (2, *m),
-    });
-    let mut unique: Vec<Window> = Vec::new();
-    for (_, w) in found {
-        // Una ventana sin estrenar se repite en varios límites con segundos de diferencia.
-        let same = |u: &Window| {
-            u.label == w.label
-                && u.left == w.left
-                && match (u.resets, w.resets) {
-                    (Some(a), Some(b)) => a.abs_diff(b) < 60,
-                    (a, b) => a == b,
-                }
-        };
-        if !unique.iter().any(same) {
-            unique.push(w);
-        }
-    }
-    unique
 }
 
 // --- Claude ---
@@ -372,10 +250,6 @@ mod tests {
 
     const NOW: i64 = 1_791_741_600;
 
-    fn windows(json: Value) -> Vec<(String, u8, Option<i64>)> {
-        codex_windows(&json).into_iter().map(|w| (w.label, w.left, w.resets.map(|r| r - NOW))).collect()
-    }
-
     fn temp(name: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!("maestro-prueba-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -412,37 +286,6 @@ mod tests {
     }
 
     #[test]
-    fn lee_las_ventanas_de_codex() {
-        let five = json!({"usedPercent": 28, "windowDurationMins": 300, "resetsAt": NOW + 8040});
-        let week = json!({"usedPercent": 59, "windowDurationMins": 10080, "resetsAt": NOW + 367200});
-        let expected = [("5 horas".to_string(), 72, Some(8040)), ("Semanal".to_string(), 41, Some(367200))];
-        assert_eq!(windows(json!({"rateLimits": {"primary": five, "secondary": week}})), expected);
-        assert_eq!(
-            windows(json!({"rateLimits": {"primary": week, "secondary": five}})),
-            expected,
-            "el orden depende de la duración"
-        );
-        assert_eq!(windows(json!({"rateLimits": {"primary": null, "secondary": week}})).len(), 1);
-        assert_eq!(windows(json!({"rateLimits": {}})), []);
-        assert_eq!(windows(json!({"rateLimits": null, "rateLimitsByLimitId": null})), []);
-
-        // Los límites por id mandan, y los repetidos se juntan.
-        let almost = json!({"usedPercent": 28, "windowDurationMins": 300, "resetsAt": NOW + 8041});
-        let other = json!({"usedPercent": 10, "windowDurationMins": 45});
-        assert_eq!(
-            windows(json!({
-                "rateLimits": {"primary": {"usedPercent": 90, "windowDurationMins": 300}},
-                "rateLimitsByLimitId": {
-                    "a": {"primary": other, "secondary": week},
-                    "b": {"primary": five, "secondary": week},
-                    "c": {"primary": almost, "secondary": null},
-                },
-            })),
-            [expected[0].clone(), expected[1].clone(), ("45 min".to_string(), 90, None),]
-        );
-    }
-
-    #[test]
     fn no_deja_secretos_en_los_errores() {
         for text in [
             "fallo token=SECRETO1 bearer SECRETO2",
@@ -461,7 +304,7 @@ mod tests {
         }
         assert_eq!(redact("no\u{1b}[31m  hay\nred"), "no [31m hay red");
         assert_eq!(redact(&"a ".repeat(400)).chars().count(), 140);
-        assert!(rpc_error("Not logged in token=x").contains("codex login"));
+        assert!(agents::rpc_error("Codex", "codex login", "Not logged in token=x").contains("codex login"));
     }
 
     #[test]
@@ -518,68 +361,5 @@ mod tests {
         let linked = claude_report(&[], 0, true).windows.unwrap_err();
         assert!(linked.starts_with("Conectado") && linked.contains("/usage"), "{linked}");
         fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    #[cfg(windows)]
-    fn encuentra_codex_de_npm_sin_pasar_por_cmd() {
-        let dir = temp("codex-npm");
-        let dirs = [dir.clone()];
-        assert!(codex_command(&dirs).is_none());
-        fs::write(dir.join("codex.cmd"), "").unwrap();
-        let program = |dirs: &[PathBuf]| codex_command(dirs).unwrap().get_program().to_owned();
-        assert_eq!(program(&dirs), dir.join("codex.cmd"));
-        let bin = dir.join("node_modules/@openai/codex/bin");
-        fs::create_dir_all(&bin).unwrap();
-        fs::write(bin.join("codex.js"), "").unwrap();
-        fs::write(dir.join("node.exe"), "").unwrap();
-        assert_eq!(program(&dirs), dir.join("node.exe"));
-        fs::write(dir.join("codex.exe"), "").unwrap();
-        assert_eq!(program(&dirs), dir.join("codex.exe"));
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    const FAKE: &str = "MAESTRO_PRUEBA_CODEX";
-
-    /// No prueba nada por sí sola: `habla_con_codex` relanza este ejecutable como un Codex falso.
-    #[test]
-    fn codex_falso() {
-        let Ok(mode) = env::var(FAKE) else { return };
-        for line in io::stdin().lines() {
-            let msg: Value = serde_json::from_str(&line.unwrap()).unwrap();
-            let id = &msg["id"];
-            // El salto inicial separa la respuesta de lo que imprime el arnés de pruebas.
-            match msg["method"].as_str().unwrap() {
-                "initialize" => println!("\n{}", json!({"id": id, "result": {}})),
-                "account/rateLimits/read" if mode == "bien" => println!(
-                    "aviso\n{}\n{}",
-                    json!({"id": 2, "method": "pregunta/del/servidor"}),
-                    json!({"id": id, "result": {"rateLimits": {
-                        "primary": {"usedPercent": 28, "windowDurationMins": 300, "resetsAt": NOW}
-                    }}})
-                ),
-                "account/rateLimits/read" if mode == "error" => {
-                    println!("{}", json!({"id": id, "error": {"message": "falló token=SECRETO"}}))
-                }
-                "account/rateLimits/read" if mode == "cierra" => return,
-                _ => {}
-            }
-        }
-    }
-
-    #[test]
-    fn habla_con_codex() {
-        let ask = |mode: &str, secs| {
-            let mut cmd = Command::new(env::current_exe().unwrap());
-            cmd.args(["--exact", "limits::tests::codex_falso", "--nocapture"]).env(FAKE, mode);
-            ask_codex(cmd, Duration::from_secs(secs))
-        };
-        assert_eq!(ask("bien", 20), Ok(vec![Window { label: "5 horas".into(), left: 72, resets: Some(NOW) }]));
-        let error = ask("error", 20).unwrap_err();
-        assert!(error.contains("[redactado]") && !error.contains("SECRETO"));
-        assert_eq!(ask("cierra", 20), Err(CLOSED.into()));
-        let start = Instant::now();
-        assert!(ask("calla", 2).unwrap_err().contains("a tiempo"));
-        assert!(start.elapsed() < Duration::from_secs(10));
     }
 }

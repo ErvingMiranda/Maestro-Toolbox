@@ -19,7 +19,7 @@ The program itself speaks Spanish. The commands are short and few, so you won't 
 
 ## Try it
 
-1. Download `Maestro_1.1.1_x64-setup.exe` from the [latest release](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest). It's for Windows 10 and 11 and needs no admin rights.
+1. Download `Maestro_1.2.0_x64-setup.exe` from the [latest release](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest). It's for Windows 10 and 11 and needs no admin rights.
 2. Run it. It isn't code-signed yet, so SmartScreen may warn you.
 3. Open a **new** terminal and hand it something:
 
@@ -48,7 +48,7 @@ It's in the Start menu too. For macOS, Linux or building it yourself, see the [i
 | `mst abrir spotify` | Opens that app |
 | `mst equipo` | Processor, memory and disk usage |
 | `mst espacio Downloads` | What takes up space in that folder, largest first |
-| `mst limites` | How much Codex and Claude Code quota you have left |
+| `mst limites` | How much quota you have left in Codex, Claude Code, Antigravity, Copilot or Grok Build, whichever you use |
 | `mst` | Opens the terminal interface |
 | `mst app` | Opens the window |
 
@@ -73,11 +73,11 @@ It's in the Start menu too. For macOS, Linux or building it yourself, see the [i
 
 ## Actually fast
 
-The previous version was written in PowerShell and took over half a second to add two numbers. This one is Rust.
+It's written in Rust and leaves nothing running in the background.
 
 | On my Windows 11 PC | Time |
 | --- | --- |
-| Answering a command | 15 ms median (0.9.0 took 660 ms) |
+| Answering a command | 15 ms median |
 | Getting the terminal back after `mst notes.md` | about 25 ms |
 | Seeing the document on screen | about 0.8 s |
 
@@ -110,12 +110,12 @@ The [Spanish README](README.md#cómo-está-hecho) has a diagram of the code.
 - **Windows is where I use and test it.** On macOS and Linux it compiles and passes the automated tests, but nobody has tried the window by hand. Treat it as experimental.
 - **The installer isn't signed**, hence the SmartScreen warning.
 - **Moodle needs its mobile app service enabled.** Sites that sign in through SSO aren't supported, and group submissions open in Moodle.
-- **Your data stays with you.** Notes, settings, favourites and recent files are plain text in `%APPDATA%\Maestro` or `~/.config/maestro`. There is no telemetry. The network is used only for your Moodle, the links you open, and Codex's own CLI when you ask for your limits.
+- **Your data stays with you.** Notes, settings, favourites and recent files are plain text in `%APPDATA%\Maestro` or `~/.config/maestro`. There is no telemetry. The network is used only for your Moodle, the links you open, and your coding agents' own programs when you ask for your limits.
 
 ## Where to go next
 
 The [wiki](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki), [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) are in Spanish; issues in English are fine.
 
-Maestro replaces [Maestro-CLI](https://github.com/ErvingMiranda/Maestro-CLI), my PowerShell version, now archived. [Roberto](https://github.com/robertofabiot) and the [moodle-mcp](https://github.com/robertofabiot/moodle-mcp) project were my reference for talking to Moodle. Thank you.
+[Roberto](https://github.com/robertofabiot) and the [moodle-mcp](https://github.com/robertofabiot/moodle-mcp) project were my reference for talking to Moodle. Thank you.
 
 [MIT](LICENSE) · Erving Miranda

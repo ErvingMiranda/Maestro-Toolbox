@@ -68,19 +68,23 @@ pub fn attendance(list: &[Attendance]) -> String {
 }
 
 pub fn limits(reports: &[Report], now: i64) -> String {
+    if reports.is_empty() {
+        return "No encuentro ningún agente en este equipo. Conozco Codex, Claude Code, Antigravity, Copilot, Grok Build, Cursor y Gemini CLI.".into();
+    }
     let mut out = Vec::new();
     for r in reports {
         out.push(r.name.to_string());
         match &r.windows {
             Err(e) => out.extend(e.lines().map(|l| format!("  {l}"))),
             Ok(windows) => {
+                let wide = windows.iter().map(|w| w.label.chars().count()).max().unwrap_or(0).max(8);
                 for w in windows {
                     let reset = w.resets.map_or(String::new(), |t| match when::span(t - now).as_str() {
                         "ahora" => ", se renueva ahora".into(),
                         s => format!(", se renueva en {s}"),
                     });
                     out.push(format!(
-                        "  {:<8} {} {}% libre{reset}",
+                        "  {:<wide$} {} {}% libre{reset}",
                         w.label,
                         bar(w.left.div_ceil(10).into(), 10),
                         w.left

@@ -38,7 +38,7 @@ flowchart LR
     lib --> sys
     aca --> moodle["Moodle por HTTPS"]
     aca --> llavero["Almacén de credenciales"]
-    lim --> codex["codex app-server"]
+    lim --> codex["Codex, Copilot…"]
     tex --> motor["Tectonic, pdfLaTeX o XeLaTeX"]
     store --> disco["Archivos de texto"]
     eq --> win["Sistema operativo"]
@@ -58,7 +58,8 @@ flowchart LR
 | `crates/core/src/space.rs` | Medir carpetas y enviar a la Papelera |
 | `crates/core/src/apps.rs` y `shortcut.rs` | Aplicaciones del menú Inicio y atajo de teclado, en Windows |
 | `crates/core/src/academia/` | Moodle: sesión, tareas, asistencia, descargas y entregas |
-| `crates/core/src/limits.rs` | Cuota de Codex y de Claude Code |
+| `crates/core/src/limits.rs` | Qué agentes hay y cuánto queda de cada uno |
+| `crates/core/src/limits/agents.rs` | Cómo se le pregunta a cada agente |
 | `crates/core/src/claude.rs` | Conectar con la línea de estado de Claude Code sin quitar la que hubiera |
 | `crates/core/src/media.rs` | Qué está sonando, en Windows |
 | `crates/core/src/guide.rs` | La guía de «?». Una prueba comprueba que sus ejemplos se reconocen |

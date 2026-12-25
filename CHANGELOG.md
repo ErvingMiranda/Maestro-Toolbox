@@ -2,6 +2,17 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.2.0] - 2026-12-25
+
+### Añadido
+
+- **Límites** muestra los agentes que tengas instalados. A Codex y Claude Code se suman Antigravity, GitHub Copilot y Grok Build. De Cursor y Gemini CLI, que no dejan consultarla desde fuera, dice dónde mirarla.
+
+### Cambiado
+
+- En la ventana, cada agente aparece en cuanto responde.
+- Los textos ya no dan por hecho que usaste la versión de PowerShell ni que tienes Codex y Claude Code.
+
 ## [1.1.1] - 2026-12-25
 
 ### Corregido
@@ -40,7 +51,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [1.0.0] - 2026-12-24
 
-Primera versión en Rust. Sustituye al Maestro de PowerShell, archivado en [Maestro-CLI](https://github.com/ErvingMiranda/Maestro-CLI). Si vienes de ahí, lee [cómo pasar desde la 0.9](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Venir-de-la-0.9).
+Primera versión en Rust.
 
 ### Añadido
 
@@ -57,7 +68,7 @@ Primera versión en Rust. Sustituye al Maestro de PowerShell, archivado en [Maes
 
 ### Cambiado
 
-- Las órdenes locales responden en unos 15 ms en el equipo del autor. La 0.9 tardaba unos 660 ms.
+- Las órdenes locales responden en unos 15 ms en el equipo del autor.
 - La línea de estado para Claude Code es ahora `mst estado-claude`, en lugar de un script.
 - El token de Moodle se guarda en el almacén de credenciales de cada sistema, no solo en el de Windows.
 - `mst actualizar` abre la página de descarga en lugar de actualizar un clon de Git.
@@ -69,7 +80,8 @@ Primera versión en Rust. Sustituye al Maestro de PowerShell, archivado en [Maes
 - **Delegar** y la agenda clásica con token manual, en Academia.
 - LuaLaTeX, `latexmk` y la opción `--engine`.
 
-[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.1...HEAD
+[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/releases/tag/v1.0.0

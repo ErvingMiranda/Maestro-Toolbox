@@ -24,8 +24,8 @@ Escribe algo y Maestro lo resuelve según lo que sea. `maestro` y `mst` son lo m
   mst tareas               lo que tienes pendiente en Moodle
   mst asistencia           tu porcentaje y las sesiones registradas
   mst conectar             inicia sesión en Moodle
-  mst limites              cuánto te queda de Codex y Claude Code
-  mst conectar claude      deja que Maestro lea esa cuota (mst desconectar claude lo deshace)
+  mst limites              cuánto te queda de tus agentes: Codex, Claude, Copilot…
+  mst conectar claude      deja que Maestro lea la cuota de Claude Code (mst desconectar claude lo deshace)
 
   mst abrir spotify        abre una aplicación (mst apps las muestra todas)
   mst equipo               procesador, memoria, discos y qué programas pesan más
