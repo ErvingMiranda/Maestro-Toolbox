@@ -28,6 +28,8 @@ function gauge(name) {
     const start = 60 - history.length;
     path.setAttribute('points', history.map((v, i) => `${start + i},${98 - v * 0.96}`).join(' '));
   };
+  // Mientras no se miraba no hubo lecturas: la línea empieza de nuevo.
+  box.restart = () => (history.length = 0);
   return box;
 }
 
@@ -57,18 +59,20 @@ function appRow(a, most) {
   return row;
 }
 
+const cpu = gauge('Procesador'),
+  memory = gauge('Memoria'),
+  gauges = el('div', 'gauges'),
+  disks = el('div', 'disks'),
+  apps = el('ol', 'apps-use');
+gauges.append(cpu, memory);
+
 VIEWS.equipo = async () => {
   view('equipo');
-  const mine = opening,
-    cpu = gauge('Procesador'),
-    memory = gauge('Memoria'),
-    gauges = el('div', 'gauges'),
-    disks = el('div', 'disks'),
-    apps = el('ol', 'apps-use');
-  gauges.append(cpu, memory);
-  const waiting = el('p', 'muted busy', 'Midiendo…');
-  $('eq-body').replaceChildren(waiting);
-  $('eq-uptime').textContent = '';
+  const mine = opening;
+  cpu.restart();
+  memory.restart();
+  // Al volver se ve la última lectura en lugar de una pantalla vacía.
+  if (!gauges.isConnected) $('eq-body').replaceChildren(el('p', 'muted busy', 'Midiendo…'));
   let timer = 0,
     seen = '';
   leave = () => {
@@ -79,7 +83,7 @@ VIEWS.equipo = async () => {
     try {
       const m = await invoke('machine');
       if (opening !== mine) return;
-      if (waiting.isConnected)
+      if (!gauges.isConnected)
         $('eq-body').replaceChildren(
           gauges,
           el('h3', '', 'Discos'),
@@ -105,7 +109,7 @@ VIEWS.equipo = async () => {
   };
   // La primera lectura del procesador necesita otra con la que compararse.
   await invoke('machine').catch(() => {});
-  if (opening !== mine) return invoke('machine_done');
+  if (opening !== mine) return $('equipo').hidden && invoke('machine_done');
   timer = setTimeout(read, 300);
 };
 $('go-equipo').onclick = VIEWS.equipo;

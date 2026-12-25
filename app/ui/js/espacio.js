@@ -3,7 +3,9 @@
 
 const count = n => (n === 1 ? '1 archivo' : `${n.toLocaleString('es')} archivos`);
 let folder = null, // la carpeta que se está mirando
-  chosen = null; // el archivo elegido
+  chosen = null, // el archivo elegido
+  measuring = null, // la ruta que se está midiendo; la medición sigue aunque cambies de sección
+  turnSp = 0; // cada medición o carpeta nueva invalida las respuestas que lleguen tarde
 
 // Reparte un rectángulo en trozos proporcionales y lo más cuadrados posible (squarified treemap).
 function squarify(items, x, y, w, h) {
@@ -84,7 +86,10 @@ function describe() {
     path = it?.path ?? f.path,
     tools = [button('Mostrar en su carpeta', () => invoke('space_reveal', { path }).catch(problem))];
   if (f.path !== f.root || it) tools.push(button('A la Papelera', () => recycle(path, it ?? f)));
-  tools.push(button('Medir otra', choose));
+  tools.push(
+    button('Medir de nuevo', () => measure(f.root)),
+    button('Medir otra', choose),
+  );
   $('sp-tools').replaceChildren(...tools);
   const denied = f.denied ? ` ${f.denied} carpetas del sistema no se dejan leer y no cuentan.` : '';
   $('sp-foot').textContent = it
@@ -101,9 +106,9 @@ function pick(item) {
 }
 
 async function enter(path) {
-  const mine = opening,
+  const mine = ++turnSp,
     f = await invoke('space_folder', { path });
-  if (f && mine === opening) paint(f);
+  if (f && mine === turnSp) paint(f);
 }
 
 async function recycle(path, item) {
@@ -117,10 +122,10 @@ async function recycle(path, item) {
   ];
   if (!(await ask(`¿Enviar «${item.name ?? path.split(/[\\/]/).pop()}» a la Papelera?`, what, 'Enviar')))
     return;
-  const mine = opening;
+  const mine = ++turnSp;
   try {
     const f = await invoke('space_recycle', { path });
-    if (f && mine === opening) paint(f);
+    if (f && mine === turnSp) paint(f);
   } catch (e) {
     problem(e);
   }
@@ -128,32 +133,76 @@ async function recycle(path, item) {
 
 async function choose() {
   const path = await invoke('space_pick');
-  if (path) VIEWS.espacio(path);
+  if (path) measure(path);
 }
 
-VIEWS.espacio = async path => {
+// Un punto en la pestaña: late mientras mide y se queda fijo si terminó sin que lo vieras.
+function signal(state) {
+  const b = $('go-espacio');
+  if (!state) delete b.dataset.state;
+  else b.dataset.state = state;
+  b.setAttribute(
+    'aria-label',
+    { busy: 'Espacio, midiendo', done: 'Espacio, medición terminada' }[state] ?? 'Espacio',
+  );
+}
+
+// Sin ruta o con la que ya está medida, enseña lo que hay. Lo demás se mide.
+VIEWS.espacio = path => {
+  if ((measuring !== null || folder) && (path == null || path === (measuring ?? folder?.root))) showSpace();
+  else return measure(path);
+};
+
+function showSpace() {
   view('espacio');
-  const mine = opening;
+  if ($('go-espacio').dataset.state === 'done') signal();
+}
+
+// La pestaña no mide por su cuenta: la primera vez pregunta qué.
+async function openSpace() {
+  // Con señal hay algo que ver, aunque sea que la medición falló.
+  if (measuring !== null || folder || $('go-espacio').dataset.state) return showSpace();
+  view('espacio');
+  const mine = ++turnSp;
+  $('sp-path').replaceChildren(el('h2', '', 'Espacio en disco'));
+  $('sp-tools').replaceChildren(button('Elegir carpeta', choose));
+  $('sp-foot').textContent = 'Elige qué medir. Puedes cambiar de sección mientras tanto.';
+  const m = await invoke('machine').catch(() => null);
+  if ($('equipo').hidden) invoke('machine_done');
+  if (mine !== turnSp || !m) return;
+  const list = el('div', 'disks');
+  list.append(...m.disks.map(diskRow));
+  $('sp-map').replaceChildren(list);
+}
+$('go-espacio').onclick = openSpace;
+
+async function measure(path) {
+  const mine = ++turnSp;
   folder = chosen = null;
+  measuring = path ?? '';
+  signal('busy');
+  view('espacio');
   $('sp-path').replaceChildren(el('h2', '', 'Espacio en disco'));
   $('sp-map').replaceChildren(el('p', 'muted busy', 'Midiendo…'));
   $('sp-tools').replaceChildren(button('Detener', () => invoke('space_stop')));
   $('sp-foot').textContent = '';
   const timer = setInterval(async () => {
     const [files, bytes] = await invoke('space_progress');
-    if (mine === opening && !folder)
-      $('sp-map').firstChild.textContent = `${size(bytes)} en ${count(files)}…`;
+    if (mine === turnSp && !folder) $('sp-map').firstChild.textContent = `${size(bytes)} en ${count(files)}…`;
   }, 250);
-  leave = () => invoke('space_stop');
   try {
     const f = await invoke('space_scan', { path: path ?? null });
-    if (mine === opening) paint(f);
+    if (mine === turnSp) paint(f);
   } catch (e) {
-    if (mine !== opening) return;
+    if (mine !== turnSp) return;
     $('sp-map').replaceChildren(el('p', 'notice', String(e)));
     $('sp-tools').replaceChildren(button('Medir otra', choose));
   } finally {
     clearInterval(timer);
+    if (mine === turnSp) {
+      measuring = null;
+      signal($('espacio').hidden && 'done');
+    }
   }
-};
+}
 new ResizeObserver(draw).observe($('sp-map'));
