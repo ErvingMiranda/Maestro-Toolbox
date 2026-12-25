@@ -45,4 +45,4 @@ La interfaz, los commits y la documentación van en español, de tú y sin jerga
 
 ## Entregar
 
-Trabaja en una rama (`feat/…`, `fix/…`, `docs/…`) y abre un Pull Request con título en Conventional Commits. `main` está protegida y las etiquetas `v*` no se mueven. Actualiza la ayuda, la wiki (`wiki/`) y `CHANGELOG.md` en el mismo cambio.
+Trabaja en una rama (`feat/…`, `fix/…`, `docs/…`) y abre un Pull Request hacia `develop` con título en Conventional Commits. De `develop` se pasa a `main`, que está protegida, y las etiquetas `v*` no se mueven. Actualiza la ayuda, la wiki (`wiki/`) y `CHANGELOG.md` en el mismo cambio.

@@ -33,9 +33,9 @@ npx prettier@3.6.2 --write app/ui
 
 ## Ramas y Pull Requests
 
-`main` está protegida: todo entra por Pull Request con las comprobaciones en verde. El título del Pull Request será el commit de `main`, y una comprobación revisa que siga el formato de abajo.
+El trabajo entra por `develop` y, cuando está listo, pasa junto a `main`, que está protegida. Todo llega por Pull Request con las comprobaciones en verde, y una de ellas revisa que el título siga el formato de abajo.
 
-1. Crea una rama desde `main`, por ejemplo `feat/binarios` o `fix/fecha-vencida`.
+1. Crea una rama desde `develop`, por ejemplo `feat/binarios` o `fix/fecha-vencida`.
 2. Haz un cambio por Pull Request. Si te descubres escribiendo «y además», son dos.
 3. Cuenta qué cambia, por qué y cómo lo probaste.
 
