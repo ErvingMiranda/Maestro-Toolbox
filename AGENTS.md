@@ -1,0 +1,48 @@
+# Guía para agentes y para quien llega nuevo
+
+Maestro es una bandeja: recibe texto o un archivo, decide qué es y actúa. Esta página dice cómo trabajar en el repositorio. El porqué del diseño está en [docs/arquitectura.md](docs/arquitectura.md) y las normas para personas, en [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Mapa
+
+| Quiero… | Está en |
+| --- | --- |
+| que reconozca algo nuevo | `crates/core/src/detect.rs` |
+| cambiar qué se muestra o qué se hace | `crates/core/src/action.rs` |
+| cambiar la ayuda o los argumentos | `crates/cli/src/lib.rs` |
+| cambiar la interfaz de terminal | `crates/cli/src/tui.rs` |
+| añadir un comando que la ventana pueda pedir | `app/src/`, y registrarlo en `main.rs` |
+| cambiar una pantalla | `app/ui/js/<vista>.js` y `app/ui/css/` |
+
+## Órdenes
+
+```sh
+cargo run -- "2+2"                                        # probar un comando
+cargo test                                                # núcleo y comandos
+cargo test -p maestro-app                                 # ventana
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all
+npx prettier@3.6.2 --write app/ui                         # interfaz
+cargo build -p maestro-app && target/debug/maestro-app    # abrir la ventana
+```
+
+Usa `MAESTRO_HOME` con una carpeta temporal para no tocar datos reales. Con `MAESTRO_UI_LOG=archivo`, Maestro escribe qué habría abierto en lugar de abrirlo.
+
+## Reglas
+
+1. **La lógica vive en `crates/core`.** Si algo solo funciona en la ventana, probablemente está en el sitio equivocado.
+2. **`detect` no tiene efectos.** Se ejecuta con cada tecla: sin red, sin escribir y sin recorrer carpetas.
+3. **Nada irreversible sin preguntar.** Escribir en Moodle o mandar algo a la Papelera pide confirmación y dice antes qué va a pasar.
+4. **Lo ajeno es texto.** En la interfaz se usa `textContent`; `innerHTML` queda para lo que el núcleo ya limpió.
+5. **Nunca pases por una shell.** Los nombres de archivo son argumentos, no órdenes.
+6. **Sin dependencias para lo que se resuelve en pocas líneas.** Si añades una, anótala en `THIRD_PARTY_NOTICES.md`.
+7. **Comentarios breves, y solo para explicar un porqué** que el código no puede decir.
+8. **La lógica nueva lleva una prueba** que falle sin ella, al final del mismo archivo.
+9. **Datos inventados** en pruebas, ejemplos y capturas.
+
+## Textos
+
+La interfaz, los commits y la documentación van en español, de tú y sin jerga. Un error dice qué pasó y qué hacer ahora.
+
+## Entregar
+
+Trabaja en una rama (`feat/…`, `fix/…`, `docs/…`) y abre un Pull Request con título en Conventional Commits. `main` está protegida y las etiquetas `v*` no se mueven. Actualiza la ayuda, la wiki (`wiki/`) y `CHANGELOG.md` en el mismo cambio.
