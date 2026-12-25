@@ -63,8 +63,9 @@ El paso a paso para añadir una está en la [wiki](https://github.com/ErvingMira
 
 - Orquestar agentes o lanzar tareas de IA. Se quitó a propósito al pasar a la 1.0.
 - Telemetría, cuentas propias o servicios intermedios.
+- Borrar sin pasar por la Papelera, cerrar programas ajenos o «optimizar» el equipo.
 - Escribir en Moodle sin mostrar antes el efecto y pedir confirmación.
-- Sistemas de complementos, archivos de configuración largos u opciones para casos que nadie ha tenido.
+- Sistemas de complementos, archivos de configuración largos u opciones para casos que nadie ha tenido. Los ajustes son pocos y se ven al momento: tema, estilo de lectura y atajo.
 - Una dependencia nueva para lo que se resuelve en pocas líneas.
 
 ## Seguridad y convivencia

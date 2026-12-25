@@ -11,13 +11,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-MIT-5d8570?style=flat-square&labelColor=21392d" alt="Licencia MIT"></a>
 </p>
 
-Maestro es **una sola bandeja** para las cosas pequeñas del día: ver un documento, hacer una cuenta, convertir un color, guardar una nota, saber qué tarea toca entregar. Le suelto lo que tenga a mano y averigua qué es. Estudio Ingeniería en Sistemas y es mi caja de herramientas personal. Si te sirve, es tuya.
+Maestro es **una sola bandeja** para las cosas pequeñas del día: ver un documento, hacer una cuenta, convertir un color, guardar una nota, saber qué tarea toca entregar, abrir una aplicación o descubrir qué llenó el disco. Le suelto lo que tenga a mano y averigua qué es. Estudio Ingeniería en Sistemas y es mi caja de herramientas personal. Si te sirve, es tuya.
 
 <img src="docs/assets/demo.webp" width="100%" alt="La ventana de Maestro en uso: se escribe algo en la bandeja y la respuesta aparece al momento.">
 
 ## Pruébalo
 
-1. Descarga `Maestro_1.0.0_x64-setup.exe` de la [última versión](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest). Es para Windows 10 y 11, y se instala sin permisos de administrador.
+1. Descarga `Maestro_1.1.0_x64-setup.exe` de la [última versión](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest). Es para Windows 10 y 11, y se instala sin permisos de administrador.
 2. Ejecútalo. Todavía no está firmado, así que SmartScreen puede avisarte. [Aquí explico cómo comprobar el archivo](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Instalacion#el-aviso-de-smartscreen).
 3. Abre una terminal **nueva** y dale algo:
 
@@ -42,6 +42,9 @@ También queda en el menú Inicio, por si hoy no tienes ganas de terminal. Para 
 | `mst https://…` | Lo abre en tu navegador |
 | `mst nota comprar pan` | La guarda. Si escribes tres palabras o más, ni siquiera hace falta `nota` |
 | `mst tareas` | Lo que tienes pendiente en Moodle |
+| `mst abrir spotify` | Abre la aplicación |
+| `mst equipo` | Cómo van el procesador, la memoria y los discos |
+| `mst espacio Descargas` | Qué ocupa esa carpeta, de mayor a menor |
 | `mst limites` | Cuánto te queda de Codex y de Claude Code |
 | `mst` | Abre la interfaz de terminal |
 | `mst app` | Abre la ventana |
@@ -52,7 +55,33 @@ Si te equivocas al escribir, te sugiere la orden más parecida. El resto está e
 
 Dejas `mst apuntes.md` abierto al lado del editor y la vista cambia al guardar. Las fórmulas de KaTeX y los diagramas de Mermaid funcionan sin internet, y las imágenes se cargan si están junto al documento.
 
-También muestra PDF, imágenes, JSON, CSV, texto y HTML, este último con los scripts apagados. Un `.tex` se compila con el motor que ya tengas instalado (Tectonic, pdfLaTeX o XeLaTeX), y solo cuando pulsas el botón. Los documentos de Office se abren en tu aplicación de siempre.
+Cada documento se puede leer en cuatro estilos: **Maestro**, **Académico** para que parezca un artículo, **Cuaderno** con letra a mano y renglones, y **Pizarra** para la noche. El botón **Imprimir** sirve también para guardarlo en PDF.
+
+<img src="docs/assets/estilos.png" width="100%" alt="El mismo apunte de integrales en los cuatro estilos de lectura: Maestro, Académico, Cuaderno y Pizarra.">
+
+También muestra PDF, imágenes, código con colores, CSV como tabla, cuadernos de Jupyter, JSON, texto y HTML, este último con los scripts apagados. Un `.tex` se compila con el motor que ya tengas instalado (Tectonic, pdfLaTeX o XeLaTeX), y solo cuando pulsas el botón. Los documentos de Office se abren en tu aplicación de siempre.
+
+## Tu equipo, de un vistazo
+
+`mst equipo` enseña cómo van el procesador y la memoria, cuánto queda en cada disco y qué programas pesan más. `mst espacio` dibuja un disco o una carpeta como un mapa: cuanto más grande el rectángulo, más ocupa. Entras en una carpeta con un clic y lo que sobra puede ir a la Papelera, siempre después de confirmarlo.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/equipo.png" alt="La vista Equipo con el uso del procesador y la memoria, los discos y los programas que más memoria usan. Los datos son de ejemplo."></td>
+    <td width="50%"><img src="docs/assets/espacio.png" alt="El mapa de una carpeta de ejemplo: Videos es el rectángulo más grande, seguido de Universidad y AppData."></td>
+  </tr>
+</table>
+
+## Tus aplicaciones, a mano
+
+La vista **Apps** reúne todo lo que hay en tu menú Inicio. Marca una estrella y esa aplicación aparecerá también en la pantalla de inicio. Desde la terminal basta `mst abrir` y parte del nombre.
+
+<img src="docs/assets/apps.png" width="100%" alt="La vista Apps con cuatro favoritas arriba y el resto debajo. Las aplicaciones son de ejemplo.">
+
+Y para tener Maestro siempre cerca, `mst atajo m` hace que **Ctrl + Alt + M** lo abra desde cualquier programa. El atajo lo vigila Windows, así que Maestro no se queda abierto en segundo plano.
+
+> [!NOTE]
+> Las aplicaciones y el atajo de teclado son, por ahora, solo para Windows.
 
 ## Academia
 
@@ -79,16 +108,11 @@ La versión anterior era de PowerShell y tardaba más de medio segundo en sumar 
 
 Son medidas de un solo equipo. En el tuyo cambiarán.
 
-## Bosque y Atardecer
+## A tu gusto
 
-Me gustaban las dos paletas, así que son dos temas. Cambia con `mst tema atardecer`, con `mst tema bosque` o desde la ventana. La interfaz de terminal se pinta con el mismo tema.
+Hay seis temas y puedes crear el tuyo con cualquier color: `mst tema "#7d9f88"`. Maestro suaviza los colores muy intensos para que la ventana siga siendo cómoda. También puedes elegirlo en **Ajustes**, y la interfaz de terminal se pinta igual.
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/assets/ventana-bosque.png" alt="La ventana de Maestro con el tema Bosque, en verdes apagados."></td>
-    <td width="50%"><img src="docs/assets/ventana-atardecer.png" alt="La misma ventana con el tema Atardecer, en vino, coral y celeste."></td>
-  </tr>
-</table>
+<img src="docs/assets/temas.webp" width="100%" alt="La ventana de Maestro en los temas Bosque, Atardecer, Océano, Lavanda, Café y Noche.">
 
 El cristal refracta el fondo de verdad en Windows. En los demás sistemas se queda en desenfoque.
 
@@ -113,7 +137,7 @@ flowchart LR
     end
     subgraph core["crates/core"]
         lib["detect.rs<br/>action.rs"]
-        cosas["calc, markdown, tex<br/>academia, limits"]
+        cosas["calc, markdown, formats, tex<br/>academia, limits<br/>machine, space, apps"]
         base["store, system<br/>say, when"]
     end
     bins -->|sin argumentos| tui
@@ -147,7 +171,7 @@ El porqué de cada pieza está en [docs/arquitectura.md](docs/arquitectura.md).
 
 - **Windows es donde lo uso y lo pruebo.** En macOS y Linux compila y pasa las pruebas automáticas, pero nadie ha usado la ventana a mano. Trátalo como experimental y [cuéntame](https://github.com/ErvingMiranda/Maestro-Toolbox/issues/new/choose) cómo te fue.
 - **El instalador no está firmado.** De ahí el aviso de SmartScreen.
-- **Tus datos se quedan contigo.** Notas, tema y recientes son archivos de texto en `%APPDATA%\Maestro` o `~/.config/maestro`. No hay telemetría. Solo usa la red para tu Moodle, los enlaces que abres y la CLI de Codex cuando preguntas por tus límites.
+- **Tus datos se quedan contigo.** Notas, ajustes, favoritas y recientes son archivos de texto en `%APPDATA%\Maestro` o `~/.config/maestro`. No hay telemetría. Solo usa la red para tu Moodle, los enlaces que abres y la CLI de Codex cuando preguntas por tus límites.
 
 ## Sigue por aquí
 
