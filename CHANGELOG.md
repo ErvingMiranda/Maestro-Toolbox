@@ -2,23 +2,7 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
-## [Sin publicar]
-
-### Añadido
-
-- **Inicio** muestra la hora, la fecha y, solo en Windows y solo mientras suena algo, qué se está reproduciendo.
-- **?** abre una guía con todo lo que Maestro puede recibir y ejemplos que se prueban con un clic.
-- **Conectar Claude Code** desde Límites, o con `mst conectar claude`. Si otro programa ya usa la línea de estado, los dos conviven.
-- Asistencia con tu porcentaje y una barra por curso, cuando Moodle los publica.
-- **Espacio** tiene su propia pestaña, con una señal mientras mide y cuando termina.
-
-### Cambiado
-
-- Cambiar de sección ya no pierde nada: la medición de un disco sigue, y Academia, Límites, Equipo y Apps vuelven como estaban.
-- La bandeja te invita a probar: «Escribe algo y mira qué pasa…».
-- La bandeja aparece solo en Inicio. `Ctrl+K` te lleva a ella desde cualquier sección.
-
-## [1.1.0] - 2026-12-24
+## [1.1.0] - 2026-12-25
 
 ### Añadido
 
@@ -32,11 +16,20 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Imprimir**, que también guarda en PDF.
 - Vista **Ajustes** con el tema, el estilo y el atajo.
 - `AGENTS.md` y `CLAUDE.md` para trabajar en el repositorio con agentes.
+- **Fórmulas como en el cuaderno**: `x^2/3`, `√(x+1)` o `e^(x/2) + sen(2x) = 3` se ven dibujadas y se copian en LaTeX. Sin incógnitas, como `sqrt(16)` o `sen(30°)`, dan el resultado. El botón **√x** abre teclas para escribirlas.
+- **Inicio** muestra la hora, la fecha y, solo en Windows y solo mientras suena algo, qué se está reproduciendo.
+- **?** abre una guía con todo lo que Maestro puede recibir y ejemplos que se prueban con un clic.
+- **Conectar Claude Code** desde Límites, o con `mst conectar claude`. Si otro programa ya usa la línea de estado, los dos conviven.
+- Asistencia con tu porcentaje y una barra por curso, cuando Moodle los publica.
+- **Espacio** tiene su propia pestaña, con una señal mientras mide y cuando termina.
 
 ### Cambiado
 
 - Volver a abrir Maestro trae al frente la ventana que ya estaba abierta, en lugar de crear otra.
 - El código se repartió en un archivo por tarea, y la CI comprueba el formato de la ventana y el título de cada Pull Request.
+- Cambiar de sección ya no pierde nada: la medición de un disco sigue, y Academia, Límites, Equipo y Apps vuelven como estaban.
+- La bandeja te invita a probar: «Escribe algo y mira qué pasa…».
+- La bandeja aparece solo en Inicio. `Ctrl+K` te lleva a ella desde cualquier sección.
 
 ## [1.0.0] - 2026-12-24
 

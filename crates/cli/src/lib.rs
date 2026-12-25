@@ -15,6 +15,8 @@ Escribe algo y Maestro lo resuelve según lo que sea. `maestro` y `mst` son lo m
   mst                      abre la interfaz de terminal
   mst apuntes.md           muestra un documento; se actualiza al guardar
   mst \"(18.5+17)/2\"        calcula
+  mst \"sqrt(16) + 2^3\"     también raíces, potencias, sen, log o pi
+  mst \"x^2 - 3x = 0\"       con incógnitas, te da la fórmula en LaTeX
   mst 7d9f88               convierte un color
   algo | mst               lee lo que le llega, por ejemplo JSON
   mst nota comprar pan     guarda una nota (mst notas las muestra)

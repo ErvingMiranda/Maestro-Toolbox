@@ -11,6 +11,8 @@ La regla es una: escribe `mst` y dale la cosa. No hace falta decir qué es.
 | `mst ver apuntes.md` | Lo mismo, más explícito. También valen `view`, `abrir` y `open` |
 | `mst uno.md dos.pdf` | Abre cada archivo |
 | `mst "(18.5+17)/2"` | `17.75` |
+| `mst "sqrt(16) + 2^3"` | `12` |
+| `mst "x^2/3"` | La fórmula en LaTeX: `\frac{x^{2}}{3}` |
 | `mst 7d9f88` | `rgb(125, 159, 136)` |
 | `'{"a":1}' \| mst` | JSON revisado y con sangría |
 | `mst https://example.com` | Abre el enlace en tu navegador |
@@ -19,6 +21,31 @@ La regla es una: escribe `mst` y dale la cosa. No hace falta decir qué es.
 ### Cuentas
 
 Entiende `+ - * / % ^` y paréntesis, con coma o punto decimal. `50%` es 0.5, `10%3` es el resto y `2^10` es una potencia. Una fecha como `2026-12-24` no se toma por una resta.
+
+### Fórmulas
+
+Escríbelas como en el cuaderno. Si no tienen incógnitas, Maestro da el resultado. Si las tienen, la ventana las dibuja y **Copiar** te da el LaTeX para pegarlo en un documento.
+
+| Quieres | Escribe |
+| --- | --- |
+| Potencias | `x^2`, `x²`, `e^(x/2)` |
+| Fracciones | `(x+1)/(x-1)` |
+| Raíces | `sqrt(x)`, `raíz(x)`, `√(x+1)` |
+| Funciones | `sen(2x)`, `cos x`, `tan`, `ln`, `log`, `log_2(x)`, `sen^2(x)` |
+| Valor absoluto | `\|x-3\|` o `abs(x-3)` |
+| Subíndices y derivadas | `x_1`, `x₁`, `y'' + y = 0`, `dy/dx = 2x + 1` |
+| Integrales | `∫_0^1 x^2 dx` |
+| Letras griegas | `π` o `pi`, `θ` o `theta` |
+| Igualdades y desigualdades | `=`, `<=`, `>=`, `!=`, `±` |
+
+- **El signo de multiplicar es opcional**: `2x` y `3sen(x)` valen.
+- **Una fracción abarca solo lo que tiene al lado.** `1/2x` es (1/2)·x. Para dividir entre 2x, escribe `1/(2x)`.
+- **Los ángulos van en radianes.** Para grados, usa el signo: `sen(30°)` es 0.5.
+- **`log` es en base 10** y `ln`, el natural.
+- **Si no la reconoce**, dilo tú: `mst formula F = ma`. Maestro es prudente a propósito, para no tomar por fórmula una nota como `PIN = 1234`.
+- En la ventana, **√x** abre teclas para lo que cuesta escribir. Si seleccionas algo antes, la tecla lo envuelve.
+
+También entiende LaTeX, como `\frac{1}{2}` o `$x^2$`. Maestro dibuja y calcula, pero no resuelve ecuaciones.
 
 ### Colores
 
@@ -92,7 +119,7 @@ Los detalles están en [[Academia|Academia]] y [[Límites|Limites]].
 
 ## Cómo decide
 
-Maestro prueba en este orden y se queda con lo primero que encaje: orden conocida, archivo que existe, color, JSON, enlace, cuenta, errata de una orden, archivo que no existe, fórmula y, por último, nota.
+Maestro prueba en este orden y se queda con lo primero que encaje: orden conocida, archivo que existe, color, JSON, enlace, cuenta, aplicación, fórmula, errata de una orden, archivo que no existe y, por último, nota.
 
 - **Si te equivocas, sugiere.** `mst viw` responde `¿Querías decir «view»?`.
 - **Tres palabras o más forman una frase**, y las frases se guardan como nota. `mst ver si llueve mañana` es una nota, no la orden `ver`.

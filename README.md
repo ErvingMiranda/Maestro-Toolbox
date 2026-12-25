@@ -37,6 +37,7 @@ También queda en el menú Inicio, por si hoy no tienes ganas de terminal. Para 
 | --- | --- |
 | `mst apuntes.md` | Lo abre en el visor y lo actualiza cada vez que guardas |
 | `mst "(18.5+17)/2"` | `17.75` |
+| `mst "x^2/3 + sqrt(x)"` | La fórmula en LaTeX. En la ventana la ves dibujada |
 | `mst 7d9f88` | `rgb(125, 159, 136)` |
 | `algo \| mst` | Si es JSON, te lo devuelve ordenado |
 | `mst https://…` | Lo abre en tu navegador |

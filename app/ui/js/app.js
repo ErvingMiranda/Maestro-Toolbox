@@ -94,6 +94,50 @@ $('tray').onsubmit = e => {
   e.preventDefault();
   go();
 };
+// Cada tecla escribe su texto. Lo que tengas seleccionado, o el cursor, queda en «|».
+const KEYS = {
+  'x²': ['|²', 'Al cuadrado'],
+  xⁿ: ['|^()', 'Elevado a'],
+  'a/b': ['(|)/()', 'Fracción'],
+  '√': ['√(|)', 'Raíz cuadrada'],
+  '( )': ['(|)', 'Paréntesis'],
+  sen: ['sen(|)', 'Seno'],
+  cos: ['cos(|)', 'Coseno'],
+  tan: ['tan(|)', 'Tangente'],
+  ln: ['ln(|)', 'Logaritmo natural'],
+  log: ['log(|)', 'Logaritmo en base 10'],
+  π: ['|π', 'Pi'],
+  '±': ['|±', 'Más o menos'],
+  '∫': ['∫|dx', 'Integral'],
+};
+function write(text) {
+  const q = $('q'),
+    [from, to] = [q.selectionStart, q.selectionEnd],
+    [before, after] = text.split('|');
+  let chosen = q.value.slice(from, to);
+  // Elevar «x+1» es elevarlo entero, no solo el 1.
+  if (/^[²^]/.test(after) && chosen.length > 1) chosen = `(${chosen})`;
+  q.setRangeText(before + chosen + after, from, to);
+  // Con el hueco ya lleno, el cursor pasa al siguiente: el exponente o el denominador.
+  const next = before && !chosen ? 0 : after.endsWith('()') ? after.length - 1 : after.length;
+  const at = from + before.length + chosen.length + next;
+  q.setSelectionRange(at, at);
+  q.focus();
+  think();
+}
+$('keys').append(
+  ...Object.entries(KEYS).map(([name, [text, label]]) => {
+    const b = button(name, () => write(text));
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    return b;
+  }),
+);
+$('math').onclick = () => {
+  $('keys').hidden = !$('keys').hidden;
+  $('math').setAttribute('aria-expanded', !$('keys').hidden);
+  $('q').focus();
+};
 $('pick').onclick = async () => {
   const p = await invoke('pick');
   if (p) open(p);

@@ -100,7 +100,17 @@
           spellcheck="false"
           aria-label="Escribe, pega o suelta cualquier cosa"
           placeholder="Escribe algo y mira qué pasa…"
-        /><button type="button" id="pick" title="Ctrl+O">Archivo</button>
+        /><button
+          type="button"
+          id="math"
+          title="Teclas para escribir fórmulas"
+          aria-label="Teclas para escribir fórmulas"
+          aria-expanded="false"
+          aria-controls="keys"
+        >
+          √x</button
+        ><button type="button" id="pick" title="Ctrl+O">Archivo</button>
+        <div id="keys" role="group" aria-label="Fórmulas" hidden></div>
       </form>
       <div id="answer" aria-live="polite"></div>
       <section id="start" class="view">

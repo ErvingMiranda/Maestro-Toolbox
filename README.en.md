@@ -39,6 +39,7 @@ It's in the Start menu too. For macOS, Linux or building it yourself, see the [i
 | --- | --- |
 | `mst notes.md` | Opens it in the viewer and refreshes on every save |
 | `mst "(18.5+17)/2"` | `17.75` |
+| `mst "x^2/3 + sqrt(x)"` | The formula in LaTeX. The window draws it |
 | `mst 7d9f88` | `rgb(125, 159, 136)` |
 | `something \| mst` | If it's JSON, hands it back formatted |
 | `mst https://…` | Opens it in your browser |
