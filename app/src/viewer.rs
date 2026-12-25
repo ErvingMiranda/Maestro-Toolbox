@@ -1,7 +1,11 @@
 //! Lo que la ventana sabe mostrar y cómo se sirve al marco del visor.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use maestro_core::{file_name, markdown, store, system, tex};
+use maestro_core::{
+    file_name,
+    formats::{self, escape},
+    markdown, store, system, tex,
+};
 use serde::Serialize;
 use std::{
     fs,
@@ -67,6 +71,12 @@ pub fn compile(framed: Shared<Framed>, path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Abre el diálogo de impresión, que también guarda en PDF.
+#[tauri::command]
+pub fn print(window: WebviewWindow) -> Result<(), String> {
+    window.print().map_err(|e| format!("No pude imprimir: {e}"))
+}
+
 pub fn serve(framed: &Framed) -> http::Response<Vec<u8>> {
     let empty = |code| http::Response::builder().status(code).body(Vec::new()).unwrap();
     let Some(p) = framed.0.lock().unwrap().clone() else { return empty(404) };
@@ -104,12 +114,16 @@ fn render(p: &Path) -> Result<String, String> {
         return Err(format!("{} es demasiado grande para mostrarlo (máximo 8 MB).", file_name(p)));
     }
     let text = decode(&fs::read(p).map_err(|e| format!("No pude leer {}: {e}", file_name(p)))?);
+    let dir = p.parent().unwrap_or(Path::new("")).to_path_buf();
+    let image = |src: &str| image_uri(&local_image(&dir, src)?);
     Ok(match system::ext(p).as_str() {
-        "md" | "markdown" => {
-            let dir = p.parent().unwrap_or(Path::new("")).to_path_buf();
-            markdown::to_html(&text, |src| image_uri(&local_image(&dir, src)?))
-        }
-        _ => format!("<pre class=\"plain\">{}</pre>", escape(&text)),
+        "md" | "markdown" => markdown::to_html(&text, image),
+        "ipynb" => formats::notebook(&text, image)?,
+        "csv" => formats::csv(&text),
+        e => match formats::language(e) {
+            Some(lang) => formats::code(&text, lang),
+            None => format!("<pre class=\"plain\">{}</pre>", escape(&text)),
+        },
     })
 }
 
@@ -148,10 +162,6 @@ fn decode(b: &[u8]) -> String {
         [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
         _ => String::from_utf8_lossy(b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(b)).into_owned(),
     }
-}
-
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 #[cfg(test)]

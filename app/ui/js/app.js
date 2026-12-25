@@ -11,6 +11,7 @@ function dress(theme, seed) {
 async function refresh() {
   const s = await invoke('state');
   dress(s.theme, s.seed);
+  document.documentElement.dataset.style = $('style').value = s.style;
   $('favorites').replaceChildren(...s.favorites.map(appTile));
   $('recents').replaceChildren(
     ...(s.recents.length
@@ -135,6 +136,8 @@ if (navigator.userAgentData?.brands.some(b => b.brand === 'Chromium')) {
   ro.observe(w);
 }
 
+const STYLES = ['maestro', 'académico', 'cuaderno', 'pizarra'];
+$('style').append(...STYLES.map(s => new Option(title(s), s)));
 refresh().then(async () => {
   const p = await invoke('initial');
   p?.startsWith('--') ? VIEWS[p.slice(2)]?.() : p ? open(p) : $('q').focus();

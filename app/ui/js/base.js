@@ -14,6 +14,7 @@ const el = (tag, cls, text) => {
   if (text != null) e.textContent = text;
   return e;
 };
+const title = s => s[0].toUpperCase() + s.slice(1);
 const math = (node, tex, displayMode) => katex.render(tex, node, { displayMode, throwOnError: false });
 const bounce = () => {
   const l = $('logo');

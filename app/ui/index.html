@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="vendor/katex/katex.min.css" />
     <link rel="stylesheet" href="css/base.css" />
     <link rel="stylesheet" href="css/visor.css" />
+    <link rel="stylesheet" href="css/estilos.css" />
     <link rel="stylesheet" href="css/vistas.css" />
     <link rel="stylesheet" href="css/equipo.css" />
     <link rel="stylesheet" href="css/apps.css" />
@@ -139,6 +140,8 @@
         <div class="bar">
           <h2 id="name"></h2>
           <span id="hint">Se actualiza al guardar</span><button id="compile" hidden>Compilar a PDF</button>
+          <select id="style" aria-label="Estilo de lectura"></select>
+          <button id="print" title="También sirve para guardarlo como PDF">Imprimir</button>
         </div>
         <iframe id="frame" title="Documento" hidden></iframe>
         <article id="doc" tabindex="0"></article>

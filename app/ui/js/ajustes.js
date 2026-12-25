@@ -1,5 +1,5 @@
 'use strict';
-// Tema y atajo de teclado.
+// Tema, estilo de lectura y atajo de teclado.
 
 const LETTERS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 
@@ -27,7 +27,7 @@ function themes(list) {
     const b = button('', () => applyTheme(name), 'theme');
     b.dataset.name = name;
     if (seed) b.style.setProperty('--dot', seed);
-    b.append(el('i'), el('span', '', name[0].toUpperCase() + name.slice(1)));
+    b.append(el('i'), el('span', '', title(name)));
     row.append(b);
   }
   // Un color a medida: se prueba al moverlo y se guarda al soltarlo.
@@ -41,6 +41,25 @@ function themes(list) {
   input.onchange = () => applyTheme(input.value);
   own.append(input, el('span', '', 'Tu color'));
   row.append(own);
+  return row;
+}
+
+function styles(list) {
+  const row = el('div', 'themes');
+  for (const name of list) {
+    const b = button('', async () => {
+      await restyle(name);
+      mark();
+    });
+    b.className = 'style';
+    b.dataset.name = name;
+    b.append(el('i', '', 'Aa'), el('span', '', title(name)));
+    row.append(b);
+  }
+  const mark = () => {
+    for (const b of row.children) b.setAttribute('aria-pressed', String(b.dataset.name === $('style').value));
+  };
+  mark();
   return row;
 }
 
@@ -79,6 +98,8 @@ VIEWS.ajustes = async () => {
   $('settings-body').replaceChildren(
     el('h3', '', 'Tema'),
     themes(s.themes),
+    el('h3', '', 'Estilo de lectura'),
+    styles(s.styles),
     el('h3', '', 'Atajo de teclado'),
     shortcut(s),
   );

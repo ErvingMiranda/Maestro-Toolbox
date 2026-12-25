@@ -30,6 +30,7 @@ Dale a Maestro lo que sea y sabrá qué hacer. `maestro` y `mst` son lo mismo.
 
   mst app                  abre la ventana
   mst tema océano          bosque, atardecer, océano, lavanda, café, noche o un color: \"#7d9f88\"
+  mst estilo cuaderno      cómo se ven los documentos: maestro, académico, cuaderno o pizarra
   mst atajo m              Ctrl + Alt + M abrirá Maestro (mst atajo no lo quita)
   mst ajustes              cambia todo esto en la ventana
   mst actualizar           busca la última versión
