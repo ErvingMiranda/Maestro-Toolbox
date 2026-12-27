@@ -1,7 +1,7 @@
 //! Las rutinas de verdad: con procesos, repositorios temporales y datos inventados.
 //! El programa que ejecutan los pasos es esta misma prueba, para no depender de nada instalado salvo Git.
 
-use super::{git::now, *};
+use super::*;
 use std::{
     env,
     io::{Read, Write},
@@ -44,6 +44,11 @@ fn ayudante() {
             std::process::exit(3);
         }
         "esperar" => thread::sleep(Duration::from_secs(60)),
+        "caer" => {
+            println!("me quedé sin memoria");
+            thread::sleep(Duration::from_millis(2500));
+            std::process::exit(5);
+        }
         "servir" => {
             // Un descendiente que solo muere si se cierra el árbol entero.
             #[expect(clippy::zombie_processes)]
@@ -139,11 +144,64 @@ fn se_guarda_se_recuerda_y_explica_lo_que_falta() {
     assert!(bad(&|r| r.steps[0].inputs = vec!["../fuera".into()]).contains("dentro del proyecto"));
     assert!(bad(&|r| r.controls.push(switch("musica", false))).contains("dos opciones"));
     assert!(bad(&|r| r.controls[0].id = "datos".into()).contains("identificador propio"));
+    assert!(bad(&|r| r.steps[0].inputs = vec!["a.lock".into()]).contains("qué deja preparado"));
+    // Los restos de otro tipo de paso no cuentan: aquí `cmd` no se usa.
+    let odd = Step { cmd: vec!["{nadie}".into()], ..r.steps[0].clone() };
+    assert!(Routine { steps: vec![odd], ..r.clone() }.check().is_ok());
     assert!(parse(r#"{"name":"x","pasos":[]}"#).unwrap_err().contains("pasos"));
+    // Una rutina que te pasan no puede hacerse pasar por una tuya.
+    assert_eq!(parse(r#"{"id":"manana-de-repaso","name":"x"}"#).unwrap().id, "");
     assert!(get("../../fuera").is_err());
     // Un valor que ya no existe vuelve al de siempre.
     let values = r.values(&[("musica".to_string(), "quizá".to_string()), ("vieja".into(), "1".into())].into());
     assert_eq!(values, [("musica".to_string(), "true".to_string())].into());
+
+    // Escribir su nombre en el inicio la ofrece, también después de cambiárselo.
+    let found = |text: &str| matches!(crate::detect(text), crate::Thing::Routine { id: x, .. } if x == other);
+    save(Routine { id: other.clone(), name: "Tarde de música".into(), ..r.clone() }).unwrap();
+    assert!(found("tarde de musica") && !found("Mañana de repaso"));
+    save(Routine { id: other.clone(), name: "Noche de cine".into(), ..r }).unwrap();
+    assert!(found("Noche de cine") && !found("tarde de musica"));
+    for name in ["x.exe", "x.bat", "x.sh"] {
+        assert!(crate::system::open_path(Path::new(name)).is_err(), "{name}");
+    }
+}
+
+/// Lo que afecta a toda la ventana se prueba en un proceso aparte, para no estorbar a las demás pruebas.
+#[test]
+#[ignore = "lo ejecuta la siguiente"]
+fn aparte() {
+    let dir = place("aparte");
+    let notes = dir.join("notas.txt");
+    let note = step("Anotar", "anotar", &[("ARCHIVO", &notes.to_string_lossy()), ("TEXTO", "hecho")]);
+    let id = save(Routine { name: "Aparte".into(), steps: vec![note], ..Routine::default() }).unwrap();
+    // Otra ventana está ejecutando: aquí se puede mirar, pero nada más.
+    let other = fs::File::create(store::home().join("rutinas/.en-uso")).unwrap();
+    other.lock().unwrap();
+    assert!(history().is_empty() && active().is_empty());
+    for e in [start(&id, Setup::default()).map(drop), delete(&id), set_envs_root(Some(&dir)), drop_env("x")] {
+        assert!(e.unwrap_err().contains("Otra ventana"));
+    }
+    drop(other);
+    // Mirar no se la queda: si no, tener dos abiertas impediría ejecutar en ambas.
+    history();
+    fs::File::open(store::home().join("rutinas/.en-uso")).unwrap().try_lock().unwrap();
+
+    let first = envs_root();
+    set_envs_root(Some(&dir)).unwrap();
+    assert!(envs_root().starts_with(&dir) && envs_root() != dir);
+    assert_eq!(finish(&start(&id, Setup::default()).unwrap()).state, State::Done);
+    assert!(set_envs_root(Some(&dir.join("no existe"))).is_err());
+    set_envs_root(None).unwrap();
+    assert_eq!((envs_root(), lines(&notes).len()), (first, 1));
+    fs::remove_dir_all(store::home()).unwrap();
+}
+
+#[test]
+fn una_sola_ventana_ejecuta_y_la_carpeta_se_puede_cambiar() {
+    let args = HELPER.map(|a| if a.ends_with("ayudante") { "routines::tests::aparte" } else { a });
+    let out = Command::new(env::current_exe().unwrap()).args(args).env_remove("MAESTRO_HOME").output().unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }
 
 #[test]
@@ -297,11 +355,97 @@ fn detener_cierra_solo_lo_suyo() {
     assert_eq!(lines(&notes), [run.as_str(), gone]);
 }
 
+#[test]
+fn un_servicio_caido_se_nombra_y_uno_prescindible_no_estorba() {
+    let dir = place("caidos");
+    let pid = dir.join("pid");
+    let serve = |s: Step| Step { kind: Kind::Serve, ..s };
+    let web = Step {
+        ready: "http://127.0.0.1:{puerto.web}/?clave={clave}".into(),
+        ..serve(step("Servidor", "servir", &[("PUERTO", "{puerto.web}"), ("ARCHIVO", &pid.to_string_lossy())]))
+    };
+    let secret = Control { id: "clave".into(), label: "Clave".into(), kind: ControlKind::Secret, ..Control::default() };
+    let r = Routine {
+        name: "Caídos".into(),
+        folder: Some(dir.clone()),
+        ports: [("web".to_string(), 0)].into(),
+        controls: vec![secret],
+        steps: vec![Step { optional: true, ..serve(step("Avisos", "caer", &[])) }, web],
+        ..Routine::default()
+    };
+    let id = save(r.clone()).unwrap();
+    set_secret(&id, "clave", Some("clave-de-ana")).unwrap();
+    let run = start(&id, Setup::default()).unwrap();
+    let v = until(&run, "seguir sin él", |v| {
+        v.state.over() || v.state == State::Ready && v.notes.iter().any(|n| n.contains("prescindible"))
+    });
+    assert_eq!((v.state, state(&v, "Avisos"), state(&v, "Servidor")), (State::Ready, Mark::Failed, Mark::Ready));
+    // El enlace funciona, pero la clave no se ve ni se guarda.
+    assert!(v.links[0].target.ends_with("?clave=•••"), "{v:#?}");
+    stop(&run);
+    let v = finish(&run);
+    let kept = fs::read_to_string(store::home().join("rutinas/historial").join(&run).join("ejecucion.json")).unwrap();
+    assert!(v.links.is_empty() && !kept.contains("clave-de-ana"), "{kept}");
+
+    let steps = vec![serve(step("Base de datos", "caer", &[])), step("Migrar", "esperar", &[])];
+    let id = save(Routine { name: "Sin base".into(), controls: vec![], steps, ..r }).unwrap();
+    let v = finish(&start(&id, Setup::default()).unwrap());
+    let why = v.problem.as_deref().unwrap();
+    assert!(why.contains("«Base de datos» se cerró con el código 5") && !why.contains("Migrar"), "{why}");
+    assert_eq!(why.matches("sin memoria").count(), 1, "{why}");
+    assert_eq!((v.state, state(&v, "Migrar")), (State::Failed, Mark::Stopped));
+}
+
+#[test]
+fn lo_que_no_se_pudo_recoger_se_corrige_o_se_descarta() {
+    let dir = place("pendientes");
+    let notes = dir.join("notas.txt");
+    let note = |label: &str| step(label, "anotar", &[("ARCHIVO", &notes.to_string_lossy()), ("TEXTO", label)]);
+    let r = Routine {
+        name: "Pendiente".into(),
+        steps: vec![note("Hacer")],
+        finally: vec![note("Primero"), step("Cerrar", "fallar", &[("CON", "{azar.clave}")])],
+        ..Routine::default()
+    };
+    let id = save(r.clone()).unwrap();
+    let data = |run: &str| envs_root().join("datos").join(run);
+    let a = start(&id, Setup::default()).unwrap();
+    let v = finish(&a);
+    assert!(v.can_clean && data(&a).exists() && v.notes.iter().any(|n| n.contains("«Cerrar»")), "{v:#?}");
+    // La siguiente avisa, pero no vuelve a intentar sola lo que ya falló.
+    let b = start(&id, Setup::default()).unwrap();
+    let v = finish(&b);
+    assert!(v.notes.iter().any(|n| n.contains("una ejecución anterior")), "{:?}", v.notes);
+    assert_eq!(lines(&notes), ["Hacer", "Primero", "Hacer", "Primero"]);
+    // Al reintentar no se repite lo que salió bien, y vale lo corregido desde entonces.
+    assert!(clean(&a).unwrap_err().contains("«Cerrar»"));
+    assert_eq!(lines(&notes).len(), 4);
+    assert!(delete(&id).unwrap_err().contains("descarta"));
+    save(Routine { id: id.clone(), finally: vec![note("Corregido")], ..r }).unwrap();
+    clean(&a).unwrap();
+    assert!(!view(&a).unwrap().can_clean && !data(&a).exists());
+    assert_eq!(lines(&notes)[4..], ["Corregido"]);
+    // Descartar olvida la ejecución y su carpeta, sin ejecutar nada.
+    forget(&b).unwrap();
+    assert!(view(&b).is_none() && !data(&b).exists() && forget("../x").is_err());
+    assert_eq!(lines(&notes).len(), 5);
+    delete(&id).unwrap();
+    assert!(view(&a).is_none(), "otra con el mismo nombre heredaría su historial");
+}
+
 // --- Con Git ---
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let who = ["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "-c", "core.autocrlf=false"];
-    let out = Command::new("git").arg("-C").arg(dir).args(who).args(args).output().unwrap();
+    // Sin `--no-optional-locks`, un simple `status` de la prueba ya cambiaría el índice que vigila.
+    let who = ["--no-optional-locks", "-c", "user.name=Ana", "-c", "user.email=ana@example.com"];
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(who)
+        .args(["-c", "core.autocrlf=false"])
+        .args(args)
+        .output()
+        .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap().trim().into()
 }
@@ -343,15 +487,7 @@ fn fingerprint(repo: &Path) -> String {
         ask(&["worktree", "list", "--porcelain"]),
         ask(&["stash", "list"]),
         ask(&["config", "--local", "--list"]),
-        fs::metadata(repo.join(".git/index"))
-            .unwrap()
-            .modified()
-            .unwrap()
-            .elapsed()
-            .unwrap()
-            .as_secs()
-            .min(1)
-            .to_string(),
+        format!("{:?}", fs::metadata(repo.join(".git/index")).unwrap().modified().unwrap()),
     ]
     .join("\n--\n")
 }
@@ -433,10 +569,62 @@ fn cada_version_en_su_copia_sin_tocar_tu_repositorio() {
     assert_eq!(lines(&notes), ["develop", "feat/x", "mia", "mia", &ahead[..7]]);
 
     assert_eq!(before, (fingerprint(&repo), git(&tree, &["status", "--porcelain=v2"])));
+    // Sin elegir ninguna es la de siempre, no la última que se probó.
+    let v = finish(&start(&id, Setup::default()).unwrap());
+    assert_eq!(v.version.unwrap().sha, git(&repo, &["rev-parse", "origin/develop"]));
     let gone = finish(&start(&id, remote("no-existe")).unwrap());
     assert!(gone.problem.unwrap().contains("«no-existe» ya no existe"));
     drop_env(&env.name).unwrap();
     assert!(!envs_root().join(&env.name).exists());
+}
+
+#[test]
+fn una_copia_a_medias_se_recupera_sin_salirse_de_ella() {
+    let (_, repo) = project("a-medias");
+    git(&repo, &["checkout", "-qb", "feat/y"]);
+    fs::create_dir_all(repo.join("extra")).unwrap();
+    commit(&repo, "extra/version.txt", "de la rama", "Carpeta nueva");
+    git(&repo, &["push", "-q", "origin", "feat/y"]);
+    git(&repo, &["checkout", "-q", "develop"]);
+    let notes = repo.with_file_name("notas.txt");
+    let id = save(routine("A medias", &repo, &notes)).unwrap();
+    assert_eq!(finish(&start(&id, remote("develop")).unwrap()).state, State::Done);
+    let env = envs().into_iter().find(|e| e.routine == id).unwrap();
+    let copy = envs_root().join(&env.name);
+
+    // Git se cortó a mitad y dejó sus bloqueos: en la copia y en el almacén.
+    let data = PathBuf::from(git(&copy, &["rev-parse", "--absolute-git-dir"]));
+    fs::write(data.join("index.lock"), "").unwrap();
+    fs::write(env.mirror.join("packed-refs.lock"), "").unwrap();
+    fs::write(env.mirror.join("config.lock"), "").unwrap();
+    // Y algo que se ejecutó dejó un enlace a una carpeta tuya donde la otra rama tiene la suya.
+    let mine = place("a-medias-mia");
+    fs::write(mine.join("version.txt"), "mía").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&mine, copy.join("extra")).unwrap();
+    #[cfg(windows)]
+    {
+        let args = [Path::new("/c"), Path::new("mklink"), Path::new("/J"), &copy.join("extra"), &mine];
+        assert!(Command::new("cmd").args(args).output().unwrap().status.success());
+    }
+    assert!(copy.join("extra/version.txt").is_file());
+
+    let v = finish(&start(&id, remote("feat/y")).unwrap());
+    assert_eq!((v.state, state(&v, "Instalar")), (State::Done, Mark::Skipped), "{v:#?}");
+    assert_eq!(fs::read_to_string(copy.join("extra/version.txt")).unwrap(), "de la rama");
+    assert_eq!(fs::read_to_string(mine.join("version.txt")).unwrap(), "mía");
+
+    // Detener también vale mientras se espera a que otra ventana suelte el proyecto.
+    let turn = fs::File::options().write(true).open(env.mirror.with_extension("turno")).unwrap();
+    turn.lock().unwrap();
+    let run = start(&id, remote("develop")).unwrap();
+    until(&run, "esperar su turno", |v| v.steps[1].state == Mark::Running);
+    stop(&run);
+    assert_eq!(finish(&run).state, State::Stopped);
+    drop(turn);
+    // Sin ninguna copia no queda nada del proyecto en el almacén, salvo que otra prueba esté en marcha.
+    drop_env(&env.name).unwrap();
+    assert!(!copy.exists() && env.mirror.parent().unwrap().is_dir());
 }
 
 #[test]
@@ -463,9 +651,16 @@ fn dos_versiones_a_la_vez_y_solo_se_reinstala_si_cambia_algo() {
     git(repo.parent().unwrap(), &["clone", "-q", &origin.to_string_lossy(), "otra-persona"]);
     let sha = commit(&other, "deps.lock", "dos", "Sube dependencias");
     git(&other, &["push", "-q", "origin", "develop"]);
+    // Pegar un commit recién publicado: se consulta antes de darlo por desconocido o por ajeno.
+    let pasted = Setup { source: Some(Source::Commit { sha: sha[..9].into() }), ..Setup::default() };
+    let run = start(&id, pasted).unwrap();
+    let v = ready(&run);
+    assert_eq!((state(&v, "Instalar"), v.version.unwrap().external), (Mark::Done, false));
+    stop(&run);
+    finish(&run);
     let run = start(&id, remote("develop")).unwrap();
     let v = ready(&run);
-    assert_eq!((v.version.as_ref().unwrap().sha.as_str(), state(&v, "Instalar")), (sha.as_str(), Mark::Done));
+    assert_eq!((v.version.as_ref().unwrap().sha.as_str(), state(&v, "Instalar")), (sha.as_str(), Mark::Skipped));
     let env = envs().into_iter().find(|e| e.routine == id && e.busy).unwrap();
     assert_eq!(lines(&envs_root().join(&env.name).join("instalado")), ["deps"]);
     refresh(&repo).unwrap();
@@ -503,6 +698,13 @@ fn el_codigo_de_fuera_pide_permiso_y_no_recibe_tus_datos() {
         },
     ];
     r.steps.push(step("Entorno", "entorno", &[("CLAVE", "{clave}")]));
+    r.steps.push(Step {
+        label: "Traer el cuaderno".into(),
+        kind: Kind::Copy,
+        from: "{cuaderno}".into(),
+        to: "{datos}/cuaderno.db".into(),
+        ..Step::default()
+    });
     let id = save(r).unwrap();
     assert!(finish(&start(&id, remote("develop")).unwrap()).problem.unwrap().contains("Falta elegir «Clave»"));
     set_secret(&id, "clave", Some("secreto-de-ana")).unwrap();
@@ -514,7 +716,7 @@ fn el_codigo_de_fuera_pide_permiso_y_no_recibe_tus_datos() {
     let run = start(&id, remote("develop")).unwrap();
     let v = finish(&run);
     let said = log(&run, 5);
-    assert_eq!(v.state, State::Done, "{v:#?}");
+    assert_eq!((v.state, state(&v, "Traer el cuaderno")), (State::Done, Mark::Done), "{v:#?}");
     assert!(said.contains("clave=••• token=ghp_inventado") && said.contains("cuaderno.db"), "{said}");
     let folder = store::home().join("rutinas/historial").join(&run);
     let all: String = fs::read_dir(folder).unwrap().map(|f| fs::read_to_string(f.unwrap().path()).unwrap()).collect();
@@ -538,7 +740,11 @@ fn el_codigo_de_fuera_pide_permiso_y_no_recibe_tus_datos() {
     until(&run, "preguntar", |v| v.state == State::Asking);
     answer(&run, true);
     let v = finish(&run);
-    assert_eq!(v.state, State::Done, "{v:#?}");
+    assert_eq!((v.state, state(&v, "Traer el cuaderno")), (State::Done, Mark::Skipped), "{v:#?}");
+    // Lo suyo queda en otra copia: ni hereda lo que instalaste ni te deja lo que él instaló.
+    let mut kinds: Vec<bool> = envs().into_iter().filter(|e| e.routine == id).map(|e| e.external).collect();
+    kinds.sort();
+    assert_eq!((kinds, state(&v, "Instalar")), (vec![false, true], Mark::Done));
     let said = log(&run, 5);
     assert!(said.lines().any(|l| l == "clave= token= cuaderno="), "{said}");
     // El permiso vale para ese commit exacto, y solo para ese.
@@ -552,5 +758,4 @@ fn el_codigo_de_fuera_pide_permiso_y_no_recibe_tus_datos() {
     stop(&run);
     assert_eq!(finish(&run).state, State::Stopped);
     assert_eq!(fs::read_to_string(&book).unwrap(), "privado");
-    assert!(now() > 0);
 }

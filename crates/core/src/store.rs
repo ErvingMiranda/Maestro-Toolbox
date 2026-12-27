@@ -166,7 +166,9 @@ pub fn add_recent(p: &Path) {
 pub(crate) fn test_home() -> PathBuf {
     static HOME: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
         let dir = env::temp_dir().join(format!("maestro-prueba-{}", std::process::id()));
-        // SAFETY: se cambia una sola vez, y nadie más en las pruebas cambia el entorno.
+        // El sistema repite los números de proceso: puede quedar algo de otra vez.
+        let _ = fs::remove_dir_all(&dir);
+        // SAFETY: se cambia una sola vez, y ninguna prueba lee el entorno sin pasar por la biblioteca estándar.
         unsafe { env::set_var("MAESTRO_HOME", &dir) };
         dir
     });

@@ -4,18 +4,19 @@
 //! de Maestro, y de ahí salen sus copias de trabajo. Así nada de esto aparece en tus worktrees, no
 //! mueve tus ramas y no compite por los bloqueos de Git con quien esté trabajando.
 
-use super::steps::{Stop, capture, locate};
+use super::steps::{STOPPED, Stop, capture, locate, stopped};
 use crate::file_name;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap},
-    fs,
+    collections::HashMap,
+    fs::{self, File, TryLockError},
+    io,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex, PoisonError},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, UNIX_EPOCH},
 };
 
 /// Descargar puede tardar; leer, no.
@@ -118,10 +119,54 @@ pub struct Version {
 pub(super) type Notes = Vec<String>;
 
 /// El almacén de Maestro es uno por proyecto y Git no admite dos escrituras a la vez en el mismo.
-/// Cada uno tiene su turno: preparar un proyecto grande no hace esperar a los demás.
-fn turn(mirror: &Path) -> Arc<Mutex<()>> {
-    static ALL: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
-    ALL.lock().unwrap_or_else(PoisonError::into_inner).entry(mirror.into()).or_default().clone()
+/// Cada uno tiene su turno, también entre ventanas, y preparar un proyecto grande no hace esperar a los demás.
+/// Si Maestro se cierra de golpe, el sistema lo suelta.
+fn turn(mirror: &Path, stop: Stop) -> Result<File, String> {
+    let at = mirror.with_extension("turno");
+    let fail = |e: io::Error| format!("No pude preparar {}: {e}", at.display());
+    at.parent().map_or(Ok(()), fs::create_dir_all).map_err(fail)?;
+    let file = File::options().create(true).write(true).truncate(false).open(&at).map_err(fail)?;
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) if stopped(stop) => return Err(STOPPED.into()),
+            Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(50)),
+            Err(TryLockError::Error(e)) => return Err(fail(e)),
+        }
+    }
+    unlock(mirror);
+    Ok(file)
+}
+
+/// Detener a Git a mitad deja puestos sus bloqueos, y sin quitarlos no vuelve a funcionar.
+/// Solo se llama con el turno tomado: ninguno puede ser de alguien que siga trabajando.
+fn unlock(dir: &Path) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let (path, name) = (e.path(), e.file_name());
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            // Los objetos no llevan bloqueos, y cada copia de trabajo mira los suyos en `place`.
+            if name != "objects" && name != "worktrees" {
+                unlock(&path);
+            }
+        } else if path.extension().is_some_and(|x| x == "lock") {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Quita los enlaces que dejó una ejecución, sin entrar en ellos. Para Git, una unión de Windows es una carpeta
+/// más: al cambiar de versión escribiría y borraría en la carpeta tuya a la que apunta.
+fn cut_links(dir: &Path, keep: &[PathBuf]) -> io::Result<()> {
+    for e in fs::read_dir(dir)? {
+        let e = e?;
+        let (path, kind) = (e.path(), e.file_type()?);
+        if kind.is_symlink() {
+            fs::remove_dir(&path).or_else(|_| fs::remove_file(&path))?;
+        } else if kind.is_dir() && !keep.contains(&path) {
+            cut_links(&path, keep)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) struct Repo {
@@ -134,10 +179,12 @@ pub(super) struct Repo {
 fn git(dir: &Path) -> Result<Command, String> {
     let exe = locate("git", None).ok_or("No encuentro Git. Instálalo desde https://git-scm.com y vuelve a probar.")?;
     let mut c = Command::new(exe);
-    // Ni pide contraseñas, ni escribe el índice al consultar, ni ejecuta lo que un repositorio traiga preparado.
+    // Ni pide contraseñas, ni escribe el índice al consultar, ni ejecuta los ganchos de nadie. Lo demás evita que
+    // tus ajustes cambien lo que Maestro lee o le hagan escribir en tu repositorio.
     c.arg("--no-optional-locks").args(["-c", "core.fsmonitor=false", "-c", "core.longpaths=true"]);
     c.args(["-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0"]);
     c.args(["-c", "advice.detachedHead=false", "-c", "core.quotePath=false"]);
+    c.args(["-c", "core.splitIndex=false", "-c", "log.showSignature=false"]);
     // En un disco externo Git no sabe de quién es cada carpeta. Las de Maestro son de Maestro.
     if dir.starts_with(super::envs::root()) {
         c.args(["-c", "safe.directory=*"]);
@@ -195,7 +242,9 @@ impl Repo {
         }
         let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
         let common = PathBuf::from(ask(git(path)?.args(args), LOCAL, None)?.trim());
-        let id = Sha256::digest(crate::plain(&common.to_string_lossy()).as_bytes());
+        // Windows no distingue mayúsculas; en los demás son dos proyectos.
+        let name = common.to_string_lossy();
+        let id = Sha256::digest(if cfg!(windows) { name.to_lowercase() } else { name.into_owned() });
         let hex: String = id.iter().take(5).map(|b| format!("{b:02x}")).collect();
         Ok(Self { path: path.into(), common, mirror: super::envs::root().join("git").join(format!("{hex}.git")) })
     }
@@ -254,7 +303,8 @@ impl Repo {
     }
 
     fn fetch(&self, from: &str, refs: &[&str], stop: Stop) -> Result<(), String> {
-        let mut args = vec!["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--prune", from];
+        // La dirección la pone el repositorio: sin `--`, una que empiece por guion sería una orden para Git.
+        let mut args = vec!["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--prune", "--", from];
         args.extend(refs);
         self.own(&args, NETWORK, stop).map(drop)
     }
@@ -386,16 +436,27 @@ impl Repo {
 
     /// Lo que un código de fuera cambia y se ejecutaría al instalar o arrancar.
     fn touched(&self, sha: &str) -> Vec<String> {
-        let base = self.branches().ok().and_then(|b| self.main(&b)).map(|b| format!("refs/remotes/origin/{b}"));
-        let Some(base) = base else { return Vec::new() };
-        let out = self.own(&["diff", "--name-only", &format!("{base}...{sha}")], LOCAL, None).unwrap_or_default();
-        out.lines().filter(|p| runs(p)).take(12).map(String::from).collect()
+        const SHOWN: usize = 40;
+        let base = self.branches().ok().and_then(|b| self.main(&b));
+        let diff = |b: String| {
+            self.own(&["diff", "--name-only", &format!("refs/remotes/origin/{b}...{sha}")], LOCAL, None).ok()
+        };
+        // Callar aquí parecería decir que no cambia nada.
+        let Some(out) = base.and_then(diff) else {
+            return vec!["No pude compararlo con la rama principal.".into()];
+        };
+        let mut list: Vec<String> = out.lines().filter(|p| runs(p)).map(String::from).collect();
+        let more = list.len().saturating_sub(SHOWN);
+        if more > 0 {
+            list.truncate(SHOWN);
+            list.push(format!("… y {more} más"));
+        }
+        list
     }
 
     /// Trae al almacén lo elegido y dice exactamente qué es.
     pub fn resolve(&self, source: &Source, stop: Stop) -> Result<(Version, Notes), String> {
-        let turn = turn(&self.mirror);
-        let _one = turn.lock().unwrap_or_else(PoisonError::into_inner);
+        let _turn = turn(&self.mirror, stop)?;
         self.prepare(stop)?;
         let mut notes = Notes::new();
         let slug = self.url().as_deref().and_then(slug);
@@ -494,7 +555,11 @@ impl Repo {
                     return Err("Un commit se escribe con entre 7 y 40 cifras hexadecimales.".into());
                 }
                 let missing = format!("No encuentro el commit {sha} en este proyecto.");
-                let full = self.both(&["rev-parse", "--verify", "--quiet", &format!("{sha}^{{commit}}")]);
+                let find = || self.both(&["rev-parse", "--verify", "--quiet", &format!("{sha}^{{commit}}")]);
+                let full = find().or_else(|_| self.fetch_remote(stop).and_then(|_| find()));
+                if stopped(stop) {
+                    return Err(STOPPED.into());
+                }
                 let full = full.map_err(|_| missing.clone())?.trim().to_string();
                 if self.describe(&full).is_err() {
                     self.fetch(&self.common.to_string_lossy(), &[&format!("+{full}:refs/maestro/commit")], stop)
@@ -502,11 +567,15 @@ impl Repo {
                 }
                 let v = version(full[..7].into(), "Commit", self.describe(&full)?, page(format!("commit/{full}")));
                 // Un commit suelto puede venir de cualquier parte: se da por propio si está en alguna rama.
-                let known = |args: &[&str]| self.both(args).is_ok_and(|o| !o.trim().is_empty());
-                let ours = known(&["for-each-ref", "--contains", &full, "refs/remotes/origin"])
-                    || self
-                        .read(&["for-each-ref", "--contains", &full, "refs/heads"])
-                        .is_ok_and(|o| !o.trim().is_empty());
+                let some = |o: Result<String, String>| o.is_ok_and(|o| !o.trim().is_empty());
+                let published = || some(self.both(&["for-each-ref", "--contains", &full, "refs/remotes/origin"]));
+                let ours = published()
+                    || some(self.read(&["for-each-ref", "--contains", &full, "refs/heads"]))
+                    // Quizá se publicó después de la última consulta.
+                    || (self.fetch_remote(stop).is_ok() && published());
+                if stopped(stop) {
+                    return Err(STOPPED.into());
+                }
                 let touched = if ours { Vec::new() } else { self.touched(&full) };
                 Ok((Version { external: !ours, touched, ..v }, notes))
             }
@@ -515,13 +584,20 @@ impl Repo {
 
     /// Pone `sha` en una copia de trabajo de Maestro. Lo que hubiera ahí se descarta, salvo `keep`.
     pub fn place(&self, dir: &Path, sha: &str, keep: &[String], stop: Stop) -> Result<(), String> {
-        let turn = turn(&self.mirror);
-        let _one = turn.lock().unwrap_or_else(PoisonError::into_inner);
-        if !dir.join(".git").is_file() {
+        let _turn = turn(&self.mirror, stop)?;
+        let link = fs::read_to_string(dir.join(".git")).unwrap_or_default();
+        let data = link.trim().strip_prefix("gitdir: ").map(|d| dir.join(d)).filter(|d| d.is_dir());
+        if let Some(data) = data {
+            unlock(&data);
+        } else {
             let _ = fs::remove_dir_all(dir);
             self.own(&["worktree", "prune"], LOCAL, stop)?;
             let mut c = git(&self.mirror)?;
             return ask(c.args(["worktree", "add", "--force", "--detach"]).arg(dir).arg(sha), NETWORK, stop).map(drop);
+        }
+        if cfg!(windows) {
+            let keep: Vec<PathBuf> = keep.iter().map(|k| dir.join(k)).collect();
+            cut_links(dir, &keep).map_err(|e| format!("No pude limpiar {}: {e}", dir.display()))?;
         }
         ask(git(dir)?.args(["checkout", "--quiet", "--force", "--detach", sha]), NETWORK, stop)?;
         let mut c = git(dir)?;
@@ -532,10 +608,16 @@ impl Repo {
         ask(&mut c, NETWORK, stop).map(drop)
     }
 
-    /// Olvida una copia de trabajo que ya no está en el disco.
-    pub fn forget(mirror: &Path) {
-        if let Ok(mut c) = git(mirror) {
-            let _ = ask(c.args(["worktree", "prune"]), LOCAL, None);
+    /// Suelta lo que ya no usa ninguna copia de trabajo. Si nadie lo usa, el almacén entero: se rehace solo.
+    pub fn sweep(mirror: &Path, unused: impl FnOnce() -> bool) {
+        let Ok(_turn) = turn(mirror, None) else { return };
+        if unused() {
+            let _ = fs::remove_dir_all(mirror);
+            return;
+        }
+        // Cada ejecución con cambios sin confirmar guarda aquí esos archivos. Lo reciente puede ser de otra que empieza.
+        for args in [["worktree", "prune"], ["prune", "--expire=1.hour.ago"]] {
+            let _ = git(mirror).and_then(|mut c| ask(c.args(args), NETWORK, None));
         }
     }
 }
@@ -657,8 +739,7 @@ pub fn changes(path: &Path, branch: &str) -> Result<usize, String> {
 /// Pregunta al remoto. Lo descargado va al almacén de Maestro, no a tu repositorio.
 pub fn refresh(path: &Path) -> Result<(), String> {
     let repo = Repo::open(path)?;
-    let turn = turn(&repo.mirror);
-    let _one = turn.lock().unwrap_or_else(PoisonError::into_inner);
+    let _turn = turn(&repo.mirror, None)?;
     repo.prepare(None)?;
     repo.fetch_remote(None)
 }
@@ -715,10 +796,6 @@ fn api(slug: &str, what: &str) -> Result<Value, String> {
         ),
         Err(_) => Err("No hay conexión con GitHub.".into()),
     }
-}
-
-pub(super) fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
 }
 
 #[test]

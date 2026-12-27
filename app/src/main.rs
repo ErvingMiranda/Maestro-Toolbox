@@ -258,13 +258,13 @@ fn main() {
             machine::space_recycle,
             routines::routines,
             routines::routine_runs,
-            routines::routine_run,
             routines::routine_start,
             routines::routine_stop,
             routines::routine_answer,
             routines::routine_log,
             routines::routine_open,
             routines::routine_clean,
+            routines::routine_discard,
             routines::routine_forget,
             routines::routine_save,
             routines::routine_delete,
@@ -286,6 +286,11 @@ fn main() {
             routines::routines_quit,
             routines::routine_attention
         ])
-        .run(tauri::generate_context!())
-        .expect("no se pudo abrir la ventana de Maestro");
+        .build(tauri::generate_context!())
+        .expect("no se pudo abrir la ventana de Maestro")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                routines::leaving();
+            }
+        });
 }

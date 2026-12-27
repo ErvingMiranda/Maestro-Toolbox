@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering::Relaxed},
+    time::Duration,
 };
 use tauri::{Emitter, Manager, UserAttentionType, WebviewWindow, Window, WindowEvent};
 
@@ -24,11 +25,6 @@ pub fn routines() -> Shelf {
 #[tauri::command]
 pub fn routine_runs() -> Vec<RunView> {
     core::active()
-}
-
-#[tauri::command(async)]
-pub fn routine_run(run: String) -> Option<RunView> {
-    core::view(&run)
 }
 
 #[tauri::command(async)]
@@ -62,6 +58,11 @@ pub fn routine_clean(run: String) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
+pub fn routine_discard(run: String) -> Result<(), String> {
+    core::forget(&run)
+}
+
+#[tauri::command(async)]
 pub fn routine_forget(id: String) {
     core::clear_history(&id);
 }
@@ -78,7 +79,7 @@ pub fn routine_delete(id: String) -> Result<(), String> {
     core::delete(&id)
 }
 
-/// Lo que se escribió o se importó, ya revisado.
+/// Lo que se escribió o se importó. Puede estar a medias: se revisa al guardar.
 #[tauri::command]
 pub fn routine_parse(text: String) -> Result<Routine, String> {
     core::parse(&text)
@@ -210,7 +211,7 @@ pub fn routine_envs_move(path: Option<PathBuf>) -> Result<(), String> {
 #[derive(Default)]
 pub struct Closing(AtomicBool);
 
-/// Con algo en marcha, pregunta antes de cerrar. Si se insiste, se cierra: el sistema termina los procesos.
+/// Con algo en marcha, pregunta antes de cerrar. Si se insiste, se cierra y `leaving` detiene lo que quede.
 pub fn closing(window: &Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event
         && !core::active().is_empty()
@@ -221,10 +222,16 @@ pub fn closing(window: &Window, event: &WindowEvent) {
     }
 }
 
+/// Maestro se va, se haya preguntado o no: en macOS, Cmd+Q ni siquiera avisa a la ventana.
+/// Da para cerrar los programas, no para esperar a un paso final largo; ese queda anotado.
+pub fn leaving() {
+    core::quit(Duration::from_secs(3));
+}
+
 #[tauri::command(async)]
 pub fn routines_quit(window: WebviewWindow, yes: bool) {
     if yes {
-        core::quit();
+        core::quit(Duration::from_secs(180));
         window.app_handle().exit(0);
     } else {
         window.state::<Closing>().0.store(false, Relaxed);

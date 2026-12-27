@@ -1,8 +1,8 @@
 //! Los entornos: copias de trabajo que son de Maestro y se reutilizan entre ejecuciones.
 //! Todo lo que hay aquí es desechable y se puede volver a preparar.
 
-use super::git::{Repo, now};
-use crate::{file_name, space, store};
+use super::{git::Repo, run};
+use crate::{file_name, space, store, when};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -27,6 +27,8 @@ pub struct Env {
     /// Lo que ya está hecho en él: el resumen de cada paso que se puede saltar, esté en el orden que esté.
     pub(super) stamps: BTreeSet<String>,
     pub(super) mirror: PathBuf,
+    /// La usó código de fuera, que pudo dejar cambiado lo que hay instalado.
+    pub(super) external: bool,
     #[serde(skip_deserializing)]
     pub busy: bool,
 }
@@ -68,7 +70,14 @@ pub fn set_root(path: Option<&Path>) -> Result<(), String> {
         Some(p) => p.join("Entornos de Maestro").to_string_lossy().into_owned(),
         None => String::new(),
     };
-    if !busy().is_empty() {
+    if new == store::read(ROOT_FILE).trim() {
+        return Ok(());
+    }
+    if !run::ours(false) {
+        return Err(run::OTHER.into());
+    }
+    // Una que se está preparando todavía no tiene su copia, pero ya usa esta carpeta.
+    if !super::active().is_empty() || !busy().is_empty() {
         return Err("Hay rutinas en marcha. Detenlas antes de cambiar la carpeta.".into());
     }
     for e in envs() {
@@ -88,7 +97,10 @@ fn meta(name: &str) -> PathBuf {
 
 /// Los que hay, el más reciente primero.
 pub fn envs() -> Vec<Env> {
-    let used = busy();
+    list(&busy())
+}
+
+fn list(used: &[String]) -> Vec<Env> {
     let files = fs::read_dir(root()).into_iter().flatten().flatten().map(|e| e.path());
     let read = |p: PathBuf| {
         let name = file_name(&p).strip_suffix(".json")?.to_string();
@@ -108,21 +120,29 @@ pub fn size(name: &str) -> u64 {
 
 pub(super) fn save(e: &Env) -> Result<(), String> {
     let text = serde_json::to_string_pretty(e).map_err(|e| e.to_string())?;
-    fs::write(meta(&e.name), text).map_err(|e| format!("No pude guardar los datos del entorno: {e}"))
+    // Aparte y renombrado: a medias, la copia seguiría ocupando sitio sin que Maestro supiera que es suya.
+    let (to, tmp) = (meta(&e.name), root().join(format!("{}.json.tmp", e.name)));
+    let done = fs::write(&tmp, text).and_then(|_| fs::rename(&tmp, to));
+    done.map_err(|e| format!("No pude guardar los datos del entorno: {e}"))
 }
 
 /// Aparta un entorno para `sha`: el que ya la tiene, el que ya tiene sus dependencias, uno nuevo o el que
 /// lleva más tiempo sin usarse. Nunca uno que esté en marcha.
-pub(super) fn take(routine: &str, mirror: &Path, sha: &str, wanted: &BTreeMap<usize, String>) -> Result<Env, String> {
+///
+/// El código de fuera tiene los suyos, uno por commit: pudo cambiar lo instalado, y ni tú ni el siguiente
+/// deben heredarlo. Al revés tampoco: en los tuyos puede quedar algo personal.
+pub(super) fn take(
+    routine: &str,
+    mirror: &Path,
+    sha: &str,
+    external: bool,
+    wanted: &BTreeMap<usize, String>,
+) -> Result<Env, String> {
     let mut used = busy();
-    let all: Vec<Env> = {
-        // `envs` también mira cuáles están ocupados, y el cerrojo ya es nuestro.
-        let files = fs::read_dir(root()).into_iter().flatten().flatten().map(|e| e.path());
-        files.filter_map(|p| serde_json::from_str(&fs::read_to_string(p).ok()?).ok()).collect()
-    };
-    let mut idle: Vec<&Env> =
-        all.iter().filter(|e| e.routine == routine && e.mirror == mirror && !used.contains(&e.name)).collect();
-    idle.sort_by_key(|e| e.used);
+    let all = list(&used);
+    let fits = |e: &&Env| e.external == external && (!external || e.sha == sha);
+    let mine = all.iter().rev().filter(|e| !e.busy && e.routine == routine && e.mirror == mirror);
+    let idle: Vec<&Env> = mine.filter(fits).collect();
     let same = idle.iter().find(|e| e.sha == sha);
     let ready = || idle.iter().rev().find(|e| !wanted.is_empty() && wanted.values().all(|v| e.stamps.contains(v)));
     let oldest = || if idle.len() >= KEPT { idle.first() } else { None };
@@ -130,7 +150,7 @@ pub(super) fn take(routine: &str, mirror: &Path, sha: &str, wanted: &BTreeMap<us
     let e = chosen.unwrap_or_else(|| {
         let taken = |n: &String| meta(n).exists() || dir(n).exists() || used.contains(n);
         let name = (1..).map(|i| format!("{routine}-{i}")).find(|n| !taken(n)).unwrap();
-        Env { name, routine: routine.into(), mirror: mirror.into(), ..Default::default() }
+        Env { name, routine: routine.into(), mirror: mirror.into(), external, ..Default::default() }
     });
     fs::create_dir_all(root()).map_err(|e| format!("No pude crear {}: {e}", root().display()))?;
     save(&e)?;
@@ -138,12 +158,16 @@ pub(super) fn take(routine: &str, mirror: &Path, sha: &str, wanted: &BTreeMap<us
     Ok(e)
 }
 
-/// Devuelve el entorno y borra los que sobran de esa rutina.
+/// Devuelve el entorno.
 pub(super) fn release(e: &Env) {
     // Si no se puede anotar, la próxima vez se prepara de nuevo y ya está.
-    let _ = save(&Env { used: now(), ..e.clone() });
+    let _ = save(&Env { used: when::now(), ..e.clone() });
     busy().retain(|n| *n != e.name);
-    let idle = envs().into_iter().filter(|x| x.routine == e.routine && !x.busy);
+}
+
+/// Borra los que sobran de una rutina. Puede tardar, así que se hace cuando ya nadie espera.
+pub(super) fn trim(routine: &str) {
+    let idle = envs().into_iter().filter(|x| x.routine == routine && !x.busy);
     for old in idle.skip(KEPT) {
         let _ = drop_env(&old.name);
     }
@@ -151,13 +175,28 @@ pub(super) fn release(e: &Env) {
 
 /// Borra un entorno que no esté en uso. Solo vale para los que creó Maestro.
 pub fn drop_env(name: &str) -> Result<(), String> {
-    let e = envs().into_iter().find(|e| e.name == name).ok_or("Ese entorno ya no existe.")?;
-    if e.busy {
-        return Err("Ese entorno está en uso. Detén antes la rutina.".into());
+    if !run::ours(false) {
+        return Err(run::OTHER.into());
     }
-    remove(&dir(name)).map_err(|e| format!("No pude borrar el entorno, quizá haya un archivo abierto: {e}"))?;
-    fs::remove_file(meta(name)).map_err(|e| format!("No pude borrar los datos del entorno: {e}"))?;
-    Repo::forget(&e.mirror);
+    let e = {
+        let mut used = busy();
+        let e = list(&used).into_iter().find(|e| e.name == name).ok_or("Ese entorno ya no existe.")?;
+        if e.busy {
+            return Err("Ese entorno está en uso. Detén antes la rutina.".into());
+        }
+        // Borrar tarda: apartado, ninguna ejecución lo elige mientras tanto.
+        used.push(name.into());
+        e
+    };
+    // Si se queda a medias, que nadie dé por instalado lo que falta.
+    let _ = save(&Env { sha: String::new(), stamps: BTreeSet::new(), ..e.clone() });
+    let gone = remove(&dir(name))
+        .map_err(|e| format!("No pude borrar el entorno, quizá haya un archivo abierto: {e}"))
+        .and_then(|_| fs::remove_file(meta(name)).map_err(|e| format!("No pude borrar los datos del entorno: {e}")));
+    busy().retain(|n| n != name);
+    gone?;
+    // Sin copias ni nada en marcha, tampoco hace falta su almacén.
+    Repo::sweep(&e.mirror, || super::active().is_empty() && !envs().iter().any(|x| x.mirror == e.mirror));
     Ok(())
 }
 

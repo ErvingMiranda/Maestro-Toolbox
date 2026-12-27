@@ -15,8 +15,8 @@ pub use envs::{
 };
 pub use git::{Branch, Overview, Pull, Source, Tip, Version, changes, overview, pull_number, pulls, refresh};
 pub use run::{
-    Link, Mark, RunView, State, StepView, active, answer, clean, clear_history, history, log, quit, run_open, start,
-    stop, view,
+    Link, Mark, RunView, State, StepView, active, answer, clean, clear_history, forget, history, log, quit, run_open,
+    start, stop, view,
 };
 
 pub use suggest::suggest;
@@ -27,6 +27,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+    time::SystemTime,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -263,6 +265,17 @@ impl Routine {
 }
 
 impl Step {
+    /// Todo texto donde puede haber marcadores. Solo cuenta lo que usa este tipo de paso: al cambiarlo de tipo
+    /// quedan restos del anterior, por si te arrepientes.
+    fn texts(&self) -> Vec<&String> {
+        match self.kind {
+            Kind::Run => [&self.dir].into_iter().chain(&self.cmd).chain(self.env.values()).collect(),
+            Kind::Serve => [&self.dir, &self.ready].into_iter().chain(&self.cmd).chain(self.env.values()).collect(),
+            Kind::Copy => vec![&self.from, &self.to],
+            Kind::Open => vec![&self.target],
+        }
+    }
+
     fn check(&self, r: &Routine) -> Result<(), String> {
         if self.label.trim().is_empty() {
             return Err("ponle un nombre, es lo que verás mientras se ejecuta.".into());
@@ -288,11 +301,15 @@ impl Step {
             let plain = Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(_)));
             need(plain && !p.is_empty(), &format!("«{p}» tiene que ser una ruta dentro del proyecto."))?;
         }
+        // Sin saber qué deja, tampoco se sabría si sigue ahí.
+        need(
+            self.inputs.is_empty() || !self.outputs.is_empty(),
+            "para poder saltarlo hace falta decir también qué deja preparado.",
+        )?;
         for name in self.env.keys() {
             need(!name.is_empty() && !name.contains(['=', '\0']), "hay una variable de entorno sin nombre válido.")?;
         }
-        let texts = [&self.dir, &self.ready, &self.from, &self.to, &self.target];
-        for t in texts.into_iter().chain(&self.cmd).chain(self.env.values()) {
+        for t in self.texts() {
             for name in steps::names(t)? {
                 need(
                     r.known(name),
@@ -374,15 +391,17 @@ pub fn get(id: &str) -> Result<Routine, String> {
     let path = store::home().join(file(id));
     let text = fs::read_to_string(&path).map_err(|_| "Esa rutina ya no existe.".to_string())?;
     let mut r = parse(&text)?;
+    r.check()?;
     r.id = id.into();
     Ok(r)
 }
 
-/// Lee una rutina escrita como texto y comprueba que tenga sentido.
+/// Lee una rutina escrita como texto. Puede estar a medias: se comprueba al guardarla.
 pub fn parse(text: &str) -> Result<Routine, String> {
-    let r: Routine = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+    let mut r: Routine = serde_json::from_str(text.trim_start_matches('\u{feff}'))
         .map_err(|e| format!("No puedo leer la rutina (línea {}, columna {}): {e}", e.line(), e.column()))?;
-    r.check()?;
+    // El identificador es de este equipo. Uno que llegue escrito reemplazaría a la tuya y usaría sus secretos.
+    r.id.clear();
     Ok(r)
 }
 
@@ -419,8 +438,18 @@ fn get_file(id: &str) -> Result<PathBuf, String> {
 /// Va a la Papelera, como todo lo que Maestro borra. Sus copias de trabajo son desechables.
 pub fn delete(id: &str) -> Result<(), String> {
     let path = get_file(id)?;
+    if !run::ours(false) {
+        return Err(run::OTHER.into());
+    }
     if active().iter().any(|r| r.routine == id) {
         return Err("Está en marcha. Detenla antes de borrarla.".into());
+    }
+    let past = || history().into_iter().filter(|v| v.routine == id);
+    // Lo que dejó una ejecución cortada se recoge ahora: después nadie sabría cómo.
+    for v in past().filter(|v| v.can_clean) {
+        clean(&v.id).map_err(|e| {
+            format!("Antes de eliminarla tengo que recoger lo que dejó, y no pude. {e} Si ya no importa, descarta esa ejecución y vuelve a intentarlo.")
+        })?;
     }
     let secrets = get(id).map(|r| r.secret_ids()).unwrap_or_default();
     trash::delete(&path).map_err(|e| format!("No pude enviarla a la Papelera: {e}"))?;
@@ -431,6 +460,10 @@ pub fn delete(id: &str) -> Result<(), String> {
         let _ = vault::set(id, &c, None);
     }
     let _ = fs::remove_file(store::home().join(memory_file(id)));
+    // Si no, otra rutina con el mismo nombre heredaría su historial.
+    for v in past() {
+        let _ = forget(&v.id);
+    }
     Ok(())
 }
 
@@ -472,13 +505,25 @@ pub fn find(query: &str) -> Option<Routine> {
         .or_else(|| list.into_iter().filter_map(|r| Some((rank(&r)?, r))).min_by_key(|(k, _)| *k).map(|(_, r)| r))
 }
 
-/// La que se llama exactamente así. Se consulta mientras se escribe, por eso no lee nada más.
+/// La que se llama exactamente así. Se consulta con cada tecla, así que solo se releen los nombres si la carpeta cambió.
 pub fn exact(name: &str) -> Option<Routine> {
+    /// Cuándo cambió la carpeta, y el nombre y el identificador de cada una.
+    type Names = (Option<SystemTime>, Vec<(String, String)>);
+    static NAMES: Mutex<Names> = Mutex::new((None, Vec::new()));
     let q = crate::plain(name.trim());
     if !(2..=60).contains(&q.chars().count()) {
         return None;
     }
-    all().into_iter().filter_map(|s| s.routine).find(|r| crate::plain(&r.name) == q)
+    let changed = fs::metadata(store::home().join(DIR)).and_then(|m| m.modified()).ok()?;
+    let id = {
+        let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+        if names.0 != Some(changed) {
+            let read = |s: Saved| Some((crate::plain(&s.routine?.name), s.id));
+            *names = (Some(changed), all().into_iter().filter_map(read).collect());
+        }
+        names.1.iter().find(|(n, _)| *n == q).map(|(_, id)| id.clone())?
+    };
+    get(&id).ok()
 }
 
 /// Guarda o borra un secreto de la rutina.

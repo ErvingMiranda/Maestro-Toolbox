@@ -1,6 +1,6 @@
 //! Lo que hace falta para dar un paso: rellenar los datos, encontrar el programa, copiar y saber si algo ya responde.
 
-use crate::tex::{Tree, is_program, path_dirs};
+use crate::tex::{Tree, is_program, program_dirs};
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -15,6 +15,8 @@ use std::{
 
 /// Se consulta mientras se espera: si se pone a `true`, hay que dejarlo.
 pub(super) type Stop<'a> = Option<&'a AtomicBool>;
+/// Lo que se escribe en lugar de un secreto.
+pub(super) const HIDDEN: &str = "•••";
 pub(super) const STOPPED: &str = "Detenida.";
 
 pub(super) fn stopped(stop: Stop) -> bool {
@@ -82,8 +84,9 @@ impl Vars {
     }
 
     pub fn hide(&self, line: &str) -> String {
-        // Un secreto muy corto taparía medio registro sin proteger nada.
-        self.secrets.iter().filter(|s| s.len() > 3).fold(line.to_string(), |l, s| l.replace(s.as_str(), "•••"))
+        // Un secreto muy corto taparía medio registro sin proteger nada. Los espacios que se cuelan al pegarlo no cuentan.
+        let long = self.secrets.iter().map(|s| s.trim()).filter(|s| s.len() > 3);
+        long.fold(line.to_string(), |l, s| l.replace(s, HIDDEN))
     }
 }
 
@@ -98,7 +101,15 @@ pub(super) fn locate(name: &str, dir: Option<&Path>) -> Option<PathBuf> {
     if name.contains(['/', '\\']) {
         return find(dir.map_or_else(|| name.into(), |d| d.join(name)));
     }
-    path_dirs(&env::var_os("PATH").unwrap_or_default()).into_iter().find_map(|d| find(d.join(name)))
+    // El bash de Windows es el de WSL: otro sistema, que no entiende las rutas de este. El que sirve viene con Git.
+    let shell = cfg!(windows) && matches!(name, "bash" | "sh");
+    let wsl = |d: &Path| {
+        let d = d.to_string_lossy().to_lowercase();
+        d.contains("system32") || d.contains("windowsapps")
+    };
+    let git = if shell { locate("git", None) } else { None };
+    let own = git.and_then(|g| g.ancestors().skip(1).find_map(|a| find(a.join("bin").join(name))));
+    own.or_else(|| program_dirs().into_iter().filter(|d| !(shell && wsl(d))).find_map(|d| find(d.join(name))))
 }
 
 /// Con qué se interpreta un script: extensión del archivo y argumentos que van delante.
@@ -160,6 +171,12 @@ pub(super) fn command(cmd: &[String], script: Option<&Path>, dir: &Path, externa
     out.args(&cmd[1.min(cmd.len())..]).current_dir(dir).stdin(Stdio::null());
     if external {
         out.env_clear().envs(safe_env());
+    }
+    // Un programa puede necesitar a otro: `npm` busca `node` por su cuenta.
+    if cfg!(unix)
+        && let Ok(path) = env::join_paths(program_dirs())
+    {
+        out.env("PATH", path);
     }
     // Que la salida llegue línea a línea, sin colores y con tildes.
     out.envs([("NO_COLOR", "1"), ("PYTHONUNBUFFERED", "1"), ("PYTHONIOENCODING", "utf-8")]);
@@ -297,22 +314,27 @@ pub(super) fn copy(from: &Path, to: &Path, own: &[&Path], stop: Stop) -> Result<
         }
     };
     let source = fs::canonicalize(from).map_err(|_| format!("No encuentro {}.", from.display()))?;
-    let parent = to.parent().ok_or("El destino de la copia no es válido.")?;
-    let inside = own.iter().any(|o| to.starts_with(o));
-    if to.exists() && !(inside && source.is_file() && to.is_file()) {
+    let (Some(parent), Some(name)) = (to.parent(), to.file_name()) else {
+        return Err("El destino de la copia no es válido.".into());
+    };
+    fs::create_dir_all(parent).map_err(fail)?;
+    // Con la ruta real: ni un `..` ni un enlace deben hacer pasar por desechable algo que no lo es.
+    let parent = fs::canonicalize(parent).map_err(fail)?;
+    let real = parent.join(name);
+    let inside = own.iter().any(|o| fs::canonicalize(o).is_ok_and(|o| real.starts_with(o)));
+    if real.exists() && !(inside && source.is_file() && real.is_file()) {
         return Err(format!(
             "{} ya existe y no voy a reemplazarlo. Cambia el destino; con {{ahora}} será distinto cada vez.",
             to.display()
         ));
     }
-    fs::create_dir_all(parent).map_err(fail)?;
-    if fs::canonicalize(parent).is_ok_and(|p| p.starts_with(&source)) {
+    if parent.starts_with(&source) {
         return Err("El destino está dentro de lo que se copia.".into());
     }
     // Se copia con otro nombre y se renombra al final: a medias nunca parece terminada.
     let tmp = parent.join(format!(".{}.maestro-parcial", crate::file_name(to)));
     let done = if source.is_dir() { copy_dir(&source, &tmp, stop) } else { copy_file(&source, &tmp) };
-    let done = done.and_then(|n| fs::rename(&tmp, to).map(|_| n));
+    let done = done.and_then(|n| fs::rename(&tmp, &real).map(|_| n));
     if done.is_err() {
         let _ = if tmp.is_dir() { fs::remove_dir_all(&tmp) } else { fs::remove_file(&tmp) };
     }
@@ -328,11 +350,16 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<u64> {
         fs::copy(from, to)?;
         if mark()? == before {
             // Una copia de algo protegido contra escritura también sirve para trabajar.
-            #[cfg(windows)]
             if let Ok(m) = fs::metadata(to) {
                 let mut p = m.permissions();
+                #[cfg(windows)]
                 #[allow(clippy::permissions_set_readonly_false)]
                 p.set_readonly(false);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    p.set_mode(p.mode() | 0o200);
+                }
                 let _ = fs::set_permissions(to, p);
             }
             return Ok(1);
@@ -413,6 +440,8 @@ pub(super) fn responds(ready: &str) -> bool {
                 .timeout_global(Some(limit))
                 .http_status_as_error(false)
                 .max_redirects(0)
+                // Es este equipo: un proxy de la red no sabría llegar.
+                .proxy(None)
                 .build(),
         );
         return agent.get(ready).call().is_ok_and(|r| r.status().as_u16() < 500);
@@ -435,6 +464,8 @@ fn rellena_solo_los_marcadores() {
     assert!(v.fill("{pueto.web}").is_err());
     assert_eq!(names("{a}{{b}}{c.d}").unwrap(), ["a", "c.d"]);
     assert_eq!(v.hide("x clave-larga ab"), "x ••• ab");
+    let pasted = Vars { secrets: vec![" pegada-con-espacio \n".into()], ..Vars::default() };
+    assert_eq!(pasted.hide("clave=pegada-con-espacio"), "clave=•••");
     assert_eq!(clean_line("\x1b[32mlisto\x1b[0m\r"), "listo");
 }
 
@@ -459,6 +490,18 @@ fn copia_sin_reemplazar_nada_ajeno() {
     copy(&from.join("b.txt"), &own.join("x.txt"), &[&own], None).unwrap();
     copy(&from.join("sub/a.txt"), &own.join("x.txt"), &[&own], None).unwrap();
     assert_eq!(fs::read_to_string(own.join("x.txt")).unwrap(), "uno");
+    // Pero salir de ella con «..» no convierte en desechable lo que hay fuera.
+    assert!(copy(&from.join("b.txt"), &own.join("../mio.txt"), &[&own], None).unwrap_err().contains("ya existe"));
+    assert_eq!(fs::read_to_string(dir.join("mio.txt")).unwrap(), "mío");
+    // Lo copiado de algo protegido se puede cambiar.
+    let mut locked = fs::metadata(from.join("b.txt")).unwrap().permissions();
+    locked.set_readonly(true);
+    fs::set_permissions(from.join("b.txt"), locked.clone()).unwrap();
+    copy(&from.join("b.txt"), &own.join("y.txt"), &[&own], None).unwrap();
+    fs::write(own.join("y.txt"), "cambiado").unwrap();
+    #[allow(clippy::permissions_set_readonly_false)]
+    locked.set_readonly(false);
+    fs::set_permissions(from.join("b.txt"), locked).unwrap();
     let halted = AtomicBool::new(true);
     assert_eq!(copy(&from, &dir.join("nueva"), &[&own], Some(&halted)).unwrap_err(), STOPPED);
     assert!(!dir.join("nueva").exists() && !dir.join(".nueva.maestro-parcial").exists());

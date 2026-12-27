@@ -228,6 +228,18 @@ pub(crate) fn path_dirs(path: &OsStr) -> Vec<PathBuf> {
     env::split_paths(path).filter(|d| d.is_absolute() && !d.as_os_str().to_string_lossy().starts_with("\\\\")).collect()
 }
 
+/// El PATH y las carpetas de los instaladores: una ventana abierta desde el menú no siempre hereda el de la terminal.
+pub(crate) fn program_dirs() -> Vec<PathBuf> {
+    let mut dirs = path_dirs(&env::var_os("PATH").unwrap_or_default());
+    if let Some(home) = env::home_dir() {
+        dirs.extend([".local/bin", ".cargo/bin"].map(|d| home.join(d)));
+    }
+    if cfg!(unix) {
+        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    }
+    dirs
+}
+
 pub(crate) fn find_program(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
     dirs.iter().map(|d| d.join(format!("{name}{EXE_SUFFIX}"))).find(|p| is_program(p))
 }
