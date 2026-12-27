@@ -1,0 +1,240 @@
+//! Los comandos de Rutinas. La página nombra rutinas y ejecuciones; las rutas y los programas los pone el núcleo.
+
+use maestro_core::routines::{self as core, Overview, Preset, Pull, Routine, RunView, Saved, Setup};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
+use tauri::{Emitter, Manager, UserAttentionType, WebviewWindow, Window, WindowEvent};
+
+#[derive(Serialize)]
+pub struct Shelf {
+    list: Vec<Saved>,
+    /// De cada una, sus ejecuciones terminadas; la más reciente primero.
+    history: Vec<RunView>,
+}
+
+#[tauri::command(async)]
+pub fn routines() -> Shelf {
+    Shelf { list: core::all(), history: core::history() }
+}
+
+/// Lo que cambia mientras algo está en marcha. Se pide a menudo.
+#[tauri::command]
+pub fn routine_runs() -> Vec<RunView> {
+    core::active()
+}
+
+#[tauri::command(async)]
+pub fn routine_run(run: String) -> Option<RunView> {
+    core::view(&run)
+}
+
+#[tauri::command(async)]
+pub fn routine_start(id: String, setup: Setup) -> Result<String, String> {
+    core::start(&id, setup)
+}
+
+#[tauri::command]
+pub fn routine_stop(run: String) {
+    core::stop(&run);
+}
+
+#[tauri::command]
+pub fn routine_answer(run: String, yes: bool) {
+    core::answer(&run, yes);
+}
+
+#[tauri::command(async)]
+pub fn routine_log(run: String, step: usize) -> String {
+    core::log(&run, step)
+}
+
+#[tauri::command(async)]
+pub fn routine_open(run: String, link: usize) -> Result<(), String> {
+    core::run_open(&run, link)
+}
+
+#[tauri::command(async)]
+pub fn routine_clean(run: String) -> Result<(), String> {
+    core::clean(&run)
+}
+
+#[tauri::command(async)]
+pub fn routine_forget(id: String) {
+    core::clear_history(&id);
+}
+
+// --- Crear y editar ---
+
+#[tauri::command(async)]
+pub fn routine_save(routine: Routine) -> Result<String, String> {
+    core::save(routine)
+}
+
+#[tauri::command(async)]
+pub fn routine_delete(id: String) -> Result<(), String> {
+    core::delete(&id)
+}
+
+/// Lo que se escribió o se importó, ya revisado.
+#[tauri::command]
+pub fn routine_parse(text: String) -> Result<Routine, String> {
+    core::parse(&text)
+}
+
+#[tauri::command]
+pub fn routine_text(routine: Routine) -> String {
+    core::text(&routine)
+}
+
+#[tauri::command(async)]
+pub fn routine_read(path: PathBuf) -> Result<Routine, String> {
+    const LIMIT: u64 = 1 << 20;
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > LIMIT) {
+        return Err("Ese archivo es demasiado grande para ser una rutina.".into());
+    }
+    core::parse(&std::fs::read_to_string(&path).map_err(|e| format!("No pude leer el archivo: {e}"))?)
+}
+
+#[tauri::command(async)]
+pub fn routine_suggest(path: PathBuf) -> Result<Routine, String> {
+    core::suggest(&path)
+}
+
+/// Un cambio en lo que Maestro recuerda de una rutina.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Change {
+    Favorite(bool),
+    /// Marca o desmarca una rama.
+    Star(String),
+    Setup(Setup),
+    /// Guarda una configuración con nombre, o reemplaza la que ya se llamaba así.
+    Keep(Preset),
+    Drop(String),
+}
+
+#[tauri::command(async)]
+pub fn routine_remember(id: String, change: Change) -> Result<core::Memory, String> {
+    core::remember(&id, |m| match change {
+        Change::Favorite(on) => m.favorite = on,
+        Change::Star(name) => match m.stars.iter().position(|s| *s == name) {
+            Some(i) => drop(m.stars.remove(i)),
+            None => m.stars.push(name),
+        },
+        Change::Setup(s) => m.last = s,
+        Change::Keep(p) => {
+            m.presets.retain(|x| x.name != p.name);
+            m.presets.push(p);
+        }
+        Change::Drop(name) => m.presets.retain(|x| x.name != name),
+    })
+}
+
+#[tauri::command(async)]
+pub fn routine_secrets(id: String) -> Vec<String> {
+    core::secrets(&id)
+}
+
+#[tauri::command(async)]
+pub fn routine_secret(id: String, control: String, value: Option<String>) -> Result<(), String> {
+    core::set_secret(&id, &control, value.as_deref())
+}
+
+// --- Versiones ---
+
+fn repo(id: &str) -> Result<PathBuf, String> {
+    core::get(id)?.repo.ok_or_else(|| "Esta rutina no usa un repositorio.".into())
+}
+
+#[tauri::command(async)]
+pub fn routine_versions(id: String, fresh: bool) -> Result<Overview, String> {
+    let path = repo(&id)?;
+    if fresh {
+        core::refresh(&path)?;
+    }
+    core::overview(&path)
+}
+
+#[tauri::command(async)]
+pub fn routine_pulls(id: String) -> Result<Vec<Pull>, String> {
+    core::pulls(&repo(&id)?)
+}
+
+#[tauri::command(async)]
+pub fn routine_changes(id: String, branch: String) -> Result<usize, String> {
+    core::changes(&repo(&id)?, &branch)
+}
+
+/// El número de un Pull Request, si lo escrito es uno.
+#[tauri::command]
+pub fn routine_pull(text: String, repo: Option<String>) -> Result<Option<u64>, String> {
+    core::pull_number(&text, repo.as_deref())
+}
+
+// --- Entornos ---
+
+#[derive(Serialize)]
+pub struct Envs {
+    root: PathBuf,
+    free: Option<u64>,
+    list: Vec<core::Env>,
+}
+
+#[tauri::command(async)]
+pub fn routine_envs() -> Envs {
+    Envs { root: core::envs_root(), free: core::envs_free(), list: core::envs() }
+}
+
+/// Aparte: recorrer decenas de miles de archivos tarda.
+#[tauri::command(async)]
+pub fn routine_env_size(name: String) -> u64 {
+    core::env_size(&name)
+}
+
+#[tauri::command(async)]
+pub fn routine_env_drop(name: String) -> Result<(), String> {
+    core::drop_env(&name)
+}
+
+#[tauri::command(async)]
+pub fn routine_envs_move(path: Option<PathBuf>) -> Result<(), String> {
+    core::set_envs_root(path.as_deref().map(Path::new))
+}
+
+// --- Cerrar la ventana ---
+
+/// Ya se preguntó qué hacer con lo que está en marcha.
+#[derive(Default)]
+pub struct Closing(AtomicBool);
+
+/// Con algo en marcha, pregunta antes de cerrar. Si se insiste, se cierra: el sistema termina los procesos.
+pub fn closing(window: &Window, event: &WindowEvent) {
+    if let WindowEvent::CloseRequested { api, .. } = event
+        && !core::active().is_empty()
+        && !window.state::<Closing>().0.swap(true, Relaxed)
+    {
+        api.prevent_close();
+        let _ = window.emit("closing", ());
+    }
+}
+
+#[tauri::command(async)]
+pub fn routines_quit(window: WebviewWindow, yes: bool) {
+    if yes {
+        core::quit();
+        window.app_handle().exit(0);
+    } else {
+        window.state::<Closing>().0.store(false, Relaxed);
+    }
+}
+
+/// Avisa en la barra de tareas de que algo necesita a la persona.
+#[tauri::command]
+pub fn routine_attention(window: WebviewWindow) {
+    if !window.is_focused().unwrap_or(true) {
+        let _ = window.request_user_attention(Some(UserAttentionType::Informational));
+    }
+}

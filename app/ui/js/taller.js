@@ -1,0 +1,668 @@
+'use strict';
+// Crear y cambiar rutinas sin escribir código.
+
+const WORK = {
+  run: 'Ejecutar un programa o un script',
+  serve: 'Dejar un programa funcionando',
+  copy: 'Copiar un archivo o una carpeta',
+  open: 'Abrir algo',
+};
+const ASKED = {
+  switch: 'Interruptor',
+  choice: 'Lista para elegir',
+  text: 'Texto',
+  file: 'Archivo',
+  folder: 'Carpeta',
+  secret: 'Secreto',
+};
+const newStep = kind => ({
+  label: '',
+  kind,
+  when: [],
+  optional: false,
+  cmd: [],
+  script: '',
+  dir: '',
+  env: {},
+  inputs: [],
+  outputs: [],
+  ready: '',
+  limit: 0,
+  from: '',
+  to: '',
+  target: '',
+});
+const newOption = () => ({
+  id: '',
+  label: '',
+  help: '',
+  kind: 'switch',
+  default: '',
+  options: [],
+  personal: false,
+});
+const blank = () => ({
+  id: '',
+  name: '',
+  about: '',
+  icon: '',
+  repo: null,
+  folder: null,
+  ports: {},
+  controls: [],
+  steps: [newStep('run')],
+  finally: [],
+});
+
+// El programa y sus argumentos en una línea. Solo las comillas dobles juntan palabras: no es una terminal.
+const joinWords = list =>
+  list.map(w => (/[\s"]/.test(w) || !w ? `"${w.replaceAll('"', '""')}"` : w)).join(' ');
+function splitWords(text) {
+  const out = [];
+  let word = null,
+    quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      if (quoted && text[i + 1] === '"') {
+        word += '"';
+        i++;
+      } else quoted = !quoted;
+      word ??= '';
+    } else if (/\s/.test(c) && !quoted) {
+      if (word !== null) out.push(word);
+      word = null;
+    } else word = (word ?? '') + c;
+  }
+  if (word !== null) out.push(word);
+  return out;
+}
+// «Con tu cuaderno» → `con_tu_cuaderno`, para nombrar la opción dentro de los pasos.
+const codeName = text =>
+  plain(text)
+    .replace(/ñ/g, 'n')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 30);
+
+let draft = null, // la rutina que se está escribiendo
+  original = '',
+  lastField = null; // dónde escribir un marcador al pulsarlo
+
+const labeled = (name, input, help) => {
+  const l = el('label', 'field'),
+    s = el('span', '', name);
+  if (help) s.append(el('small', '', help));
+  l.append(s, input);
+  return l;
+};
+function textInput(value, set, { lines, hint, mark } = {}) {
+  const i = el(lines ? 'textarea' : 'input');
+  if (lines) i.rows = lines;
+  i.spellcheck = false;
+  i.autocomplete = 'off';
+  i.value = value;
+  if (hint) i.placeholder = hint;
+  i.oninput = () => set(i.value);
+  if (mark) i.onfocus = () => (lastField = i);
+  return i;
+}
+function options(list, value, set) {
+  const s = el('select');
+  s.append(...Object.entries(list).map(([v, t]) => new Option(t, v)));
+  s.value = value;
+  s.onchange = () => set(s.value);
+  return s;
+}
+function check(label, on, set, help) {
+  const c = { id: '', label, help: help ?? '', kind: 'switch' };
+  return optionField('', c, String(on), v => set(v === 'true'));
+}
+const lines = text => text.split('\n').map(l => l.trim()).filter(Boolean); // prettier-ignore
+const pathInput = (value, set, what, more) => {
+  const box = el('div', 'path'),
+    i = textInput(value, set, more);
+  for (const [name, cmd] of what)
+    box.append(
+      button(name, async () => {
+        const p = await invoke(cmd);
+        if (p) set((i.value = p));
+      }),
+    );
+  box.prepend(i);
+  return box;
+};
+const FILE = ['Archivo', 'pick'],
+  FOLDER = ['Carpeta', 'space_pick'];
+
+// Subir, bajar y quitar, igual para pasos y opciones.
+function mover(list, i) {
+  const box = el('div', 'mover'),
+    go = (to, name, label) => {
+      const b = button(name, () => {
+        const [x] = list.splice(i, 1);
+        if (to !== null) list.splice(to, 0, x);
+        paintDraft();
+      });
+      b.setAttribute('aria-label', label);
+      b.title = label;
+      b.disabled = to !== null && (to < 0 || to >= list.length);
+      return b;
+    };
+  box.append(go(i - 1, '↑', 'Subir'), go(i + 1, '↓', 'Bajar'), go(null, '×', 'Quitar'));
+  return box;
+}
+
+function optionEditor(o, i) {
+  const box = el('div', 'piece'),
+    top = el('div', 'top'),
+    auto = !o.id || o.id === codeName(o.label);
+  const id = textInput(o.id, v => (o.id = v)),
+    name = textInput(
+      o.label,
+      v => {
+        // Los pasos ya la nombran así: si se cambia, se cambia en todos.
+        if (auto) rename(o.id, (id.value = codeName(v)));
+        if (auto) o.id = id.value;
+        o.label = v;
+      },
+      { hint: 'Lo que verás al ejecutar' },
+    );
+  name.setAttribute('aria-label', 'Texto de la opción');
+  top.append(
+    name,
+    options(ASKED, o.kind, v => {
+      o.kind = v;
+      o.default = '';
+      paintDraft();
+    }),
+    mover(draft.controls, i),
+  );
+  box.append(top);
+  if (o.kind === 'switch')
+    box.append(check('Activada de entrada', o.default === 'true', v => (o.default = String(v))));
+  else if (o.kind === 'choice') {
+    const text = o.options
+      .map(x => (x.label && x.label !== x.value ? `${x.value} = ${x.label}` : x.value))
+      .join('\n');
+    const read = v =>
+      (o.options = lines(v).map(l => {
+        const [value, ...label] = l.split('=').map(x => x.trim());
+        return { value, label: label.join('=') || value };
+      }));
+    box.append(
+      labeled(
+        'Qué se puede elegir',
+        textInput(text, read, { lines: 3 }),
+        'Una por línea: valor = lo que se lee',
+      ),
+    );
+  } else if (o.kind !== 'secret')
+    box.append(
+      labeled(
+        'Valor de entrada',
+        textInput(o.default, v => (o.default = v)),
+      ),
+    );
+  const more = el('details');
+  more.append(
+    el('summary', '', 'Más'),
+    labeled(
+      'Explicación',
+      textInput(o.help, v => (o.help = v)),
+    ),
+    labeled('Nombre dentro de los pasos', id, 'Se escribe entre llaves: {nombre}'),
+    check(
+      'Da acceso a datos míos',
+      o.personal,
+      v => (o.personal = v),
+      'Se apaga sola si el código viene de fuera.',
+    ),
+  );
+  box.append(more);
+  return box;
+}
+
+// Cambia `{antes}` por `{ahora}` donde se use la opción.
+function rename(before, now) {
+  if (!before || before === now) return;
+  const swap = x =>
+    typeof x === 'string'
+      ? x.replaceAll(`{${before}}`, `{${now}}`)
+      : Array.isArray(x)
+        ? x.map(swap)
+        : x && typeof x === 'object'
+          ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, swap(v)]))
+          : x;
+  for (const group of ['steps', 'finally'])
+    for (const s of draft[group]) {
+      const { script, ...rest } = s;
+      Object.assign(s, swap(rest), { script });
+      for (const w of s.when) if (w.control === before) w.control = now;
+    }
+}
+
+function stepEditor(s, i, group) {
+  const box = el('div', 'piece'),
+    top = el('div', 'top'),
+    kinds = group === draft.finally ? { run: WORK.run, copy: WORK.copy, open: WORK.open } : WORK,
+    name = textInput(s.label, v => (s.label = v), { hint: 'Nombre del paso' });
+  name.setAttribute('aria-label', `Nombre del paso ${i + 1}`);
+  top.append(
+    el('b', 'n', String(i + 1)),
+    name,
+    options(kinds, s.kind, v => {
+      s.kind = v;
+      paintDraft();
+    }),
+    mover(group, i),
+  );
+  box.append(top);
+  const more = el('details');
+  more.append(el('summary', '', 'Más'));
+  if (s.kind === 'copy') {
+    const from = pathInput(s.from, v => (s.from = v), [FILE, FOLDER], { mark: true });
+    box.append(
+      labeled('Qué se copia', from),
+      labeled(
+        'A dónde',
+        pathInput(s.to, v => (s.to = v), [FOLDER], { mark: true }),
+      ),
+    );
+    box.append(
+      el(
+        'p',
+        'muted',
+        'El original no se toca. Si el destino ya existe, el paso falla en vez de sobrescribirlo.',
+      ),
+    );
+  } else if (s.kind === 'open') {
+    const hint = 'Un enlace, un documento, una carpeta o el nombre de una aplicación';
+    box.append(
+      labeled(
+        'Qué se abre',
+        pathInput(s.target, v => (s.target = v), [FILE, FOLDER], { hint, mark: true }),
+      ),
+    );
+  } else {
+    const write = v => {
+      s.cmd = splitWords(v);
+      const inline = ['powershell', 'pwsh', 'python', 'python3', 'node', 'bash', 'sh'].includes(s.cmd[0]);
+      script.hidden = !inline && !s.script;
+    };
+    const pick = async cmd => {
+      const p = await invoke(cmd);
+      if (p) write((line.value = joinWords([p])));
+    };
+    const line = textInput(joinWords(s.cmd), write, { hint: 'npm run dev', mark: true }),
+      path = el('div', 'path');
+    path.append(
+      line,
+      button('Archivo', () => pick('pick')),
+    );
+    const script = labeled(
+      'O escribe aquí el script',
+      textInput(s.script, v => (s.script = v), { lines: 5 }),
+      'Las opciones llegan como variables de entorno: MAESTRO_NOMBRE',
+    );
+    box.append(labeled('Programa y argumentos', path, 'Usa comillas dobles si algo lleva espacios'), script);
+    write(line.value);
+    if (s.kind === 'serve') {
+      const hint = 'http://localhost:{puerto.web}/';
+      box.append(
+        labeled(
+          'Está listo cuando responde',
+          textInput(s.ready, v => (s.ready = v), { hint, mark: true }),
+        ),
+      );
+    }
+    const env = Object.entries(s.env).map(([k, v]) => `${k}=${v}`);
+    const readEnv = v =>
+      (s.env = Object.fromEntries(
+        lines(v).map(l => [l.split('=')[0].trim(), l.slice(l.indexOf('=') + 1).trim()]),
+      ));
+    more.append(
+      labeled(
+        'Carpeta',
+        textInput(s.dir, v => (s.dir = v), { mark: true }),
+        'Dentro del proyecto. Vacía, su raíz',
+      ),
+      labeled(
+        'Variables de entorno',
+        textInput(env.join('\n'), readEnv, { lines: 2, mark: true }),
+        'Una por línea: NOMBRE=valor',
+      ),
+    );
+    if (s.kind === 'run' && draft.repo !== null)
+      more.append(
+        labeled(
+          'Saltar si no cambian estos archivos',
+          textInput(s.inputs.join('\n'), v => (s.inputs = lines(v)), { lines: 2, hint: 'package-lock.json' }),
+        ),
+        labeled(
+          'Lo que deja preparado',
+          textInput(s.outputs.join('\n'), v => (s.outputs = lines(v)), { lines: 2, hint: 'node_modules' }),
+          'Se conserva para la próxima vez',
+        ),
+      );
+  }
+  // De qué depende: un interruptor o una lista de arriba.
+  const asks = draft.controls.filter(c => c.id && (c.kind === 'switch' || c.kind === 'choice')),
+    list = { '': 'Siempre' };
+  for (const c of asks)
+    if (c.kind === 'switch') {
+      list[`${c.id}=true`] = `Con «${c.label}»`;
+      list[`${c.id}=false`] = `Sin «${c.label}»`;
+    } else for (const x of c.options) list[`${c.id}=${x.value}`] = `Si «${c.label}» es ${x.label}`;
+  if (asks.length) {
+    const conditions = el('div', 'conditions'),
+      now = s.when.map(w => `${w.control}=${w.is}`);
+    [...now, ''].forEach((value, k) => {
+      const free = { ...list };
+      if (k) free[''] = 'y además…';
+      conditions.append(
+        options(free, value, v => {
+          now[k] = v;
+          s.when = now
+            .filter(Boolean)
+            .map(x => ({ control: x.split('=')[0], is: x.slice(x.indexOf('=') + 1) }));
+          paintDraft();
+        }),
+      );
+    });
+    box.append(labeled('Cuándo', conditions));
+  }
+  more.append(check('Seguir aunque falle', s.optional, v => (s.optional = v)));
+  if (s.kind === 'run' || s.kind === 'serve') {
+    const limit = textInput(
+      s.limit ? String(Math.round(s.limit / 60)) : '',
+      v => (s.limit = Math.max(0, Number(v) || 0) * 60),
+    );
+    limit.type = 'number';
+    limit.min = 0;
+    more.append(labeled('Minutos de paciencia', limit, 'Vacío: 30, o 5 para estar listo'));
+  }
+  box.append(more);
+  return box;
+}
+
+function markers() {
+  const box = el('div', 'chips marks'),
+    list = { '{carpeta}': 'Donde está el proyecto', '{datos}': 'Una carpeta desechable de esta ejecución' };
+  for (const p of Object.keys(draft.ports)) list[`{puerto.${p}}`] = `El puerto libre para ${p}`;
+  for (const c of draft.controls) if (c.id && c.kind !== 'switch') list[`{${c.id}}`] = c.label;
+  if (draft.repo !== null) Object.assign(list, { '{rama}': 'La versión elegida', '{commit}': 'Su commit' });
+  Object.assign(list, { '{hoy}': 'La fecha, como 2026-01-31', '{ahora}': 'La fecha y la hora' });
+  for (const [mark, what] of Object.entries(list)) {
+    const b = button(mark, () => {
+      if (!lastField?.isConnected) return;
+      lastField.setRangeText(mark, lastField.selectionStart, lastField.selectionEnd, 'end');
+      lastField.dispatchEvent(new Event('input'));
+      lastField.focus();
+    });
+    b.title = what;
+    b.onpointerdown = e => e.preventDefault(); // sin quitar el foco del campo
+    box.append(b);
+  }
+  return box;
+}
+
+function portEditor() {
+  const text = Object.entries(draft.ports).map(([k, v]) => `${k} = ${v}`);
+  const readPorts = v =>
+    (draft.ports = Object.fromEntries(
+      lines(v)
+        .map(l => l.split('=').map(x => x.trim()))
+        .filter(([k]) => k)
+        .map(([k, p]) => [k, Math.min(65535, Math.max(0, Number(p) || 0))]),
+    ));
+  return labeled(
+    'Puertos',
+    textInput(text.join('\n'), readPorts, { lines: 2, hint: 'web = 5173' }),
+    'Uno por línea. Si está ocupado se usa otro, y en los pasos se escribe {puerto.web}',
+  );
+}
+
+function paintDraft() {
+  const body = $('ru-form'),
+    at = body.scrollTop,
+    who = el('div', 'who');
+  const face = () => who.firstChild.replaceWith(sigil(draft.name || '?', draft.icon));
+  who.append(
+    sigil(draft.name || '?', draft.icon),
+    labeled(
+      'Nombre',
+      textInput(draft.name, v => {
+        draft.name = v;
+        face();
+      }),
+    ),
+    labeled(
+      'Sello',
+      Object.assign(
+        textInput(draft.icon, v => {
+          draft.icon = v;
+          face();
+        }),
+        { maxLength: 4, placeholder: 'Mo' },
+      ),
+    ),
+  );
+  const git = draft.repo !== null,
+    where = options(
+      { carpeta: 'En una carpeta', git: 'En la versión que elija de un proyecto Git' },
+      git ? 'git' : 'carpeta',
+      v => {
+        const path = draft.repo || draft.folder || '';
+        draft.repo = v === 'git' ? path : null;
+        draft.folder = v === 'git' ? null : path;
+        paintDraft();
+      },
+    ),
+    path = pathInput(draft.repo ?? draft.folder ?? '', v => (draft[git ? 'repo' : 'folder'] = v), [FOLDER], {
+      hint: git ? 'La carpeta de tu proyecto' : 'Opcional',
+    });
+  const add = (text, group, make) =>
+    button(
+      text,
+      () => {
+        group.push(make());
+        paintDraft();
+      },
+      'add',
+    );
+  body.replaceChildren(
+    who,
+    labeled(
+      'Para qué sirve',
+      textInput(draft.about, v => (draft.about = v)),
+    ),
+    labeled('Dónde trabaja', where, git ? 'Se prepara una copia aparte: tu carpeta no cambia' : ''),
+    path,
+    el('h3', '', 'Qué se elige antes de ejecutar'),
+    ...draft.controls.map(optionEditor),
+    add('Añadir una opción', draft.controls, newOption),
+    el('h3', '', 'Pasos'),
+    ...draft.steps.map((s, i) => stepEditor(s, i, draft.steps)),
+    add('Añadir un paso', draft.steps, () => newStep('run')),
+    el('h3', '', 'Al terminar, pase lo que pase'),
+    el('p', 'muted', 'También si algo falla o la detienes. Los programas que abrió se cierran solos.'),
+    ...draft.finally.map((s, i) => stepEditor(s, i, draft.finally)),
+    add('Añadir un paso final', draft.finally, () => newStep('run')),
+    el('h3', '', 'Lo que Maestro rellena'),
+    el('p', 'muted', 'Pulsa uno para escribirlo donde tengas el cursor.'),
+    markers(),
+    portEditor(),
+  );
+  body.scrollTop = at;
+}
+
+function editRoutine(r) {
+  const full = s => ({ ...newStep('run'), ...s });
+  draft = { ...blank(), ...r, steps: r.steps.map(full), finally: (r.finally ?? []).map(full) };
+  original = r.id ? JSON.stringify(draft) : '';
+  view('ru-editor');
+  $('ru-etitle').textContent = r.id ? `Editar ${r.name}` : 'Nueva rutina';
+  $('ru-say').textContent = '';
+  asText(false);
+  paintDraft();
+  $('ru-form').scrollTop = 0;
+}
+
+// El mismo contenido escrito, para copiarlo, compartirlo o cambiarlo de golpe.
+async function asText(on) {
+  $('ru-text').hidden = !on;
+  $('ru-form').hidden = on;
+  $('ru-swap').textContent = on ? 'Volver al formulario' : 'Ver como texto';
+  if (on)
+    $('ru-text').value = await invoke('routine_text', {
+      routine: { ...draft, repo: draft.repo || null, folder: draft.folder || null },
+    });
+}
+const written = async () => ({
+  ...(await invoke('routine_parse', { text: $('ru-text').value })),
+  id: draft.id,
+});
+$('ru-swap').onclick = async () => {
+  $('ru-say').textContent = '';
+  if ($('ru-text').hidden) return asText(true).catch(tellForm);
+  try {
+    const { id } = draft;
+    draft = { ...(await written()), id };
+    editRoutine(draft);
+  } catch (e) {
+    tellForm(e);
+  }
+};
+const tellForm = e => ($('ru-say').textContent = String(e));
+$('ru-save').onclick = async () => {
+  try {
+    const r = $('ru-text').hidden
+        ? { ...draft, repo: draft.repo, folder: draft.folder || null }
+        : await written(),
+      id = await invoke('routine_save', { routine: r });
+    versions.delete(id);
+    await readShelf();
+    draft = null;
+    openRoutine(id);
+  } catch (e) {
+    tellForm(e);
+  }
+};
+$('ru-cancel').onclick = async () => {
+  const { id } = draft,
+    changed = id ? JSON.stringify(draft) !== original : draft.name || draft.steps.some(s => s.label);
+  if (
+    changed &&
+    !(await ask('¿Salir sin guardar?', [el('p', '', 'Perderás lo que cambiaste.')], 'Salir sin guardar'))
+  )
+    return;
+  draft = null;
+  id ? openRoutine(id) : VIEWS.rutinas();
+};
+
+// --- Empezar una ---
+
+const STARTS = [
+  {
+    name: 'De un proyecto o un script',
+    about:
+      'Elige una carpeta y Maestro propone los pasos según lo que encuentre. También puedes soltarla aquí.',
+    acts: [
+      ['Carpeta', () => invoke('space_pick').then(p => p && suggestFrom(p))],
+      ['Archivo', () => invoke('pick').then(p => p && suggestFrom(p))],
+    ],
+  },
+  {
+    name: 'Abrir varias cosas a la vez',
+    about: 'Tu espacio para estudiar, trabajar o jugar: aplicaciones, documentos y enlaces de una sola vez.',
+    acts: [
+      [
+        'Empezar',
+        () =>
+          editRoutine({
+            ...blank(),
+            name: 'Ponerme a estudiar',
+            steps: [
+              { ...newStep('open'), label: 'Abrir mis apuntes' },
+              { ...newStep('open'), label: 'Abrir la música', optional: true },
+              { ...newStep('open'), label: 'Abrir el aula virtual' },
+            ],
+          }),
+      ],
+    ],
+  },
+  {
+    name: 'Copia de seguridad',
+    about: 'Copia una carpeta a otro sitio con la fecha en el nombre, sin tocar la original.',
+    acts: [
+      [
+        'Empezar',
+        () =>
+          editRoutine({
+            ...blank(),
+            name: 'Copia de seguridad',
+            controls: [
+              { ...newOption(), id: 'origen', label: 'Qué carpeta', kind: 'folder' },
+              { ...newOption(), id: 'destino', label: 'Dónde guardarla', kind: 'folder' },
+            ],
+            steps: [
+              {
+                ...newStep('copy'),
+                label: 'Copiar la carpeta',
+                from: '{origen}',
+                to: '{destino}/Copia {ahora}',
+              },
+            ],
+          }),
+      ],
+    ],
+  },
+  {
+    name: 'Desde cero',
+    about: 'Un formulario en blanco, o una rutina que te pasaron en un archivo.',
+    acts: [
+      ['En blanco', () => editRoutine(blank())],
+      ['Importar', () => invoke('pick').then(p => p && importRoutine(p))],
+    ],
+  },
+];
+const starters = () =>
+  STARTS.map(s => {
+    const c = el('section'),
+      row = el('div', 'examples');
+    row.append(...s.acts.map(([name, go]) => button(name, () => ($('copies').close(), go()))));
+    c.append(el('h3', '', s.name), el('p', '', s.about), row);
+    return c;
+  });
+
+function newRoutine() {
+  const d = $('copies'),
+    grid = el('div', 'guide'),
+    row = el('div', 'row');
+  grid.append(...starters());
+  row.append(button('Cancelar', () => d.close()));
+  d.replaceChildren(el('h2', '', 'Nueva rutina'), grid, row);
+  d.showModal();
+}
+
+async function suggestFrom(path) {
+  try {
+    const r = await invoke('routine_suggest', { path });
+    if (!r.steps.length) r.steps = [newStep('run')];
+    editRoutine(r);
+    $('ru-say').textContent = 'Es una propuesta: revisa los pasos antes de guardarla.';
+  } catch (e) {
+    problem(e);
+  }
+}
+
+// Lo que llega de fuera se enseña antes de guardarlo: nada se ejecuta al importar.
+async function importRoutine(path) {
+  try {
+    editRoutine(await invoke('routine_read', { path }));
+    $('ru-say').textContent = 'Revisa qué hace cada paso antes de guardarla: se ejecutará con tus permisos.';
+  } catch (e) {
+    problem(e);
+  }
+}

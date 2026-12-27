@@ -1,0 +1,470 @@
+'use strict';
+// Rutinas: la lista, lo que está en marcha y la señal del menú.
+
+const SAID = {
+  preparing: 'Preparando…',
+  asking: 'Necesita tu permiso',
+  running: 'En marcha',
+  ready: 'Lista y funcionando',
+  stopping: 'Deteniendo y recogiendo…',
+  done: 'Terminó bien',
+  failed: 'No se pudo completar',
+  stopped: 'La detuviste',
+  interrupted: 'Maestro se cerró antes de que terminara',
+};
+const isOver = v => ['done', 'failed', 'stopped', 'interrupted'].includes(v.state);
+let shelf = { list: [], history: [] };
+let runs = []; // las que están en marcha
+let beating = 0;
+const again = new Map(); // ejecución que se está deteniendo → con qué volver a empezar
+const unseen = new Set(); // las que fallaron y aún no has mirado
+let launched = {}; // cuándo se ejecutó cada una, para que un doble clic no la lance dos veces
+
+const saved = id => shelf.list.find(s => s.id === id);
+async function readShelf() {
+  shelf = await invoke('routines');
+  // El núcleo no manda los campos vacíos de cada paso.
+  for (const { routine: r } of shelf.list)
+    if (r) for (const g of ['steps', 'finally']) r[g] = r[g].map(s => ({ ...newStep(), ...s }));
+}
+
+// --- Lo que comparten la lista y el detalle ---
+
+// Lo elegido para una opción, con la misma regla que el núcleo.
+function valueOf(c, values) {
+  const v = values[c.id];
+  if (c.kind === 'switch') return v === 'true' || v === 'false' ? v : String(c.default === 'true');
+  if (c.kind !== 'choice') return v ?? c.default;
+  const has = x => c.options.some(o => o.value === x);
+  return has(v) ? v : has(c.default) ? c.default : c.options[0]?.value;
+}
+
+function sourceName(source) {
+  if (!source) return 'Versión principal';
+  if (source.from === 'pull') return `Pull Request ${source.number}`;
+  if (source.from === 'commit') return `Commit ${source.sha.slice(0, 7)}`;
+  return source.name;
+}
+function sourceWhere(source) {
+  if (source?.from === 'remote') return 'publicada';
+  if (source?.from === 'local')
+    return source.dirty ? 'en tu equipo, con lo que no has confirmado' : 'en tu equipo';
+  return '';
+}
+
+// Rama y commit; si se eligió un commit suelto, basta con decirlo una vez.
+function versionTag({ label, sha }) {
+  const short = sha.slice(0, 7);
+  return label === short ? `Commit ${short}` : `${label} · ${short}`;
+}
+
+function lapse(from, to) {
+  if (!to) return ''; // se cortó y no se sabe cuándo
+  const s = Math.max(0, Math.round(to - from));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m} min ${s % 60} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+const clock = () => Date.now() / 1e3;
+
+// Un sello para reconocerla de un vistazo. El tono gira un poco según el nombre, sin salirse del tema.
+function sigil(name, icon) {
+  const words = name.trim().split(/\s+/),
+    first = w => [...(w ?? '')][0] ?? '';
+  const s = el('span', 'sigil', icon || (first(words[0]) + first(words[1])).toUpperCase());
+  let turn = 0;
+  for (const c of name) turn = (turn * 31 + c.codePointAt(0)) % 100;
+  s.style.setProperty('--turn', turn - 50);
+  s.setAttribute('aria-hidden', 'true');
+  return s;
+}
+
+// La opción tal como se elige antes de ejecutar. `set` recibe siempre un texto.
+function optionField(id, c, value, set) {
+  const box = el('label', c.kind === 'switch' ? 'toggle' : 'field'),
+    name = el('span', '', c.label);
+  if (c.help) name.append(el('small', '', c.help));
+  if (c.kind === 'switch') {
+    const i = el('input');
+    i.type = 'checkbox';
+    i.setAttribute('role', 'switch');
+    i.checked = value === 'true';
+    i.onchange = () => set(String(i.checked));
+    box.append(name, i);
+    return box;
+  }
+  if (c.kind === 'choice') {
+    const s = el('select');
+    s.append(...c.options.map(o => new Option(o.label || o.value, o.value)));
+    s.value = value;
+    s.onchange = () => set(s.value);
+    box.append(name, s);
+    return box;
+  }
+  const i = el('input');
+  i.autocomplete = 'off';
+  i.spellcheck = false;
+  box.append(name);
+  if (c.kind === 'secret') {
+    i.type = 'password';
+    i.placeholder = 'Sin guardar';
+    invoke('routine_secrets', { id }).then(
+      l => l.includes(c.id) && (i.placeholder = 'Guardado en tu sistema'),
+    );
+    i.onchange = async () => {
+      try {
+        await invoke('routine_secret', { id, control: c.id, value: i.value || null });
+        i.placeholder = i.value ? 'Guardado en tu sistema' : 'Sin guardar';
+        i.value = '';
+      } catch (e) {
+        problem(e);
+      }
+    };
+    box.append(i);
+    return box;
+  }
+  i.value = value;
+  i.onchange = () => set(i.value);
+  const line = el('div', 'path');
+  line.append(i);
+  if (c.kind !== 'text')
+    line.append(
+      button('Elegir', async () => {
+        const p = await invoke(c.kind === 'folder' ? 'space_pick' : 'pick');
+        if (p) set((i.value = p));
+      }),
+    );
+  box.append(line);
+  return box;
+}
+
+// Cambia lo que se recuerda y lo deja también en la copia de la página.
+async function recall(id, change) {
+  try {
+    const memory = await invoke('routine_remember', { id, change }),
+      s = saved(id);
+    if (s) s.memory = memory;
+    return memory;
+  } catch (e) {
+    problem(e);
+  }
+}
+const keepValue = (id, control, value) => {
+  const { last } = saved(id).memory;
+  return recall(id, { setup: { ...last, values: { ...last.values, [control]: value } } });
+};
+const keepSource = (id, source) => recall(id, { setup: { ...saved(id).memory.last, source } });
+
+function starButton(id, on, after) {
+  const s = button(on ? '★' : '☆', async () => {
+    await recall(id, { favorite: !saved(id).memory.favorite });
+    after();
+  });
+  s.className = 'star';
+  s.setAttribute('aria-pressed', String(on));
+  s.setAttribute('aria-label', 'Favorita: también en el inicio');
+  s.title = 'También en el inicio';
+  return s;
+}
+
+// --- El pulso: lo que está en marcha ---
+
+async function start(id, setup) {
+  if (clock() - (launched[id] ?? 0) < 1.5) return;
+  launched[id] = clock();
+  try {
+    const run = await invoke('routine_start', { id, setup });
+    await beat();
+    return run;
+  } catch (e) {
+    problem(e);
+  }
+}
+const halt = run => invoke('routine_stop', { run }).then(beat);
+function restart(v) {
+  if (isOver(v)) return start(v.routine, v.setup).then(run => run && openRoutine(v.routine, run));
+  again.set(v.id, v.setup);
+  return halt(v.id);
+}
+
+let round = 0;
+async function beat() {
+  clearTimeout(beating);
+  const mine = ++round,
+    now = await invoke('routine_runs');
+  if (mine !== round) return;
+  const gone = runs.filter(r => !now.some(n => n.id === r.id)),
+    asking = now.filter(n => n.state === 'asking' && runs.find(r => r.id === n.id)?.state !== 'asking');
+  const settled = now.some(n => n.state === 'ready' && runs.some(r => r.id === n.id && r.state !== 'ready'));
+  runs = now;
+  if (gone.length) await readShelf();
+  for (const g of gone) {
+    const end = shelf.history.find(h => h.id === g.id);
+    if (again.has(g.id)) {
+      const setup = again.get(g.id);
+      again.delete(g.id);
+      launched[g.routine] = 0;
+      start(g.routine, setup).then(run => run && shown.run === g.id && openRoutine(g.routine, run));
+    } else if (end && end.state !== 'stopped') {
+      invoke('routine_attention');
+      if (end.state === 'failed' && shown.run !== end.id) unseen.add(end.id);
+      if (end.state === 'done') bounce();
+      else if ($('rutinas').hidden && $('rutina').hidden)
+        card(end.name, `${SAID[end.state]}. ${end.problem ?? ''}`);
+    }
+  }
+  if (asking.length || settled) invoke('routine_attention');
+  if (settled) bounce();
+  beacon(gone.some(g => !again.has(g.id)));
+  if (!$('rutinas').hidden) paintLive(gone.length > 0);
+  if (!$('rutina').hidden) paintRun(gone.length > 0);
+  const watching = !$('rutinas').hidden || !$('rutina').hidden;
+  clearTimeout(beating);
+  if (now.length) beating = setTimeout(beat, document.hidden ? 3000 : watching ? 400 : 1500);
+}
+
+// El punto del menú: late mientras algo se prepara y se queda fijo si hay algo en marcha o que mirar.
+function beacon(ended) {
+  const b = $('go-rutinas'),
+    here = !$('rutinas').hidden || !$('rutina').hidden,
+    busy = runs.some(r => r.state !== 'ready');
+  if (runs.length) b.dataset.state = busy ? 'busy' : 'on';
+  else if (ended && !here) b.dataset.state = 'done';
+  else if (b.dataset.state !== 'done' || here) delete b.dataset.state;
+}
+
+// Por qué paso va la bolita.
+function whereIs(v) {
+  const main = v.steps.filter(s => !s.last),
+    end = main.length - 1;
+  if (v.state === 'done' || v.state === 'ready') return end;
+  const at = main.findIndex(s => s.state === 'running' || s.state === 'failed');
+  return at >= 0
+    ? at
+    : Math.max(
+        0,
+        main.findLastIndex(s => s.state !== 'pending'),
+      );
+}
+
+function whatNow(v) {
+  // En una línea cabe el motivo o la explicación entera, y lo que ayuda es el motivo.
+  if (v.state === 'failed') return v.problem?.split('Lo último que dijo: ').pop() ?? SAID.failed;
+  const s = v.steps.find(s => s.state === 'running');
+  return s && v.state !== 'asking' && v.state !== 'stopping' ? s.label : SAID[v.state];
+}
+
+const rows = new Map(); // ejecución → su fila, que se actualiza sin rehacerla
+function liveRow(v) {
+  const row = el('div', 'live'),
+    open = button('', () => openRoutine(v.routine, v.id), 'open'),
+    name = el('b', '', v.name),
+    which = el('span'),
+    beads = el('ol', 'beads'),
+    ball = el('i'),
+    now = el('span', 'now'),
+    acts = el('div', 'acts');
+  const words = el('div');
+  words.append(name, which);
+  open.append(sigil(v.name, v.icon), words);
+  beads.setAttribute('aria-hidden', 'true');
+  beads.append(...v.steps.filter(s => !s.last).map(() => el('li')), ball);
+  now.setAttribute('role', 'status');
+  const middle = el('div', 'middle');
+  middle.append(beads, now);
+  row.append(open, middle, acts);
+  let had = '';
+  row.set = v => {
+    row.dataset.state = v.state;
+    which.textContent = v.version ? versionTag(v.version) : '';
+    v.steps.filter(s => !s.last).forEach((s, i) => (beads.children[i].dataset.mark = s.state));
+    const n = beads.children.length - 1;
+    ball.style.left = `${n > 1 ? (whereIs(v) / (n - 1)) * 100 : 50}%`;
+    const text = whatNow(v);
+    if (now.textContent !== text) now.textContent = text;
+    // Los botones se rehacen solo si cambian, para no quitarles el foco.
+    const key = `${v.state}${v.links.length}`;
+    if (key === had) return;
+    had = key;
+    if (isOver(v)) {
+      // Falló, o se cortó y dejó algo sin recoger: se queda aquí hasta que lo mires.
+      const forget = () => {
+        unseen.delete(v.id);
+        paintLive();
+      };
+      acts.replaceChildren(button('Ver qué pasó', open.onclick, 'solid'));
+      if (!v.can_clean) acts.append(button('Descartar', forget));
+      return;
+    }
+    acts.replaceChildren(...(v.state === 'asking' ? [button('Revisar', open.onclick, 'solid')] : openers(v)));
+    if (v.state !== 'stopping') acts.append(button('Detener', () => halt(v.id)));
+  };
+  return row;
+}
+const openers = v =>
+  v.state === 'ready' || v.state === 'running'
+    ? v.links
+        .map((l, i) =>
+          button(l.label, () => invoke('routine_open', { run: v.id, link: i }).catch(problem), 'solid'),
+        )
+        .slice(-2)
+    : [];
+
+function paintLive(again) {
+  const all = [...runs, ...shelf.history.filter(h => unseen.has(h.id) || h.can_clean)];
+  for (const id of [...rows.keys()])
+    if (!all.some(r => r.id === id)) {
+      rows.get(id).remove();
+      rows.delete(id);
+    }
+  for (const v of all) {
+    if (!rows.has(v.id)) {
+      rows.set(v.id, liveRow(v));
+      again = true;
+    }
+    const row = rows.get(v.id);
+    if (!row.isConnected) $('ru-live').append(row);
+    row.set(v);
+  }
+  $('ru-live').hidden = !all.length;
+  if (again) paintCards();
+}
+
+// --- La lista ---
+
+function lastWords(s) {
+  const now = runs.filter(r => r.routine === s.id).length;
+  if (now) return now > 1 ? `${now} en marcha` : 'En marcha';
+  const v = shelf.history.find(h => h.routine === s.id);
+  if (!v) return 'Sin estrenar';
+  const how = { done: 'Terminó bien', failed: 'Falló', stopped: 'Usada', interrupted: 'Se interrumpió' };
+  return `${how[v.state]} · ${when(v.started)}`;
+}
+
+function routineCard(s) {
+  const c = el('article', 'routine'),
+    r = s.routine;
+  if (!r) {
+    const drop = button('Eliminar', () => removeRoutine(s.id, s.id));
+    c.append(el('h3', '', s.id), el('p', '', s.error), drop);
+    return c;
+  }
+  const top = el('div', 'top'),
+    name = button(r.name, () => openRoutine(s.id), 'name');
+  top.append(sigil(r.name, r.icon), name, starButton(s.id, s.memory.favorite, VIEWS.rutinas));
+  c.append(top);
+  if (r.about) c.append(el('p', 'about', r.about));
+  if (r.repo) {
+    const b = button('', async () => {
+      const source = await chooseVersion(s.id);
+      if (source) keepSource(s.id, source).then(paintCards);
+    });
+    b.className = 'version';
+    b.title = 'Elegir otra versión';
+    b.append(
+      el('b', '', sourceName(s.memory.last.source)),
+      el('span', '', sourceWhere(s.memory.last.source)),
+    );
+    c.append(b);
+  }
+  // Aquí caben los interruptores; lo demás se elige dentro.
+  const quick = r.controls.filter(o => o.kind === 'switch').slice(0, 3);
+  for (const o of quick)
+    c.append(optionField(s.id, o, valueOf(o, s.memory.last.values), v => keepValue(s.id, o.id, v)));
+  const foot = el('div', 'foot'),
+    // Ejecutar otra versión a la vez se hace por dentro, donde se ve qué se está eligiendo.
+    go = runs.some(v => v.routine === s.id)
+      ? button('Ver', () => openRoutine(s.id))
+      : button('Ejecutar', () => start(s.id, saved(s.id).memory.last), 'solid');
+  go.setAttribute('aria-label', `${go.textContent} ${r.name}`);
+  foot.append(el('span', '', lastWords(s)), go);
+  c.append(foot);
+  return c;
+}
+
+function paintCards() {
+  const q = plain($('ru-q').value.trim()),
+    text = s => plain(`${s.routine?.name ?? s.id} ${s.routine?.about ?? ''}`);
+  $('ru-q').hidden = shelf.list.length < 7;
+  const list = shelf.list.filter(s => text(s).includes(q));
+  $('ru-list').replaceChildren(...list.map(routineCard));
+  $('ru-empty').hidden = shelf.list.length > 0;
+  if (!shelf.list.length && !$('ru-empty').firstChild) $('ru-empty').append(...starters());
+}
+
+VIEWS.rutinas = async () => {
+  view('rutinas');
+  const mine = opening;
+  try {
+    await readShelf();
+  } catch (e) {
+    return problem(e);
+  }
+  if (mine !== opening) return;
+  shown = { id: null, run: null };
+  paintLive(true);
+  beat();
+};
+$('go-rutinas').onclick = VIEWS.rutinas;
+$('ru-q').oninput = paintCards;
+$('ru-new').onclick = () => newRoutine();
+$('ru-copies').onclick = () => showCopies();
+
+async function removeRoutine(id, name) {
+  const sure = await ask(
+    `¿Eliminar «${name}»?`,
+    [
+      el(
+        'p',
+        '',
+        'Va a la Papelera. También se borran sus copias de trabajo, que se pueden volver a preparar.',
+      ),
+      el('p', 'muted', 'Tus proyectos y tus archivos no se tocan.'),
+    ],
+    'Eliminar',
+  );
+  if (!sure) return;
+  try {
+    await invoke('routine_delete', { id });
+  } catch (e) {
+    return problem(e);
+  }
+  VIEWS.rutinas();
+}
+
+// Las favoritas también están en Inicio. Pulsarlas ejecuta con lo último que elegiste.
+function routineTile(r) {
+  const b = button('', () => VIEWS.rutina(r.id), 'app');
+  b.title = `Ejecutar ${r.name}`;
+  b.append(sigil(r.name, r.icon), el('span', '', r.name));
+  return b;
+}
+
+// Desde la bandeja, el inicio o la terminal: se ejecuta y se ve cómo va.
+VIEWS.rutina = async id => {
+  await readShelf();
+  const s = saved(id);
+  if (!s?.routine) return problem('Esa rutina ya no existe.');
+  const on = !s.routine.repo && runs.find(r => r.routine === id);
+  const run = on ? on.id : await start(id, s.memory.last);
+  openRoutine(id, run);
+};
+
+// Cerrar la ventana detiene lo que está en marcha, así que antes se pregunta.
+listen('closing', async () => {
+  const names = [...new Set(runs.map(r => r.name))].join(', ');
+  const yes = await ask(
+    'Hay rutinas en marcha',
+    [
+      el('p', '', `Al cerrar Maestro se detiene: ${names}.`),
+      el(
+        'p',
+        'muted',
+        'Se cierran sus programas y se recoge lo que dejaron. Tus otros programas siguen igual.',
+      ),
+    ],
+    'Detener y cerrar',
+  );
+  if (yes) $('win').classList.add('busy');
+  invoke('routines_quit', { yes });
+});

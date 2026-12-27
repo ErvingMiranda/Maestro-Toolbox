@@ -14,6 +14,8 @@ const el = (tag, cls, text) => {
   if (text != null) e.textContent = text;
   return e;
 };
+// Para buscar sin que importen las tildes ni las mayúsculas.
+const plain = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const title = s => s[0].toUpperCase() + s.slice(1);
 const math = (node, tex, displayMode) => katex.render(tex, node, { displayMode, throwOnError: false });
 const bounce = () => {
@@ -68,6 +70,9 @@ const VIEWS = { inicio: () => home() };
 const SECTIONS = {
   start: 'go-start',
   apps: 'go-apps',
+  rutinas: 'go-rutinas',
+  rutina: 'go-rutinas',
+  'ru-editor': 'go-rutinas',
   equipo: 'go-equipo',
   espacio: 'go-espacio',
   academia: 'go-academia',
