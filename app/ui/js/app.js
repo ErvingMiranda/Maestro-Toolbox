@@ -164,7 +164,7 @@ listen('tauri://drag-leave', () => $('win').classList.remove('over'));
 listen('tauri://drag-drop', e => {
   $('win').classList.remove('over');
   const [path] = e.payload.paths;
-  if (!path) return;
+  if (!path || !$('ru-editor').hidden) return; // no quita de delante lo que estás escribiendo
   const making = !$('rutinas').hidden;
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
   making ? suggestFrom(path) : open(path);
@@ -202,7 +202,7 @@ refresh().then(async () => {
 // Se volvió a llamar a Maestro con la ventana ya abierta.
 listen('again', ({ payload }) => {
   if (payload) return jump(payload);
-  if (!$('reader').hidden) return; // no quita un documento de delante
+  if (!$('reader').hidden || !$('ru-editor').hidden) return; // no quita de delante un documento ni lo que escribes
   home();
   $('q').select();
 });

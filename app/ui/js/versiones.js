@@ -56,9 +56,11 @@ async function chooseVersion(id) {
       const on = saved(id).memory.stars.includes(star),
         s = button(on ? '★' : '☆', async () => {
           await recall(id, { star });
-          paintList();
+          await paintList();
+          [...list.querySelectorAll('.star')].find(x => x.dataset.id === star)?.focus();
         });
       s.className = 'star';
+      s.dataset.id = star;
       s.setAttribute('aria-pressed', String(on));
       s.setAttribute('aria-label', `Rama favorita: ${star}`);
       line.append(s);
@@ -85,7 +87,7 @@ async function chooseVersion(id) {
       const number = await invoke('routine_pull', { text, repo: info?.slug ?? null }).catch(e => String(e));
       if (mine !== typed) return;
       if (typeof number === 'string') out.push(el('p', 'notice', number));
-      else if (number && !pulls?.some(p => p.number === number))
+      else if (number && !(Array.isArray(pulls) && pulls.some(p => p.number === number)))
         out.push(versionRow(`Pull Request ${number}`, [], 'Se busca al ejecutar', { from: 'pull', number }));
       if (/^[0-9a-f]{7,40}$/i.test(text))
         out.push(
@@ -209,7 +211,15 @@ async function chooseVersion(id) {
 async function showCopies() {
   const d = $('copies'),
     body = el('div', 'copies'),
-    head = el('p', 'muted');
+    head = el('p', 'muted'),
+    wrong = el('p', 'notice');
+  wrong.setAttribute('role', 'alert');
+  // Dentro del diálogo: por debajo no se vería.
+  const say = e => {
+    wrong.textContent = e ? String(e) : '';
+    wrong.hidden = !e;
+  };
+  say();
   const paintCopies = async () => {
     const e = await invoke('routine_envs');
     head.textContent = `Están en ${e.root}. Quedan ${size(e.free)} libres en ese disco.`;
@@ -222,7 +232,8 @@ async function showCopies() {
           bytes = el('span', 'muted busy', 'midiendo'),
           drop = button('Borrar', async () => {
             drop.disabled = true;
-            await invoke('routine_env_drop', { name: x.name }).catch(problem);
+            drop.textContent = 'Borrando…';
+            await invoke('routine_env_drop', { name: x.name }).then(() => say(), say);
             paintCopies();
           });
         invoke('routine_env_size', { name: x.name }).then(n => {
@@ -240,12 +251,16 @@ async function showCopies() {
     );
   };
   const move = async path => {
-    try {
-      await invoke('routine_envs_move', { path });
-    } catch (e) {
-      d.close();
-      return problem(e);
-    }
+    const sure = await ask(
+      '¿Cambiar de carpeta?',
+      [
+        el('p', '', 'Las copias de ahora se borran y se preparan otra vez en la nueva cuando hagan falta.'),
+        el('p', 'muted', 'Tus proyectos no se tocan.'),
+      ],
+      'Cambiar de carpeta',
+    );
+    if (!sure) return;
+    await invoke('routine_envs_move', { path }).then(() => say(), say);
     paintCopies();
   };
   const row = el('div', 'row');
@@ -268,6 +283,7 @@ async function showCopies() {
       'Cada versión de un proyecto se ejecuta en una copia de Maestro. Guarda las dos últimas de cada rutina para no instalar todo otra vez; las demás se borran solas.',
     ),
     head,
+    wrong,
     body,
     row,
   );

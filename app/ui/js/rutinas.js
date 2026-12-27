@@ -106,21 +106,28 @@ function optionField(id, c, value, set) {
   i.spellcheck = false;
   box.append(name);
   if (c.kind === 'secret') {
-    i.type = 'password';
-    i.placeholder = 'Sin guardar';
-    invoke('routine_secrets', { id }).then(
-      l => l.includes(c.id) && (i.placeholder = 'Guardado en tu sistema'),
-    );
-    i.onchange = async () => {
+    const line = el('div', 'path'),
+      drop = button('Quitar', () => keep(null)),
+      show = has => {
+        i.placeholder = has ? 'Guardado en tu sistema' : 'Sin guardar';
+        drop.hidden = !has;
+      };
+    const keep = async value => {
       try {
-        await invoke('routine_secret', { id, control: c.id, value: i.value || null });
-        i.placeholder = i.value ? 'Guardado en tu sistema' : 'Sin guardar';
+        await invoke('routine_secret', { id, control: c.id, value });
         i.value = '';
+        show(value);
       } catch (e) {
         problem(e);
       }
     };
-    box.append(i);
+    i.type = 'password';
+    show(false);
+    invoke('routine_secrets', { id }).then(l => show(l.includes(c.id)));
+    i.onchange = () => i.value && keep(i.value);
+    drop.setAttribute('aria-label', `Quitar el secreto guardado: ${c.label}`);
+    line.append(i, drop);
+    box.append(line);
     return box;
   }
   i.value = value;
@@ -158,9 +165,11 @@ const keepSource = (id, source) => recall(id, { setup: { ...saved(id).memory.las
 function starButton(id, on, after) {
   const s = button(on ? '★' : '☆', async () => {
     await recall(id, { favorite: !saved(id).memory.favorite });
-    after();
+    await after();
+    [...document.querySelectorAll('.star')].find(x => x.dataset.id === id && x.offsetParent)?.focus();
   });
   s.className = 'star';
+  s.dataset.id = id;
   s.setAttribute('aria-pressed', String(on));
   s.setAttribute('aria-label', 'Favorita: también en el inicio');
   s.title = 'También en el inicio';
@@ -204,10 +213,13 @@ async function beat() {
       const setup = again.get(g.id);
       again.delete(g.id);
       launched[g.routine] = 0;
-      start(g.routine, setup).then(run => run && shown.run === g.id && openRoutine(g.routine, run));
+      start(g.routine, setup).then(
+        // Solo si la sigues mirando: si te fuiste a otra pantalla, no te trae de vuelta.
+        run => run && shown.run === g.id && !$('rutina').hidden && openRoutine(g.routine, run),
+      );
     } else if (end && end.state !== 'stopped') {
       invoke('routine_attention');
-      if (end.state === 'failed' && shown.run !== end.id) unseen.add(end.id);
+      if (end.state === 'failed' && ($('rutina').hidden || shown.run !== end.id)) unseen.add(end.id);
       if (end.state === 'done') bounce();
       else if ($('rutinas').hidden && $('rutina').hidden)
         card(end.name, `${SAID[end.state]}. ${end.problem ?? ''}`);
@@ -220,7 +232,7 @@ async function beat() {
   if (!$('rutina').hidden) paintRun(gone.length > 0);
   const watching = !$('rutinas').hidden || !$('rutina').hidden;
   clearTimeout(beating);
-  if (now.length) beating = setTimeout(beat, document.hidden ? 3000 : watching ? 400 : 1500);
+  if (runs.length) beating = setTimeout(beat, document.hidden ? 3000 : watching ? 400 : 1500);
 }
 
 // El punto del menú: late mientras algo se prepara y se queda fijo si hay algo en marcha o que mirar.
@@ -250,6 +262,7 @@ function whereIs(v) {
 function whatNow(v) {
   // En una línea cabe el motivo o la explicación entera, y lo que ayuda es el motivo.
   if (v.state === 'failed') return v.problem?.split('Lo último que dijo: ').pop() ?? SAID.failed;
+  if (v.can_clean && isOver(v)) return 'Quedó algo por recoger';
   const s = v.steps.find(s => s.state === 'running');
   return s && v.state !== 'asking' && v.state !== 'stopping' ? s.label : SAID[v.state];
 }
@@ -288,18 +301,46 @@ function liveRow(v) {
     had = key;
     if (isOver(v)) {
       // Falló, o se cortó y dejó algo sin recoger: se queda aquí hasta que lo mires.
-      const forget = () => {
+      const drop = async () => {
+        if (v.can_clean && !(await discard(v))) return;
         unseen.delete(v.id);
         paintLive();
       };
-      acts.replaceChildren(button('Ver qué pasó', open.onclick, 'solid'));
-      if (!v.can_clean) acts.append(button('Descartar', forget));
+      acts.replaceChildren(button('Ver qué pasó', open.onclick, 'solid'), button('Descartar', drop));
       return;
     }
     acts.replaceChildren(...(v.state === 'asking' ? [button('Revisar', open.onclick, 'solid')] : openers(v)));
     if (v.state !== 'stopping') acts.append(button('Detener', () => halt(v.id)));
   };
   return row;
+}
+// Dar por perdido lo que dejó una ejecución. Dice si se hizo.
+async function discard(v) {
+  const sure = await ask(
+    '¿Descartar lo que quedó?',
+    [
+      el(
+        'p',
+        '',
+        'Maestro borra la carpeta desechable de esta ejecución y la olvida, sin dar sus pasos finales.',
+      ),
+      el(
+        'p',
+        'muted',
+        'Lo que dejara en otro sitio, como un contenedor, sigue ahí y tendrías que quitarlo tú.',
+      ),
+    ],
+    'Descartar',
+  );
+  if (!sure) return false;
+  try {
+    await invoke('routine_discard', { run: v.id });
+  } catch (e) {
+    problem(e);
+    return false;
+  }
+  await readShelf();
+  return true;
 }
 const openers = v =>
   v.state === 'ready' || v.state === 'running'
@@ -383,9 +424,10 @@ function routineCard(s) {
 }
 
 function paintCards() {
+  $('ru-q').hidden = shelf.list.length < 7;
+  if ($('ru-q').hidden) $('ru-q').value = ''; // un filtro que no se ve escondería rutinas
   const q = plain($('ru-q').value.trim()),
     text = s => plain(`${s.routine?.name ?? s.id} ${s.routine?.about ?? ''}`);
-  $('ru-q').hidden = shelf.list.length < 7;
   const list = shelf.list.filter(s => text(s).includes(q));
   $('ru-list').replaceChildren(...list.map(routineCard));
   $('ru-empty').hidden = shelf.list.length > 0;
@@ -393,6 +435,7 @@ function paintCards() {
 }
 
 VIEWS.rutinas = async () => {
+  if (draft) return view('ru-editor'); // sigue donde la dejaste
   view('rutinas');
   const mine = opening;
   try {
@@ -417,7 +460,7 @@ async function removeRoutine(id, name) {
       el(
         'p',
         '',
-        'Va a la Papelera. También se borran sus copias de trabajo, que se pueden volver a preparar.',
+        'La rutina va a la Papelera. Lo que Maestro guardaba de ella se borra del todo: configuraciones, secretos, historial y copias de trabajo.',
       ),
       el('p', 'muted', 'Tus proyectos y tus archivos no se tocan.'),
     ],
@@ -446,8 +489,10 @@ VIEWS.rutina = async id => {
   const s = saved(id);
   if (!s?.routine) return problem('Esa rutina ya no existe.');
   const on = !s.routine.repo && runs.find(r => r.routine === id);
-  const run = on ? on.id : await start(id, s.memory.last);
-  openRoutine(id, run);
+  // Primero la pantalla: cambiar de una a otra borraría el aviso si no se puede ejecutar.
+  openRoutine(id, on?.id);
+  const run = on ? null : await start(id, s.memory.last);
+  if (run) openRoutine(id, run);
 };
 
 // Cerrar la ventana detiene lo que está en marcha, así que antes se pregunta.

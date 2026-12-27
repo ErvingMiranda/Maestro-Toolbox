@@ -97,20 +97,29 @@ function view(id) {
   if (id !== 'reader') current = null;
 }
 
+let settle = null; // a quien espera la pregunta abierta
 function ask(title, body, yes, agree) {
   const d = $('ask'),
     ok = $('ask-yes');
+  settle?.(false); // si llega otra encima, aceptar la nueva no puede aceptar la anterior
   $('ask-title').textContent = title;
   $('ask-body').replaceChildren(...body);
   ok.textContent = yes;
   ok.disabled = !!agree;
   if (agree) agree.onchange = () => (ok.disabled = !agree.checked);
   d.returnValue = '';
-  d.showModal();
-  return new Promise(done =>
-    d.addEventListener('close', () => done(d.returnValue === 'yes'), { once: true }),
-  );
+  if (!d.open) d.showModal();
+  return new Promise(done => {
+    settle = done;
+    d.onclose = () => {
+      if (d.open) return; // el aviso de cierre de la anterior, que llega tarde
+      settle = null;
+      done(d.returnValue === 'yes');
+    };
+  });
 }
+// No envía el formulario: así Enter en un campo acepta, y se puede cancelar con el campo vacío.
+$('ask-no').onclick = () => $('ask').close('no');
 
 const DAY = 864e5;
 function when(ts) {

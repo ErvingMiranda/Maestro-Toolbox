@@ -25,7 +25,11 @@ async function openRoutine(id, run) {
   } catch (e) {
     versions.set(id, { error: String(e), branches: [] });
   }
-  if (mine === opening) paintSetup();
+  // Solo la versión: rehacerlo todo borraría lo que estuvieras escribiendo en una opción.
+  if (mine === opening)
+    $('ru-side')
+      .querySelector('.which')
+      ?.replaceWith(versionBox(saved(id)));
 }
 
 // --- Lo que se elige ---
@@ -183,6 +187,8 @@ $('ru-go').onclick = async () => {
 
 const KINDS = { serve: 'Se queda funcionando', copy: 'Copia', open: 'Abre' };
 const MARKS = {
+  plan: 'se hará',
+  off: 'no hará falta',
   pending: 'por hacer',
   running: 'en curso',
   ready: 'funcionando',
@@ -233,7 +239,7 @@ function thread(steps, inside) {
       x.li.dataset.mark = mark;
       if (x.note.textContent !== note) x.note.textContent = note;
       x.time.textContent = time;
-      x.b.setAttribute('aria-label', `${x.name.textContent}: ${MARKS[mark] ?? 'no hará falta'}`);
+      x.b.setAttribute('aria-label', `${x.name.textContent}: ${MARKS[mark]}`);
     },
     move(i) {
       if (i === at) return;
@@ -309,6 +315,7 @@ function runStage(v) {
   };
   box.append(head, which, more, t);
   let had = '';
+  const marks = [];
   const set = v => {
     box.dataset.state = v.state;
     const now = isOver(v) ? v.ended : clock();
@@ -317,7 +324,10 @@ function runStage(v) {
     v.steps.forEach((s, i) => {
       const spent = s.started ? lapse(s.started, s.ended ?? now) : '';
       t.set(i, s.state, s.detail || (s.last && s.state === 'pending' ? 'Siempre, al terminar' : ''), spent);
-      if (logs.get(i)?.isConnected && (s.state === 'running' || s.state === 'ready')) readLog(i);
+      // Una vez más al cambiar de estado: lo último que dijo suele ser lo que importa.
+      const going = s.state === 'running' || s.state === 'ready' || s.state !== marks[i];
+      if (logs.get(i)?.isConnected && going) readLog(i);
+      marks[i] = s.state;
     });
     t.move(whereIs(v));
     const key = JSON.stringify([v.state, v.version, v.notes, v.problem, v.question, v.links, v.can_clean]);
@@ -357,7 +367,7 @@ function details(v) {
     box.append(el('b', '', 'Este código viene de fuera del proyecto'), el('p', '', v.question));
     if (v.version?.touched.length)
       box.append(
-        el('p', '', 'Cambia archivos que deciden qué se ejecuta:'),
+        el('p', '', 'De los archivos que deciden qué se ejecuta, cambia:'),
         el('pre', '', v.version.touched.join('\n')),
       );
     const row = el('div', 'row');
@@ -386,14 +396,23 @@ function actions(v) {
         restart({ ...v, setup: { ...v.setup, source: { from: 'commit', sha: v.version.sha } } }),
       ),
     );
-  if (v.can_clean)
+  if (v.can_clean) {
+    const clean = button('Recoger lo que quedó', async () => {
+      clean.disabled = true;
+      clean.textContent = 'Recogiendo…';
+      const wrong = await invoke('routine_clean', { run: v.id }).then(() => null, String);
+      clean.disabled = false;
+      clean.textContent = 'Recoger lo que quedó';
+      await readShelf();
+      paintRun(true);
+      // Si falló un paso final, ya queda dicho en la propia ejecución.
+      if (wrong && !shelf.history.find(h => h.id === v.id)?.notes.includes(wrong)) problem(wrong);
+    });
     out.push(
-      button('Recoger lo que quedó', async () => {
-        await invoke('routine_clean', { run: v.id }).catch(problem);
-        await readShelf();
-        paintRun(true);
-      }),
+      clean,
+      button('Descartar', async () => (await discard(v)) && paintRun(true)),
     );
+  }
   return out;
 }
 
@@ -459,6 +478,8 @@ function paintRun(whole) {
     el('h3', '', 'Anteriores'),
     list,
     button('Olvidar el historial', async () => {
+      const what = el('p', '', 'Se borran sus registros. Lo que quede por recoger se conserva.');
+      if (!(await ask('¿Olvidar el historial?', [what], 'Olvidar'))) return;
       await invoke('routine_forget', { id: s.id });
       await readShelf();
       paintRun(true);

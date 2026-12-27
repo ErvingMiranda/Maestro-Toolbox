@@ -86,7 +86,8 @@ const codeName = text =>
     .slice(0, 30);
 
 let draft = null, // la rutina que se está escribiendo
-  original = '',
+  original = '', // cómo estaba al empezar, como formulario y como texto
+  written = '',
   lastField = null; // dónde escribir un marcador al pulsarlo
 
 const labeled = (name, input, help) => {
@@ -142,7 +143,10 @@ function mover(list, i) {
       const b = button(name, () => {
         const [x] = list.splice(i, 1);
         if (to !== null) list.splice(to, 0, x);
-        paintDraft();
+        else if (list === draft.controls)
+          // Lo que dependía de ella se queda sin condición.
+          for (const s of [...draft.steps, ...draft.finally]) s.when = s.when.filter(w => w.control !== x.id);
+        paintDraft(to === null ? 0 : to - i);
       });
       b.setAttribute('aria-label', label);
       b.title = label;
@@ -153,31 +157,37 @@ function mover(list, i) {
   return box;
 }
 
+// Los que ya rellena Maestro: una opción no puede llamarse igual.
+const TAKEN = ['carpeta', 'datos', 'ejecucion', 'rama', 'commit', 'hoy', 'ahora'];
+function freeName(name, o) {
+  const used = id => TAKEN.includes(id) || draft.controls.some(c => c !== o && c.id === id);
+  let id = name || 'opcion';
+  for (let n = 2; used(id); n++) id = `${name || 'opcion'}_${n}`;
+  return id;
+}
+
 function optionEditor(o, i) {
   const box = el('div', 'piece'),
     top = el('div', 'top'),
     auto = !o.id || o.id === codeName(o.label);
-  const id = textInput(o.id, v => (o.id = v)),
-    name = textInput(
-      o.label,
-      v => {
-        // Los pasos ya la nombran así: si se cambia, se cambia en todos.
-        if (auto) rename(o.id, (id.value = codeName(v)));
-        if (auto) o.id = id.value;
-        o.label = v;
-      },
-      { hint: 'Lo que verás al ejecutar' },
-    );
+  // Al terminar de escribir, no con cada letra: a medio camino puede llamarse como otra.
+  const call = id => {
+    rename(o.id, id);
+    o.id = id;
+    repaint();
+  };
+  const id = textInput(o.id, () => {}),
+    name = textInput(o.label, v => (o.label = v), { hint: 'Lo que verás al ejecutar' });
+  id.onchange = () => id.value.trim() && call(id.value.trim());
+  name.onchange = () => (auto ? call(freeName(codeName(o.label), o)) : repaint());
   name.setAttribute('aria-label', 'Texto de la opción');
-  top.append(
-    name,
-    options(ASKED, o.kind, v => {
-      o.kind = v;
-      o.default = '';
-      paintDraft();
-    }),
-    mover(draft.controls, i),
-  );
+  const kind = options(ASKED, o.kind, v => {
+    o.kind = v;
+    o.default = '';
+    paintDraft();
+  });
+  kind.setAttribute('aria-label', 'Tipo de opción');
+  top.append(name, kind, mover(draft.controls, i));
   box.append(top);
   if (o.kind === 'switch')
     box.append(check('Activada de entrada', o.default === 'true', v => (o.default = String(v))));
@@ -190,14 +200,18 @@ function optionEditor(o, i) {
         const [value, ...label] = l.split('=').map(x => x.trim());
         return { value, label: label.join('=') || value };
       }));
+    const choices = textInput(text, read, { lines: 3 });
+    choices.onchange = repaint;
+    box.append(labeled('Qué se puede elegir', choices, 'Una por línea: valor = lo que se lee'));
+  } else if (o.kind === 'secret')
     box.append(
-      labeled(
-        'Qué se puede elegir',
-        textInput(text, read, { lines: 3 }),
-        'Una por línea: valor = lo que se lee',
+      el(
+        'p',
+        'muted',
+        `Se guarda en el almacén de contraseñas de tu sistema. Solo llega a donde escribas {${o.id || 'nombre'}}, por ejemplo en una variable de entorno: CLAVE={${o.id || 'nombre'}}`,
       ),
     );
-  } else if (o.kind !== 'secret')
+  else
     box.append(
       labeled(
         'Valor de entrada',
@@ -248,15 +262,12 @@ function stepEditor(s, i, group) {
     kinds = group === draft.finally ? { run: WORK.run, copy: WORK.copy, open: WORK.open } : WORK,
     name = textInput(s.label, v => (s.label = v), { hint: 'Nombre del paso' });
   name.setAttribute('aria-label', `Nombre del paso ${i + 1}`);
-  top.append(
-    el('b', 'n', String(i + 1)),
-    name,
-    options(kinds, s.kind, v => {
-      s.kind = v;
-      paintDraft();
-    }),
-    mover(group, i),
-  );
+  const kind = options(kinds, s.kind, v => {
+    s.kind = v;
+    paintDraft();
+  });
+  kind.setAttribute('aria-label', `Qué hace el paso ${i + 1}`);
+  top.append(el('b', 'n', String(i + 1)), name, kind, mover(group, i));
   box.append(top);
   const more = el('details');
   more.append(el('summary', '', 'Más'));
@@ -285,16 +296,21 @@ function stepEditor(s, i, group) {
       ),
     );
   } else {
+    const inline = () => {
+      const can = ['powershell', 'pwsh', 'python', 'python3', 'node', 'bash', 'sh'].includes(s.cmd[0]);
+      script.hidden = !can && !s.script;
+    };
     const write = v => {
       s.cmd = splitWords(v);
-      const inline = ['powershell', 'pwsh', 'python', 'python3', 'node', 'bash', 'sh'].includes(s.cmd[0]);
-      script.hidden = !inline && !s.script;
+      inline();
     };
     const pick = async cmd => {
       const p = await invoke(cmd);
       if (p) write((line.value = joinWords([p])));
     };
-    const line = textInput(joinWords(s.cmd), write, { hint: 'npm run dev', mark: true }),
+    // Un argumento de varias líneas no cabe en un campo de una: se perdería al tocarlo.
+    const tall = s.cmd.some(w => w.includes('\n')) ? 4 : 0,
+      line = textInput(joinWords(s.cmd), write, { hint: 'npm run dev', mark: true, lines: tall }),
       path = el('div', 'path');
     path.append(
       line,
@@ -303,10 +319,10 @@ function stepEditor(s, i, group) {
     const script = labeled(
       'O escribe aquí el script',
       textInput(s.script, v => (s.script = v), { lines: 5 }),
-      'Las opciones llegan como variables de entorno: MAESTRO_NOMBRE',
+      'Las opciones llegan como variables de entorno: MAESTRO_NOMBRE. Los secretos, no.',
     );
     box.append(labeled('Programa y argumentos', path, 'Usa comillas dobles si algo lleva espacios'), script);
-    write(line.value);
+    inline();
     if (s.kind === 'serve') {
       const hint = 'http://localhost:{puerto.web}/';
       box.append(
@@ -360,15 +376,16 @@ function stepEditor(s, i, group) {
     [...now, ''].forEach((value, k) => {
       const free = { ...list };
       if (k) free[''] = 'y además…';
-      conditions.append(
-        options(free, value, v => {
-          now[k] = v;
-          s.when = now
-            .filter(Boolean)
-            .map(x => ({ control: x.split('=')[0], is: x.slice(x.indexOf('=') + 1) }));
-          paintDraft();
-        }),
-      );
+      free[value] ??= `${value}, que ya no existe`;
+      const pick = options(free, value, v => {
+        now[k] = v;
+        s.when = now
+          .filter(Boolean)
+          .map(x => ({ control: x.split('=')[0], is: x.slice(x.indexOf('=') + 1) }));
+        paintDraft();
+      });
+      if (k) pick.setAttribute('aria-label', 'Otra condición');
+      conditions.append(pick);
     });
     box.append(labeled('Cuándo', conditions));
   }
@@ -380,7 +397,8 @@ function stepEditor(s, i, group) {
     );
     limit.type = 'number';
     limit.min = 0;
-    more.append(labeled('Minutos de paciencia', limit, 'Vacío: 30, o 5 para estar listo'));
+    const usual = group === draft.finally ? '1' : s.kind === 'serve' ? '5 para estar listo' : '30';
+    more.append(labeled('Minutos de paciencia', limit, `Vacío: ${usual}`));
   }
   box.append(more);
   return box;
@@ -416,16 +434,50 @@ function portEditor() {
         .filter(([k]) => k)
         .map(([k, p]) => [k, Math.min(65535, Math.max(0, Number(p) || 0))]),
     ));
+  const ports = textInput(text.join('\n'), readPorts, { lines: 2, hint: 'web = 5173' });
+  ports.onchange = repaint;
   return labeled(
     'Puertos',
-    textInput(text.join('\n'), readPorts, { lines: 2, hint: 'web = 5173' }),
+    ports,
     'Uno por línea. Si está ocupado se usa otro, y en los pasos se escribe {puerto.web}',
   );
 }
 
-function paintDraft() {
+// Al salir de un campo, primero tiene que llegar el foco adonde va. Y con el ratón apretado, repintar se comería
+// la pulsación: se espera a que suelte.
+let pressed = false;
+addEventListener('pointerdown', () => (pressed = true), true);
+for (const end of ['pointerup', 'pointercancel']) addEventListener(end, () => (pressed = false), true);
+function repaint() {
+  if (pressed) addEventListener('pointerup', () => setTimeout(paintDraft), { once: true, capture: true });
+  else setTimeout(paintDraft);
+}
+
+// Qué campo tiene el foco, contado dentro de su pieza, para devolvérselo al rehacer el formulario.
+const pieces = () => [...$('ru-form').querySelectorAll('.piece')];
+function focused() {
+  const a = document.activeElement;
+  if (!$('ru-form').contains(a)) return null;
+  const home = a.closest('.piece'),
+    same = [...(home ?? $('ru-form')).querySelectorAll(a.tagName)].filter(x => x.closest('.piece') === home);
+  return { piece: pieces().indexOf(home), tag: a.tagName, n: same.indexOf(a), open: !!a.closest('details') };
+}
+function refocus(at, jump) {
+  if (!at) return;
+  const all = pieces(),
+    home = at.piece < 0 ? null : all[Math.min(at.piece + jump, all.length - 1)],
+    same = [...(home ?? $('ru-form')).querySelectorAll(at.tag)].filter(x => x.closest('.piece') === home),
+    x = same[at.n];
+  if (x && at.open) x.closest('details')?.setAttribute('open', '');
+  (x && !x.disabled ? x : home?.querySelector('input'))?.focus({ preventScroll: true });
+}
+
+// `jump` es cuántos sitios se movió la pieza que tenía el foco.
+function paintDraft(jump = 0) {
+  if (!draft) return;
   const body = $('ru-form'),
     at = body.scrollTop,
+    focus = focused(),
     who = el('div', 'who');
   const face = () => who.firstChild.replaceWith(sigil(draft.name || '?', draft.icon));
   who.append(
@@ -462,12 +514,17 @@ function paintDraft() {
     path = pathInput(draft.repo ?? draft.folder ?? '', v => (draft[git ? 'repo' : 'folder'] = v), [FOLDER], {
       hint: git ? 'La carpeta de tu proyecto' : 'Opcional',
     });
+  path.firstChild.setAttribute('aria-label', git ? 'Carpeta del proyecto' : 'Carpeta');
   const add = (text, group, make) =>
     button(
       text,
       () => {
         group.push(make());
         paintDraft();
+        // Directo a escribir en la nueva, que es la última de su grupo.
+        const groups = [draft.controls, draft.steps, draft.finally],
+          upTo = groups.slice(0, groups.indexOf(group) + 1);
+        pieces()[upTo.flat().length - 1].querySelector('input').focus();
       },
       'add',
     );
@@ -495,15 +552,38 @@ function paintDraft() {
     portEditor(),
   );
   body.scrollTop = at;
+  refocus(focus, jump);
 }
 
-function editRoutine(r) {
+const whole = r => {
   const full = s => ({ ...newStep('run'), ...s });
-  draft = { ...blank(), ...r, steps: r.steps.map(full), finally: (r.finally ?? []).map(full) };
-  original = r.id ? JSON.stringify(draft) : '';
+  return { ...blank(), ...r, steps: r.steps.map(full), finally: (r.finally ?? []).map(full) };
+};
+const changed = () =>
+  JSON.stringify(draft) !== original || (!$('ru-text').hidden && $('ru-text').value !== written);
+const giveUp = () =>
+  !draft ||
+  !changed() ||
+  ask(
+    '¿Salir sin guardar?',
+    [
+      el(
+        'p',
+        '',
+        `Perderás lo que cambiaste en ${draft.name.trim() ? `«${draft.name.trim()}»` : 'la rutina nueva'}.`,
+      ),
+    ],
+    'Salir sin guardar',
+  );
+
+async function editRoutine(r, note = '') {
+  // Quizá dejaste otra a medias para mirar algo.
+  if (!(await giveUp())) return view('ru-editor');
+  draft = whole(r);
+  original = JSON.stringify(draft);
   view('ru-editor');
   $('ru-etitle').textContent = r.id ? `Editar ${r.name}` : 'Nueva rutina';
-  $('ru-say').textContent = '';
+  $('ru-say').textContent = note;
   asText(false);
   paintDraft();
   $('ru-form').scrollTop = 0;
@@ -511,36 +591,36 @@ function editRoutine(r) {
 
 // El mismo contenido escrito, para copiarlo, compartirlo o cambiarlo de golpe.
 async function asText(on) {
+  if (on) {
+    const routine = { ...draft, folder: draft.folder || null };
+    $('ru-text').value = written = await invoke('routine_text', { routine });
+  }
   $('ru-text').hidden = !on;
   $('ru-form').hidden = on;
   $('ru-swap').textContent = on ? 'Volver al formulario' : 'Ver como texto';
-  if (on)
-    $('ru-text').value = await invoke('routine_text', {
-      routine: { ...draft, repo: draft.repo || null, folder: draft.folder || null },
-    });
 }
-const written = async () => ({
-  ...(await invoke('routine_parse', { text: $('ru-text').value })),
-  id: draft.id,
-});
+// Sin tocar el texto vale lo que ya había, aunque esté a medias.
+const fromText = async () =>
+  $('ru-text').value === written
+    ? draft
+    : whole({ ...(await invoke('routine_parse', { text: $('ru-text').value })), id: draft.id });
 $('ru-swap').onclick = async () => {
   $('ru-say').textContent = '';
-  if ($('ru-text').hidden) return asText(true).catch(tellForm);
   try {
-    const { id } = draft;
-    draft = { ...(await written()), id };
-    editRoutine(draft);
+    if ($('ru-text').hidden) return await asText(true);
+    draft = await fromText();
+    asText(false);
+    paintDraft();
   } catch (e) {
     tellForm(e);
   }
 };
 const tellForm = e => ($('ru-say').textContent = String(e));
 $('ru-save').onclick = async () => {
+  $('ru-save').disabled = true; // dos pulsaciones guardarían dos rutinas
   try {
-    const r = $('ru-text').hidden
-        ? { ...draft, repo: draft.repo, folder: draft.folder || null }
-        : await written(),
-      id = await invoke('routine_save', { routine: r });
+    const r = $('ru-text').hidden ? draft : await fromText(),
+      id = await invoke('routine_save', { routine: { ...r, folder: r.folder || null } });
     versions.delete(id);
     await readShelf();
     draft = null;
@@ -548,15 +628,11 @@ $('ru-save').onclick = async () => {
   } catch (e) {
     tellForm(e);
   }
+  $('ru-save').disabled = false;
 };
 $('ru-cancel').onclick = async () => {
-  const { id } = draft,
-    changed = id ? JSON.stringify(draft) !== original : draft.name || draft.steps.some(s => s.label);
-  if (
-    changed &&
-    !(await ask('¿Salir sin guardar?', [el('p', '', 'Perderás lo que cambiaste.')], 'Salir sin guardar'))
-  )
-    return;
+  const { id } = draft;
+  if (!(await giveUp())) return;
   draft = null;
   id ? openRoutine(id) : VIEWS.rutinas();
 };
@@ -650,8 +726,7 @@ async function suggestFrom(path) {
   try {
     const r = await invoke('routine_suggest', { path });
     if (!r.steps.length) r.steps = [newStep('run')];
-    editRoutine(r);
-    $('ru-say').textContent = 'Es una propuesta: revisa los pasos antes de guardarla.';
+    editRoutine(r, 'Es una propuesta: revisa los pasos antes de guardarla.');
   } catch (e) {
     problem(e);
   }
@@ -660,8 +735,8 @@ async function suggestFrom(path) {
 // Lo que llega de fuera se enseña antes de guardarlo: nada se ejecuta al importar.
 async function importRoutine(path) {
   try {
-    editRoutine(await invoke('routine_read', { path }));
-    $('ru-say').textContent = 'Revisa qué hace cada paso antes de guardarla: se ejecutará con tus permisos.';
+    const r = await invoke('routine_read', { path });
+    editRoutine(r, 'Revisa qué hace cada paso antes de guardarla: se ejecutará con tus permisos.');
   } catch (e) {
     problem(e);
   }
