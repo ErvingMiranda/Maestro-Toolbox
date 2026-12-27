@@ -435,8 +435,18 @@ function paintCards() {
 }
 
 VIEWS.rutinas = async () => {
-  if (draft) return view('ru-editor'); // sigue donde la dejaste
+  if (draft && !changed()) draft = null;
   view('rutinas');
+  $('ru-draft').hidden = !draft;
+  if (draft)
+    $('ru-draft').replaceChildren(
+      el(
+        'span',
+        '',
+        `Dejaste a medias ${draft.name.trim() ? `«${draft.name.trim()}»` : 'una rutina nueva'}.`,
+      ),
+      button('Seguir', () => view('ru-editor')),
+    );
   const mine = opening;
   try {
     await readShelf();

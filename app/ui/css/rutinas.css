@@ -247,6 +247,17 @@ textarea {
     monospace;
 }
 
+/* La que se quedó a medio escribir. */
+#ru-draft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+#ru-draft button {
+  border: 1px solid var(--line);
+}
+
 /* Lo que está en marcha. */
 #ru-live {
   display: grid;

@@ -127,7 +127,9 @@ const pathInput = (value, set, what, more) => {
     box.append(
       button(name, async () => {
         const p = await invoke(cmd);
-        if (p) set((i.value = p));
+        if (!p) return;
+        set(p);
+        paintDraft(); // mientras elegías pudo rehacerse el formulario, y este campo ya no sería el que se ve
       }),
     );
   box.prepend(i);
@@ -145,7 +147,8 @@ function mover(list, i) {
         if (to !== null) list.splice(to, 0, x);
         else if (list === draft.controls)
           // Lo que dependía de ella se queda sin condición.
-          for (const s of [...draft.steps, ...draft.finally]) s.when = s.when.filter(w => w.control !== x.id);
+          for (const s of own(x) ? [...draft.steps, ...draft.finally] : [])
+            s.when = s.when.filter(w => w.control !== x.id);
         paintDraft(to === null ? 0 : to - i);
       });
       b.setAttribute('aria-label', label);
@@ -159,10 +162,12 @@ function mover(list, i) {
 
 // Los que ya rellena Maestro: una opción no puede llamarse igual.
 const TAKEN = ['carpeta', 'datos', 'ejecucion', 'rama', 'commit', 'hoy', 'ahora'];
+const used = (id, o) => TAKEN.includes(id) || draft.controls.some(c => c !== o && c.id === id);
+// En un texto pegado puede haber dos opciones con el mismo nombre: ahí no se sabe a cuál se refiere cada paso.
+const own = o => o.id && !used(o.id, o);
 function freeName(name, o) {
-  const used = id => TAKEN.includes(id) || draft.controls.some(c => c !== o && c.id === id);
   let id = name || 'opcion';
-  for (let n = 2; used(id); n++) id = `${name || 'opcion'}_${n}`;
+  for (let n = 2; used(id, o); n++) id = `${name || 'opcion'}_${n}`;
   return id;
 }
 
@@ -172,13 +177,13 @@ function optionEditor(o, i) {
     auto = !o.id || o.id === codeName(o.label);
   // Al terminar de escribir, no con cada letra: a medio camino puede llamarse como otra.
   const call = id => {
-    rename(o.id, id);
+    if (own(o)) rename(o.id, id);
     o.id = id;
     repaint();
   };
   const id = textInput(o.id, () => {}),
     name = textInput(o.label, v => (o.label = v), { hint: 'Lo que verás al ejecutar' });
-  id.onchange = () => id.value.trim() && call(id.value.trim());
+  id.onchange = () => id.value.trim() && call(freeName(id.value.trim(), o));
   name.onchange = () => (auto ? call(freeName(codeName(o.label), o)) : repaint());
   name.setAttribute('aria-label', 'Texto de la opción');
   const kind = options(ASKED, o.kind, v => {
@@ -239,7 +244,7 @@ function optionEditor(o, i) {
 
 // Cambia `{antes}` por `{ahora}` donde se use la opción.
 function rename(before, now) {
-  if (!before || before === now) return;
+  if (before === now) return;
   const swap = x =>
     typeof x === 'string'
       ? x.replaceAll(`{${before}}`, `{${now}}`)
@@ -306,7 +311,9 @@ function stepEditor(s, i, group) {
     };
     const pick = async cmd => {
       const p = await invoke(cmd);
-      if (p) write((line.value = joinWords([p])));
+      if (!p) return;
+      s.cmd = [p];
+      paintDraft();
     };
     // Un argumento de varias líneas no cabe en un campo de una: se perdería al tocarlo.
     const tall = s.cmd.some(w => w.includes('\n')) ? 4 : 0,
@@ -370,10 +377,11 @@ function stepEditor(s, i, group) {
       list[`${c.id}=true`] = `Con «${c.label}»`;
       list[`${c.id}=false`] = `Sin «${c.label}»`;
     } else for (const x of c.options) list[`${c.id}=${x.value}`] = `Si «${c.label}» es ${x.label}`;
-  if (asks.length) {
+  // Sin nada de qué depender todavía puede quedar una condición antigua, y hay que poder quitarla.
+  if (asks.length || s.when.length) {
     const conditions = el('div', 'conditions'),
       now = s.when.map(w => `${w.control}=${w.is}`);
-    [...now, ''].forEach((value, k) => {
+    [...now, ...(asks.length ? [''] : [])].forEach((value, k) => {
       const free = { ...list };
       if (k) free[''] = 'y además…';
       free[value] ??= `${value}, que ya no existe`;
@@ -449,8 +457,16 @@ let pressed = false;
 addEventListener('pointerdown', () => (pressed = true), true);
 for (const end of ['pointerup', 'pointercancel']) addEventListener(end, () => (pressed = false), true);
 function repaint() {
-  if (pressed) addEventListener('pointerup', () => setTimeout(paintDraft), { once: true, capture: true });
-  else setTimeout(paintDraft);
+  if (!pressed) return setTimeout(paintDraft);
+  const later = () => {
+    const a = document.activeElement;
+    // Una lista recién abierta se cerraría. Al elegir ya se repinta y, si no eliges, al salir de ella.
+    // Las condiciones no esperan: lo que ofrecen depende de lo que acabas de cambiar.
+    if (a.tagName === 'SELECT' && $('ru-form').contains(a) && !a.closest('.conditions'))
+      a.addEventListener('blur', repaint, { once: true });
+    else paintDraft();
+  };
+  addEventListener('pointerup', () => setTimeout(later), { once: true, capture: true });
 }
 
 // Qué campo tiene el foco, contado dentro de su pieza, para devolvérselo al rehacer el formulario.
@@ -460,7 +476,14 @@ function focused() {
   if (!$('ru-form').contains(a)) return null;
   const home = a.closest('.piece'),
     same = [...(home ?? $('ru-form')).querySelectorAll(a.tagName)].filter(x => x.closest('.piece') === home);
-  return { piece: pieces().indexOf(home), tag: a.tagName, n: same.indexOf(a), open: !!a.closest('details') };
+  return {
+    piece: pieces().indexOf(home),
+    tag: a.tagName,
+    n: same.indexOf(a),
+    open: !!a.closest('details'),
+    from: a.selectionStart,
+    to: a.selectionEnd,
+  };
 }
 function refocus(at, jump) {
   if (!at) return;
@@ -470,6 +493,8 @@ function refocus(at, jump) {
     x = same[at.n];
   if (x && at.open) x.closest('details')?.setAttribute('open', '');
   (x && !x.disabled ? x : home?.querySelector('input'))?.focus({ preventScroll: true });
+  // Solo los campos de texto tienen cursor.
+  if (Number.isInteger(at.from) && Number.isInteger(x?.selectionStart)) x.setSelectionRange(at.from, at.to);
 }
 
 // `jump` es cuántos sitios se movió la pieza que tenía el foco.

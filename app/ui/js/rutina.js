@@ -287,7 +287,9 @@ function preview(s) {
   return t;
 }
 
-let stageNow = null; // lo que está pintado: { run, thread, set }
+// Al corregir cómo se recoge una ejecución cambian sus últimos pasos, y el hilo pintado ya no vale.
+const shape = v => [v.id, ...v.steps.map(s => s.label)].join('\n');
+let stageNow = null; // lo que está pintado: { shape, box, set }
 function runStage(v) {
   const box = el('div'),
     head = el('div', 'state'),
@@ -340,7 +342,7 @@ function runStage(v) {
     if (bad > 0 && !logs.has(bad)) t.expand(bad, true);
   };
   set(v);
-  return { run: v.id, box, set };
+  return { shape: shape(v), box, set };
 }
 
 function versionLine(v) {
@@ -440,7 +442,7 @@ function paintRun(whole) {
     past = shelf.history.filter(r => r.routine === s.id),
     v = mine.find(r => r.id === shown.run) ?? past.find(r => r.id === shown.run);
   if (!v) shown.run = null;
-  if (v && stageNow?.run === v.id && stageNow.box.isConnected) stageNow.set(v);
+  if (v && stageNow?.shape === shape(v) && stageNow.box.isConnected) stageNow.set(v);
   else if (v) {
     stageNow = runStage(v);
     $('ru-stage').replaceChildren(stageNow.box);
