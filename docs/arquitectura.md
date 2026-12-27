@@ -128,11 +128,11 @@ sequenceDiagram
 
 **Una rutina es datos, no código.** Se guarda en un JSON que se puede leer, compartir y editar en la ventana. Hay cuatro tipos de paso y lo demás lo hacen los programas de cada persona, así que Maestro no necesita saber qué es un proyecto web o un cuaderno. Lo que se recuerda al usarla va en otro archivo, para que al compartirla no viaje nada personal.
 
-**Las versiones se preparan en un almacén propio.** Usar `git switch` o `git worktree add` en el repositorio de la persona cambiaría su carpeta, chocaría con las ramas abiertas en otro sitio y dejaría restos en su `.git`. Maestro tiene un clon sin carpeta por proyecto y saca de él copias en el commit exacto. En el mismo disco comparte los objetos con enlaces duros y apenas ocupa. Lo que no está confirmado se lee con un índice temporal, sin tocar el de la persona.
+**Las versiones se preparan en un almacén propio.** Usar `git switch` o `git worktree add` en el repositorio de la persona cambiaría su carpeta, chocaría con las ramas abiertas en otro sitio y dejaría restos en su `.git`. Maestro tiene un clon sin carpeta por proyecto y saca de él copias en el commit exacto. En el mismo disco comparte los objetos con enlaces duros y apenas ocupa. Lo que no está confirmado se lee con un índice temporal, sin tocar el de la persona. Quien usa el almacén toma antes un bloqueo de archivo que el sistema suelta si Maestro se corta; con él en la mano se pueden quitar sin riesgo los bloqueos que Git dejó a medias.
 
 **Un paso se salta por su contenido.** Instalar dependencias es lo más lento. De cada paso con archivos de entrada se guarda un resumen de esos archivos y de la orden; si coincide, no se repite. Se conservan dos copias por rutina, lo justo para comparar dos versiones sin instalar en cada cambio.
 
-**Detener es cerrar el árbol entero.** En Windows, cada programa entra en un Job Object que el sistema cierra con Maestro, aunque se corte. En macOS y Linux es un grupo de procesos. Así no hace falta buscar procesos por su nombre, que es como se cierran los ajenos.
+**Detener es cerrar el árbol entero.** En Windows, cada programa entra en un Job Object que el sistema cierra con Maestro, aunque se corte. En macOS y Linux es un grupo de procesos, que se cierra al salir pero no si el sistema mata a Maestro de golpe. Así no hace falta buscar procesos por su nombre, que es como se cierran los ajenos.
 
 **Los enlaces y documentos se abren sin pasar por una shell.** Un nombre de archivo raro es un argumento, nunca una orden.
 
@@ -145,7 +145,7 @@ Lo que viene de fuera se trata como hostil hasta comprobarlo:
 - **Tus archivos.** La ventana solo puede mandar a la Papelera algo que esté dentro de lo que se acaba de medir. El núcleo vuelve a comprobarlo y rechaza discos, carpetas del sistema y las principales del usuario.
 - **Aplicaciones.** Se abren por su identificador, y solo si están en la lista del menú Inicio.
 - **Moodle.** Solo HTTPS y sin seguir redirecciones. Toda escritura sigue el orden plan, confirmación, comprobación. Un plan caduca a los diez minutos o si la tarea cambió, y dos procesos no pueden escribir a la vez.
-- **Rutinas y código de fuera.** Un Pull Request de otro repositorio, o un commit que no está en ninguna rama conocida, se descarga pero no se ejecuta hasta que la persona lo autoriza para ese commit. Mientras no sea suyo, los controles personales se apagan y los secretos no se entregan. Al leer un repositorio, Git va sin hooks, sin monitor de archivos y sin pedir contraseñas.
+- **Rutinas y código de fuera.** Un Pull Request de otro repositorio, o un commit que no está en ninguna rama conocida, se descarga pero no se ejecuta hasta que la persona lo autoriza para ese commit. Mientras no sea suyo, los controles personales se apagan, los secretos no se entregan y su copia de trabajo no se comparte con las versiones propias. Al leer un repositorio, Git va sin hooks, sin monitor de archivos y sin pedir contraseñas.
 - **Secretos de una rutina.** Van al almacén de credenciales, llegan al programa como variable de entorno y se tapan en los registros.
 - **LaTeX.** Un `.tex` es código. Se compila una copia, solo cuando la persona lo pide, sin escape a la shell y con un minuto como límite.
 
