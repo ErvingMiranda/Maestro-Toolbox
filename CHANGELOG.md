@@ -10,7 +10,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
   - Se crean, cambian, duplican y comparten desde la ventana, con interruptores, listas y campos para lo que elijas cada vez. Maestro propone los pasos al darle un proyecto o un script.
   - Cada paso muestra cómo va y lo que escribe. Puedes tener varias en marcha, detenerlas, repetirlas y consultar las anteriores.
   - Con un proyecto de Git, eliges una rama, un Pull Request o un commit. Se prepara en una copia aparte: tu carpeta y tus ramas no cambian.
-  - El código de otras personas no se ejecuta hasta que lo autorizas.
+  - El código de otras personas no se ejecuta hasta que lo autorizas, y no recibe tus contraseñas ni comparte copia con tus versiones.
+  - Detener una cierra solo lo suyo. Si algo se corta a mitad, después puedes recoger lo que quedó.
 - `mst rutinas` y `mst rutina respaldo`. Las favoritas también están en Inicio.
 
 ## [1.2.0] - 2026-12-25

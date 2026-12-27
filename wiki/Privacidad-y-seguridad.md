@@ -6,7 +6,7 @@ Maestro no tiene telemetría, cuentas propias ni servidor. Lo que haces se queda
 | --- | --- |
 | Usas Academia | Tu Moodle, directamente y solo por HTTPS |
 | Abres un enlace, o `mst actualizar` | Tu navegador abre esa página |
-| Ejecutas una rutina con un proyecto de Git, o actualizas sus ramas | El servidor de ese proyecto, con las credenciales que Git ya tenga. Para los Pull Requests, también la API pública de GitHub, sin identificarte |
+| Ejecutas una rutina con un proyecto de Git, o actualizas sus ramas | El servidor de ese proyecto, con las credenciales que Git ya tenga. Para los Pull Requests, también GitHub: con tu sesión si tienes GitHub CLI, y sin identificarte si no |
 | Pides `mst limites` | Los agentes de código que tengas instalados. Cada uno consulta a su propio servicio con su sesión |
 
 Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicaciones y usar la demo de Academia funcionan sin conexión. Maestro no comprueba actualizaciones por su cuenta.
