@@ -299,6 +299,13 @@ impl Repo {
         let mut c = git(parent)?;
         c.args(["clone", "--bare", "--no-tags", "--template="]).arg(&self.common).arg(&tmp);
         ask(&mut c, NETWORK * 3, stop)?;
+        // Sin HEAD, lo que haya en su sitio son restos de un borrado a medias.
+        match fs::remove_dir_all(&self.mirror) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                return Err(format!("No pude quitar los restos de {}: {e}", self.mirror.display()));
+            }
+            _ => {}
+        }
         fs::rename(&tmp, &self.mirror).map_err(|e| format!("No pude preparar el almacén de Maestro: {e}"))
     }
 
@@ -587,13 +594,16 @@ impl Repo {
         let _turn = turn(&self.mirror, stop)?;
         let link = fs::read_to_string(dir.join(".git")).unwrap_or_default();
         let data = link.trim().strip_prefix("gitdir: ").map(|d| dir.join(d)).filter(|d| d.is_dir());
-        if let Some(data) = data {
+        // Git la marca así mientras la crea: si sigue marcada, se cortó y no está entera.
+        if let Some(data) = data.filter(|d| !d.join("locked").exists()) {
             unlock(&data);
         } else {
             let _ = fs::remove_dir_all(dir);
             self.own(&["worktree", "prune"], LOCAL, stop)?;
             let mut c = git(&self.mirror)?;
-            return ask(c.args(["worktree", "add", "--force", "--detach"]).arg(dir).arg(sha), NETWORK, stop).map(drop);
+            // Dos veces: una sola no vale si esa marca es de una copia con el mismo nombre que ya no está.
+            c.args(["worktree", "add", "--force", "--force", "--detach"]).arg(dir).arg(sha);
+            return ask(&mut c, NETWORK, stop).map(drop);
         }
         if cfg!(windows) {
             let keep: Vec<PathBuf> = keep.iter().map(|k| dir.join(k)).collect();
@@ -612,7 +622,11 @@ impl Repo {
     pub fn sweep(mirror: &Path, unused: impl FnOnce() -> bool) {
         let Ok(_turn) = turn(mirror, None) else { return };
         if unused() {
-            let _ = fs::remove_dir_all(mirror);
+            // Apartado antes: a medio borrar seguiría pareciendo un almacén.
+            let gone = mirror.with_extension("tmp");
+            let _ = fs::remove_dir_all(&gone);
+            let _ = fs::rename(mirror, &gone);
+            let _ = fs::remove_dir_all(gone);
             return;
         }
         // Cada ejecución con cambios sin confirmar guarda aquí esos archivos. Lo reciente puede ser de otra que empieza.

@@ -417,18 +417,36 @@ fn lo_que_no_se_pudo_recoger_se_corrige_o_se_descarta() {
     let v = finish(&b);
     assert!(v.notes.iter().any(|n| n.contains("una ejecución anterior")), "{:?}", v.notes);
     assert_eq!(lines(&notes), ["Hacer", "Primero", "Hacer", "Primero"]);
+    let c = start(&id, Setup::default()).unwrap();
+    finish(&c);
     // Al reintentar no se repite lo que salió bien, y vale lo corregido desde entonces.
     assert!(clean(&a).unwrap_err().contains("«Cerrar»"));
-    assert_eq!(lines(&notes).len(), 4);
+    assert_eq!(lines(&notes).len(), 6);
     assert!(delete(&id).unwrap_err().contains("descarta"));
-    save(Routine { id: id.clone(), finally: vec![note("Corregido")], ..r }).unwrap();
+    save(Routine { id: id.clone(), finally: vec![note("Corregido"), note("Primero")], ..r }).unwrap();
     clean(&a).unwrap();
     assert!(!view(&a).unwrap().can_clean && !data(&a).exists());
-    assert_eq!(lines(&notes)[4..], ["Corregido"]);
+    assert_eq!(lines(&notes)[6..], ["Corregido"]);
     // Descartar olvida la ejecución y su carpeta, sin ejecutar nada.
     forget(&b).unwrap();
     assert!(view(&b).is_none() && !data(&b).exists() && forget("../x").is_err());
-    assert_eq!(lines(&notes).len(), 5);
+    // También si su carpeta no se deja borrar. Dice cuál es y no impide eliminar la rutina.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let busy = fs::File::options()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .share_mode(0)
+            .open(data(&c).join("abierto"))
+            .unwrap();
+        assert!(forget(&c).unwrap_err().contains(&c) && view(&c).is_none());
+        drop(busy);
+    }
+    #[cfg(unix)]
+    forget(&c).unwrap();
+    assert_eq!(lines(&notes).len(), 7);
     delete(&id).unwrap();
     assert!(view(&a).is_none(), "otra con el mismo nombre heredaría su historial");
 }
@@ -614,6 +632,17 @@ fn una_copia_a_medias_se_recupera_sin_salirse_de_ella() {
     assert_eq!(fs::read_to_string(copy.join("extra/version.txt")).unwrap(), "de la rama");
     assert_eq!(fs::read_to_string(mine.join("version.txt")).unwrap(), "mía");
 
+    // Se cortó mientras Git creaba la copia, y después alguien la borró o no.
+    for gone in [false, true] {
+        fs::write(data.join("locked"), "initializing").unwrap();
+        if gone {
+            fs::remove_dir_all(&copy).unwrap();
+        }
+        let v = finish(&start(&id, remote("feat/y")).unwrap());
+        assert_eq!((v.state, state(&v, "Instalar")), (State::Done, Mark::Done), "{v:#?}");
+        assert!(!data.join("locked").exists() && copy.join("extra/version.txt").is_file());
+    }
+
     // Detener también vale mientras se espera a que otra ventana suelte el proyecto.
     let turn = fs::File::options().write(true).open(env.mirror.with_extension("turno")).unwrap();
     turn.lock().unwrap();
@@ -625,6 +654,12 @@ fn una_copia_a_medias_se_recupera_sin_salirse_de_ella() {
     // Sin ninguna copia no queda nada del proyecto en el almacén, salvo que otra prueba esté en marcha.
     drop_env(&env.name).unwrap();
     assert!(!copy.exists() && env.mirror.parent().unwrap().is_dir());
+    // Y si borrarlo se cortó a mitad, se rehace.
+    let _ = fs::remove_file(env.mirror.join("HEAD"));
+    fs::create_dir_all(env.mirror.join("objects/ab")).unwrap();
+    fs::write(env.mirror.join("objects/ab/resto"), "").unwrap();
+    let v = finish(&start(&id, remote("develop")).unwrap());
+    assert_eq!(v.state, State::Done, "{v:#?}");
 }
 
 #[test]

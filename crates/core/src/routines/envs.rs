@@ -73,7 +73,7 @@ pub fn set_root(path: Option<&Path>) -> Result<(), String> {
     if new == store::read(ROOT_FILE).trim() {
         return Ok(());
     }
-    if !run::ours(false) {
+    if !run::ours(true) {
         return Err(run::OTHER.into());
     }
     // Una que se está preparando todavía no tiene su copia, pero ya usa esta carpeta.
@@ -83,7 +83,13 @@ pub fn set_root(path: Option<&Path>) -> Result<(), String> {
     for e in envs() {
         drop_env(&e.name)?;
     }
-    let _ = fs::remove_dir_all(root().join("git"));
+    let stores = root().join("git");
+    for at in fs::read_dir(&stores).into_iter().flatten().flatten().map(|e| e.path()) {
+        if at.extension().is_some_and(|x| x == "git") {
+            Repo::sweep(&at, || true);
+        }
+    }
+    let _ = fs::remove_dir_all(stores);
     store::write(ROOT_FILE, &new)
 }
 
@@ -175,7 +181,7 @@ pub(super) fn trim(routine: &str) {
 
 /// Borra un entorno que no esté en uso. Solo vale para los que creó Maestro.
 pub fn drop_env(name: &str) -> Result<(), String> {
-    if !run::ours(false) {
+    if !run::ours(true) {
         return Err(run::OTHER.into());
     }
     let e = {

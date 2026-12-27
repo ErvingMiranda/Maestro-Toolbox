@@ -337,10 +337,10 @@ async function discard(v) {
     await invoke('routine_discard', { run: v.id });
   } catch (e) {
     problem(e);
-    return false;
   }
+  // Pudo olvidarla y no poder borrar su carpeta.
   await readShelf();
-  return true;
+  return !shelf.history.some(h => h.id === v.id);
 }
 const openers = v =>
   v.state === 'ready' || v.state === 'running'

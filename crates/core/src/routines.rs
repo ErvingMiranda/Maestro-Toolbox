@@ -438,7 +438,7 @@ fn get_file(id: &str) -> Result<PathBuf, String> {
 /// Va a la Papelera, como todo lo que Maestro borra. Sus copias de trabajo son desechables.
 pub fn delete(id: &str) -> Result<(), String> {
     let path = get_file(id)?;
-    if !run::ours(false) {
+    if !run::ours(true) {
         return Err(run::OTHER.into());
     }
     if active().iter().any(|r| r.routine == id) {

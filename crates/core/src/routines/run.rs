@@ -447,10 +447,16 @@ pub fn clean(run: &str) -> Result<(), String> {
 pub fn forget(run: &str) -> Result<(), String> {
     alone(run, || {
         stored(run).ok_or("Esa ejecución ya no existe.")?;
-        if let Some(data) = leftover(run).map(|l| l.data).filter(|d| disposable(d, run)) {
-            envs::remove(&data).map_err(|e| format!("No pude borrar {}: {e}", data.display()))?;
+        let data = leftover(run).map(|l| l.data).filter(|d| disposable(d, run));
+        let gone = data.map(|d| envs::remove(&d).map_err(|e| (d, e)));
+        fs::remove_dir_all(past(run)).map_err(|e| format!("No pude borrar su historial: {e}"))?;
+        // Aunque esa carpeta no se deje borrar, la ejecución se olvida: si no, la rutina no se podría eliminar nunca.
+        match gone {
+            Some(Err((d, e))) => {
+                Err(format!("La descarté, pero no pude borrar {}: {e} Puedes borrarla tú.", d.display()))
+            }
+            _ => Ok(()),
         }
-        fs::remove_dir_all(past(run)).map_err(|e| format!("No pude borrar su historial: {e}"))
     })
 }
 
@@ -465,8 +471,14 @@ fn collect(run: &str, stop: Stop) -> Result<(), String> {
         && let Ok(now) = get(&view.routine)
         && now.finally != left.routine.finally
     {
+        // Lo que ya salió bien y sigue igual no se repite.
+        let shown = view.steps.iter().filter(|s| s.last).cloned();
+        let mut before: Vec<(Step, StepView)> = left.routine.finally.drain(..).zip(shown).collect();
         view.steps.retain(|s| !s.last);
-        view.steps.extend(step_views(&now).into_iter().filter(|s| s.last));
+        for (step, new) in now.finally.iter().zip(step_views(&now).into_iter().filter(|s| s.last)) {
+            let done = before.iter().position(|(s, v)| s == step && v.state == Mark::Done);
+            view.steps.push(done.map_or(new, |i| before.remove(i).1));
+        }
         left.vars.extend(now.values(&left.vars));
         (left.routine.controls, left.routine.finally) = (now.controls, now.finally);
     }
@@ -505,6 +517,7 @@ fn collect(run: &str, stop: Stop) -> Result<(), String> {
     {
         job.live.edit(|v| v.notes.retain(|n| n != e));
         job.live.note(e.clone());
+        job.jot_as(true); // también si solo falló borrar la carpeta: a la segunda ya no se insiste
     }
     job.live.save();
     done
