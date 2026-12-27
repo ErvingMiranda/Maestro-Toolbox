@@ -1,6 +1,8 @@
 //! Qué se muestra de cada cosa y qué se hace con ella.
 
-use crate::{Shortcut, Thing, academia, apps, file_name, limits, machine, say, shortcut, space, store, system, when};
+use crate::{
+    Shortcut, Thing, academia, apps, file_name, limits, machine, routines, say, shortcut, space, store, system, when,
+};
 
 /// Lo que la interfaz muestra antes de actuar: título corto y contenido.
 pub fn describe(t: &Thing) -> (&'static str, String) {
@@ -20,6 +22,8 @@ pub fn describe(t: &Thing) -> (&'static str, String) {
         Thing::Apps => ("Tus aplicaciones", "Enter para verlas.".into()),
         Thing::Launch(a) => ("Una aplicación", a.name.clone()),
         Thing::Machine => ("Tu equipo", "Enter para ver procesador, memoria y discos.".into()),
+        Thing::Routines => ("Tus rutinas", "Enter para verlas.".into()),
+        Thing::Routine { name, .. } => ("Una rutina", name.clone()),
         Thing::Space(None) => ("Espacio en disco", "Enter para medir qué lo ocupa.".into()),
         Thing::Space(Some(p)) => ("Una carpeta", format!("Enter para medir qué ocupa {}", p.display())),
         Thing::Update => ("Actualizar", "Enter para ver la última versión.".into()),
@@ -86,6 +90,10 @@ pub fn run(t: &Thing) -> Result<String, String> {
         Thing::Apps => {
             let all = apps::refresh()?;
             Ok(say::apps(&apps::favorites(), &all))
+        }
+        Thing::Routines => Ok(say::routines(&routines::all(), &routines::history(), when::now())),
+        Thing::Routine { id, name } => {
+            system::open_window(Some(format!("--rutina={id}").as_ref())).map(|_| format!("Ejecutando {name}"))
         }
         Thing::Launch(a) => apps::open(a),
         Thing::Machine => machine::read().map(|m| say::machine(&m)),

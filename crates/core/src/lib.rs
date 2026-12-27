@@ -14,6 +14,7 @@ pub mod limits;
 pub mod machine;
 pub mod markdown;
 pub mod media;
+pub mod routines;
 pub mod say;
 pub mod shortcut;
 pub mod space;
@@ -46,6 +47,12 @@ pub enum Thing {
     /// Abrir una aplicación. Sin `id`, hay que buscarla al ejecutar.
     Launch(apps::App),
     Machine,
+    Routines,
+    /// Ejecutar una rutina que ya existe.
+    Routine {
+        id: String,
+        name: String,
+    },
     /// Qué ocupa una carpeta. Sin ruta, el disco del sistema.
     Space(Option<PathBuf>),
     Update,

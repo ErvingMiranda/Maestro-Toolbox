@@ -1,0 +1,200 @@
+//! Un primer borrador de rutina a partir de lo que hay en el disco. Solo mira: se revisa antes de guardar.
+
+use super::{Kind, Routine, Step, steps};
+use crate::{file_name, system};
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+const PYTHON: &str = if cfg!(windows) { ".venv/Scripts/python.exe" } else { ".venv/bin/python" };
+
+/// Un script, un documento o un proyecto.
+pub fn suggest(path: &Path) -> Result<Routine, String> {
+    let name = file_name(path);
+    if path.is_file() {
+        let folder = path.parent().map(PathBuf::from);
+        let target = path.to_string_lossy().into_owned();
+        // Lo que se interpreta o se ejecuta es un paso que corre; lo demás se abre.
+        let program = steps::needs(&target).is_some() || ["exe", "cmd", "bat", ""].contains(&&*system::ext(path));
+        let step = if program {
+            Step { label: format!("Ejecutar {name}"), cmd: vec![target], ..Step::default() }
+        } else {
+            Step { label: format!("Abrir {name}"), kind: Kind::Open, target, ..Step::default() }
+        };
+        let title = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        return Ok(Routine { name: title, folder, steps: vec![step], ..Routine::default() });
+    }
+    if !path.is_dir() {
+        return Err(format!("No encuentro {}.", path.display()));
+    }
+    let git = path.join(".git").exists();
+    let mut r = Routine {
+        name,
+        repo: git.then(|| path.into()),
+        folder: (!git).then(|| path.into()),
+        steps: Vec::new(),
+        ..Routine::default()
+    };
+    // El proyecto y, si dentro hay varios, como `frontend` y `backend`, cada uno de ellos.
+    let mut parts: Vec<String> = fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| !n.starts_with('.') && !["node_modules", "target", "venv"].contains(&n.as_str()))
+        .collect();
+    parts.sort();
+    for part in std::iter::once(String::new()).chain(parts) {
+        if r.steps.is_empty() || !part.is_empty() {
+            node(&mut r, path, &part);
+            python(&mut r, path, &part);
+            rust(&mut r, path, &part);
+        }
+    }
+    let web = r.ports.keys().next().cloned();
+    if let Some(port) = web {
+        let target = format!("http://localhost:{{puerto.{port}}}/");
+        r.steps.push(Step { label: "Abrir en el navegador".into(), kind: Kind::Open, target, ..Step::default() });
+    }
+    Ok(r)
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.split(' ').map(String::from).collect()
+}
+
+fn within(part: &str, name: &str) -> String {
+    if part.is_empty() { name.into() } else { format!("{part}/{name}") }
+}
+
+fn of(what: &str, part: &str) -> String {
+    if part.is_empty() { what.into() } else { format!("{what} de {part}") }
+}
+
+/// Un puerto con nombre propio para cada parte que sirve páginas.
+fn port(r: &mut Routine, part: &str, usual: u16) -> String {
+    let plain: String = crate::plain(part).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let name = if plain.is_empty() { "web".into() } else { plain };
+    r.ports.insert(name.clone(), usual);
+    format!("{{puerto.{name}}}")
+}
+
+fn node(r: &mut Routine, root: &Path, part: &str) {
+    let dir = root.join(part);
+    let Ok(text) = fs::read_to_string(dir.join("package.json")) else { return };
+    let Ok(package) = serde_json::from_str::<Value>(&text) else { return };
+    let Some(script) = ["dev", "start"].into_iter().find(|s| package["scripts"][s].is_string()) else { return };
+    let known = [
+        ("pnpm-lock.yaml", "pnpm", "pnpm install --frozen-lockfile"),
+        ("yarn.lock", "yarn", "yarn install"),
+        ("package-lock.json", "npm", "npm ci"),
+    ];
+    let lock = known.into_iter().find(|(f, ..)| dir.join(f).is_file());
+    let (tool, install) = lock.map_or(("npm", "npm install"), |(_, t, i)| (t, i));
+    let mut inputs = vec![within(part, "package.json")];
+    inputs.extend(lock.map(|(f, ..)| within(part, f)));
+    r.steps.push(Step {
+        label: of("Instalar dependencias", part),
+        cmd: words(install),
+        dir: part.into(),
+        inputs,
+        outputs: vec![within(part, "node_modules")],
+        ..Step::default()
+    });
+    let mut serve = Step {
+        label: of("Servidor", part),
+        kind: Kind::Serve,
+        cmd: words(&format!("{tool} run {script}")),
+        dir: part.into(),
+        ..Step::default()
+    };
+    if package["scripts"][script].as_str().is_some_and(|s| s.starts_with("vite")) {
+        let port = port(r, part, 5173);
+        serve.cmd.extend((tool == "npm").then(|| "--".into()));
+        serve.cmd.extend(["--port".into(), port.clone(), "--strictPort".into()]);
+        serve.ready = format!("http://localhost:{port}/");
+    } else {
+        let port = port(r, part, 3000);
+        serve.ready = format!("http://localhost:{port}/");
+        serve.env.insert("PORT".into(), port);
+    }
+    r.steps.push(serve);
+}
+
+fn python(r: &mut Routine, root: &Path, part: &str) {
+    let dir = root.join(part);
+    let has = |f: &str| dir.join(f).is_file();
+    let Some(main) = ["manage.py", "main.py", "app.py"].into_iter().find(|f| has(f)) else { return };
+    let step =
+        |label: &str, cmd: Vec<String>| Step { label: of(label, part), cmd, dir: part.into(), ..Step::default() };
+    let outputs = vec![within(part, ".venv")];
+    let python = if has("uv.lock") {
+        let inputs = vec![within(part, "pyproject.toml"), within(part, "uv.lock")];
+        r.steps.push(Step { inputs, outputs, ..step("Instalar dependencias", words("uv sync --locked")) });
+        PYTHON
+    } else if has("requirements.txt") {
+        let inputs = vec![within(part, "requirements.txt")];
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let create = words(&format!("{python} -m venv .venv"));
+        r.steps.push(Step { inputs: inputs.clone(), outputs: outputs.clone(), ..step("Crear el entorno", create) });
+        let install = words(&format!("{PYTHON} -m pip install -r requirements.txt"));
+        r.steps.push(Step { inputs, outputs, ..step("Instalar dependencias", install) });
+        PYTHON
+    } else if cfg!(windows) {
+        "python"
+    } else {
+        "python3"
+    };
+    if main == "manage.py" {
+        let port = port(r, part, 8000);
+        let cmd = words(&format!("{python} manage.py runserver 127.0.0.1:{port} --noreload"));
+        let ready = format!("http://127.0.0.1:{port}/");
+        r.steps.push(Step { kind: Kind::Serve, ready, ..step("Servidor", cmd) });
+    } else {
+        r.steps.push(step("Ejecutar", words(&format!("{python} {main}"))));
+    }
+}
+
+fn rust(r: &mut Routine, root: &Path, part: &str) {
+    if root.join(part).join("Cargo.toml").is_file() {
+        r.steps.push(Step {
+            label: of("Compilar y ejecutar", part),
+            cmd: words("cargo run"),
+            dir: part.into(),
+            outputs: vec![within(part, "target")],
+            ..Step::default()
+        });
+    }
+}
+
+#[test]
+fn propone_pasos_que_se_pueden_guardar() {
+    let dir = std::env::temp_dir().join(format!("maestro-sugerir-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let put = |f: &str, text: &str| {
+        fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+        fs::write(dir.join(f), text).unwrap();
+    };
+    put("tienda/frontend/package.json", r#"{"scripts":{"dev":"vite"}}"#);
+    put("tienda/frontend/package-lock.json", "{}");
+    put("tienda/api-web/manage.py", "");
+    put("tienda/api-web/requirements.txt", "");
+    put("tienda/node_modules/x/package.json", r#"{"scripts":{"dev":"no"}}"#);
+    put("guion.py", "print(1)");
+    put("apuntes.pdf", "");
+    let r = suggest(&dir.join("tienda")).unwrap();
+    r.check().unwrap();
+    assert_eq!(r.ports.keys().collect::<Vec<_>>(), ["api_web", "frontend"]);
+    let labels: Vec<&str> = r.steps.iter().map(|s| s.label.as_str()).collect();
+    assert!(labels.contains(&"Crear el entorno de api-web") && labels.contains(&"Servidor de frontend"), "{labels:?}");
+    let serve = r.steps.iter().find(|s| s.label == "Servidor de frontend").unwrap();
+    assert_eq!(serve.cmd.join(" "), "npm run dev -- --port {puerto.frontend} --strictPort");
+    assert_eq!((r.repo, r.folder), (None, Some(dir.join("tienda"))));
+    let kind = |f: &str| suggest(&dir.join(f)).unwrap().steps[0].kind;
+    assert_eq!((kind("guion.py"), kind("apuntes.pdf")), (Kind::Run, Kind::Open));
+    assert!(suggest(&dir.join("nada")).is_err());
+    fs::remove_dir_all(&dir).unwrap();
+}

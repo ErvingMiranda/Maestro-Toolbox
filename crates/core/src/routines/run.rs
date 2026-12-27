@@ -1,0 +1,1149 @@
+//! Ejecuta una rutina de principio a fin y, pase lo que pase, recoge lo que dejó.
+//!
+//! Cada ejecución tiene su hilo, sus procesos y su carpeta desechable. Detenerla suelta solo eso.
+//! Si Maestro se cierra de golpe, el sistema cierra los procesos y lo pendiente queda anotado.
+
+use super::{
+    Control, ControlKind, Env, Kind, Memory, Routine, Setup, Step, Version, envs, get,
+    git::{Repo, now},
+    is_id, memory, remember,
+    steps::{self, STOPPED, Stop, Vars, stopped},
+    vault,
+};
+use crate::{apps, file_name, store, system, tex::Tree};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::{self, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    process::ExitStatus,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+/// Segundos de paciencia si el paso no dice otra cosa: ejecutar, estar listo y recoger.
+const RUN: u64 = 30 * 60;
+const READY: u64 = 5 * 60;
+const LAST: u64 = 60;
+/// Ejecuciones que se recuerdan de cada rutina.
+const KEPT: usize = 20;
+const LOG_LIMIT: u64 = 2 << 20;
+const LOW: u64 = 5 << 30;
+const FULL: u64 = 1 << 30;
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    Preparing,
+    /// Espera una respuesta para seguir.
+    Asking,
+    Running,
+    /// Todo está en marcha y se queda así hasta que lo detengas.
+    Ready,
+    Stopping,
+    Done,
+    Failed,
+    Stopped,
+    /// Maestro se cerró antes de que terminara.
+    Interrupted,
+}
+
+impl State {
+    pub fn over(self) -> bool {
+        matches!(self, Self::Done | Self::Failed | Self::Stopped | Self::Interrupted)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mark {
+    Pending,
+    Running,
+    /// Un servicio que ya responde.
+    Ready,
+    Done,
+    Skipped,
+    Failed,
+    Stopped,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StepView {
+    pub label: String,
+    /// `check`, `version` o el tipo del paso.
+    pub kind: String,
+    pub state: Mark,
+    /// Lo último que dijo, o por qué se saltó o falló.
+    pub detail: String,
+    pub started: Option<i64>,
+    pub ended: Option<i64>,
+    /// De los que se hacen siempre al terminar.
+    pub last: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Link {
+    pub label: String,
+    pub target: String,
+}
+
+/// Una ejecución, tal como se muestra y se guarda en el historial.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunView {
+    pub id: String,
+    pub routine: String,
+    pub name: String,
+    pub icon: String,
+    pub state: State,
+    pub started: i64,
+    pub ended: Option<i64>,
+    pub version: Option<Version>,
+    pub setup: Setup,
+    /// Las opciones elegidas, en palabras.
+    pub chosen: Vec<(String, String)>,
+    pub ports: BTreeMap<String, u16>,
+    pub steps: Vec<StepView>,
+    pub notes: Vec<String>,
+    /// Lo que abrió y se puede volver a abrir.
+    pub links: Vec<Link>,
+    pub problem: Option<String>,
+    pub question: Option<String>,
+    /// Quedó algo por recoger.
+    #[serde(skip_deserializing)]
+    pub can_clean: bool,
+}
+
+/// Lo necesario para recoger después lo que una ejecución no pudo. Sin secretos.
+#[derive(Serialize, Deserialize)]
+struct Leftover {
+    routine: Routine,
+    vars: BTreeMap<String, String>,
+    dir: PathBuf,
+    data: PathBuf,
+    external: bool,
+    began: bool,
+}
+
+struct Live {
+    id: String,
+    routine: String,
+    view: Mutex<RunView>,
+    stop: AtomicBool,
+    answer: Mutex<Option<bool>>,
+}
+
+static LIVE: Mutex<Vec<Arc<Live>>> = Mutex::new(Vec::new());
+
+fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Solo una ventana de Maestro ejecuta rutinas. Así se sabe qué ejecución sigue viva y cuál se cortó.
+fn ours() -> bool {
+    static OWNER: Mutex<Option<File>> = Mutex::new(None);
+    let mut owner = hold(&OWNER);
+    if owner.is_none() {
+        let dir = store::home().join(super::DIR);
+        let open = fs::create_dir_all(&dir).and_then(|_| File::create(dir.join(".en-uso")));
+        *owner = open.ok().filter(|f| f.try_lock().is_ok());
+    }
+    owner.is_some()
+}
+
+fn past(id: &str) -> PathBuf {
+    store::home().join(super::DIR).join("historial").join(id)
+}
+
+impl Live {
+    fn edit<T>(&self, f: impl FnOnce(&mut RunView) -> T) -> T {
+        f(&mut hold(&self.view))
+    }
+    /// Un historial que no se puede escribir no debe parar la rutina.
+    fn save(&self) {
+        let text = self.edit(|v| serde_json::to_string(v).unwrap_or_default());
+        let _ = store::write(&format!("{}/historial/{}/ejecucion.json", super::DIR, self.id), &text);
+    }
+    fn state(&self, s: State) {
+        self.edit(|v| {
+            // Si ya se pidió detener, que no vuelva a parecer en marcha.
+            if v.state != State::Stopping || s.over() {
+                v.state = s;
+            }
+        });
+        self.save();
+    }
+    fn note(&self, text: String) {
+        self.edit(|v| v.notes.push(text));
+    }
+}
+
+/// Un programa en marcha y el hilo que guarda lo que dice.
+struct Process {
+    at: usize,
+    label: String,
+    tree: Tree,
+    log: thread::JoinHandle<()>,
+}
+
+impl Process {
+    /// Cierra el programa y todo lo que haya abierto, y espera a que se guarde lo último que dijo.
+    fn end(self) {
+        drop(self.tree);
+        for _ in 0..40 {
+            if self.log.is_finished() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+struct Job {
+    live: Arc<Live>,
+    routine: Routine,
+    source: Option<super::Source>,
+    vars: Vars,
+    dir: PathBuf,
+    data: PathBuf,
+    env: Option<Env>,
+    external: bool,
+    /// Ya empezó algún paso, así que puede haber algo que recoger.
+    began: bool,
+    /// Los resúmenes de esta versión, para anotar cada paso que salga bien.
+    wanted: BTreeMap<usize, String>,
+    services: Vec<Process>,
+}
+
+// --- Lo que se pide desde fuera ---
+
+pub fn start(id: &str, setup: Setup) -> Result<String, String> {
+    if !ours() {
+        return Err("Otra ventana de Maestro ya está ejecutando rutinas. Ciérrala para ejecutarlas aquí.".into());
+    }
+    let routine = get(id)?;
+    let git = routine.repo.is_some();
+    let source = setup.source.or_else(|| memory(id).last.source).filter(|_| git);
+    let setup = Setup { source, values: routine.values(&setup.values) };
+    let mut live = hold(&LIVE);
+    if !git && live.iter().any(|l| l.routine == id) {
+        return Err(format!("«{}» ya está en marcha.", routine.name));
+    }
+    let mut notes = Vec::new();
+    let mut used: Vec<u16> =
+        live.iter().flat_map(|l| l.edit(|v| v.ports.values().copied().collect::<Vec<_>>())).collect();
+    let mut ports = BTreeMap::new();
+    for (name, &prefer) in &routine.ports {
+        let p = steps::port(prefer, &used)?;
+        if p != prefer && prefer != 0 {
+            notes.push(format!("El puerto {prefer} está ocupado. Esta vez «{name}» usa el {p}."));
+        }
+        used.push(p);
+        ports.insert(name.clone(), p);
+    }
+    let run = new_folder()?;
+    remember(id, |m| m.last = setup.clone())?;
+    let data = envs::root().join("datos").join(&run);
+    let dir = routine.folder.clone().unwrap_or_else(|| data.clone());
+    let mut vars = vars(&routine, &run, &setup, &ports)?;
+    for (name, path) in [("datos", &data), ("carpeta", &dir)] {
+        vars.map.insert(name.into(), path.to_string_lossy().into_owned());
+    }
+    let view = RunView {
+        id: run.clone(),
+        routine: id.into(),
+        name: routine.name.clone(),
+        icon: routine.icon.clone(),
+        state: State::Preparing,
+        started: now(),
+        ended: None,
+        version: None,
+        chosen: chosen(&routine, &setup.values),
+        setup,
+        ports,
+        steps: step_views(&routine),
+        notes,
+        links: Vec::new(),
+        problem: None,
+        question: None,
+        can_clean: false,
+    };
+    let one = Arc::new(Live {
+        id: run.clone(),
+        routine: id.into(),
+        stop: AtomicBool::new(false),
+        answer: Mutex::new(None),
+        view: Mutex::new(view),
+    });
+    one.save();
+    live.push(one.clone());
+    let source = one.edit(|v| v.setup.source.clone());
+    let job = Job {
+        live: one,
+        routine,
+        source,
+        vars,
+        dir,
+        data,
+        env: None,
+        external: false,
+        began: false,
+        wanted: BTreeMap::new(),
+        services: Vec::new(),
+    };
+    thread::spawn(move || job.drive());
+    Ok(run)
+}
+
+/// Pide que se detenga. Puede tardar un momento: antes recoge lo suyo.
+pub fn stop(run: &str) {
+    if let Some(l) = hold(&LIVE).iter().find(|l| l.id == run) {
+        l.stop.store(true, Relaxed);
+        l.edit(|v| v.state = State::Stopping);
+    }
+}
+
+/// Contesta a lo que preguntó una ejecución.
+pub fn answer(run: &str, yes: bool) {
+    if let Some(l) = hold(&LIVE).iter().find(|l| l.id == run) {
+        *hold(&l.answer) = Some(yes);
+    }
+}
+
+/// Las que están en marcha.
+pub fn active() -> Vec<RunView> {
+    hold(&LIVE).iter().map(|l| l.edit(|v| v.clone())).collect()
+}
+
+fn stored(id: &str) -> Option<RunView> {
+    if !is_id(id) {
+        return None;
+    }
+    let mut v: RunView = serde_json::from_str(&fs::read_to_string(past(id).join("ejecucion.json")).ok()?).ok()?;
+    if v.id != id {
+        return None;
+    }
+    if !v.state.over() {
+        v.state = State::Interrupted;
+        for s in v.steps.iter_mut().filter(|s| matches!(s.state, Mark::Running | Mark::Ready)) {
+            s.state = Mark::Stopped;
+        }
+    }
+    v.can_clean = past(id).join("pendiente.json").is_file();
+    Some(v)
+}
+
+/// Las que ya terminaron, la más reciente primero.
+pub fn history() -> Vec<RunView> {
+    // Si las rutinas son de otra ventana, no se sabe cuáles siguen vivas.
+    let sure = ours();
+    let live: Vec<String> = hold(&LIVE).iter().map(|l| l.id.clone()).collect();
+    let dirs = fs::read_dir(store::home().join(super::DIR).join("historial")).into_iter().flatten().flatten();
+    let ids = dirs.filter_map(|e| e.file_name().into_string().ok()).filter(|id| is_id(id) && !live.contains(id));
+    let mut list: Vec<RunView> =
+        ids.filter_map(|id| stored(&id)).filter(|v| sure || v.state != State::Interrupted).collect();
+    list.sort_by(|a, b| b.id.cmp(&a.id));
+    list
+}
+
+/// Una ejecución, siga en marcha o no.
+pub fn view(run: &str) -> Option<RunView> {
+    let live = hold(&LIVE).iter().find(|l| l.id == run).map(|l| l.edit(|v| v.clone()));
+    live.or_else(|| stored(run))
+}
+
+/// Lo último que escribió un paso.
+pub fn log(run: &str, step: usize) -> String {
+    const SHOWN: u64 = 128 << 10;
+    let read = || -> io::Result<String> {
+        let mut f = File::open(past(run).join(format!("{step}.txt")))?;
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(SHOWN)))?;
+        let mut bytes = Vec::new();
+        f.read_to_end(&mut bytes)?;
+        let text = String::from_utf8_lossy(&bytes);
+        // Si se corta, que empiece en una línea entera.
+        let cut = if len > SHOWN { text.find('\n').map_or(0, |i| i + 1) } else { 0 };
+        Ok(text[cut..].into())
+    };
+    if is_id(run) { read().unwrap_or_default() } else { String::new() }
+}
+
+/// Vuelve a abrir algo que esa ejecución ya abrió.
+pub fn run_open(run: &str, link: usize) -> Result<(), String> {
+    let v = view(run).ok_or("Esa ejecución ya no existe.")?;
+    let l = v.links.get(link).ok_or("Ese enlace ya no existe.")?;
+    open(&l.target, Path::new("")).map(drop)
+}
+
+/// Recoge lo que dejó una ejecución que se cortó.
+pub fn clean(run: &str) -> Result<(), String> {
+    if !ours() || hold(&LIVE).iter().any(|l| l.id == run) {
+        return Err("Esa ejecución sigue en marcha.".into());
+    }
+    let view = stored(run).ok_or("Esa ejecución ya no existe.")?;
+    let Ok(text) = fs::read_to_string(past(run).join("pendiente.json")) else { return Ok(()) };
+    let left: Leftover = serde_json::from_str(&text).map_err(|e| format!("No entiendo lo que quedó anotado: {e}"))?;
+    let mut vars = Vars { map: left.vars, secrets: Vec::new() };
+    for id in left.routine.secret_ids().into_iter().filter(|_| !left.external) {
+        let value = vault::get(&view.routine, &id).unwrap_or_default();
+        vars.secrets.push(value.clone());
+        vars.map.insert(id, value);
+    }
+    let live = Live {
+        id: run.into(),
+        routine: view.routine.clone(),
+        stop: AtomicBool::new(false),
+        answer: Mutex::new(None),
+        view: Mutex::new(view),
+    };
+    let mut job = Job {
+        live: Arc::new(live),
+        routine: left.routine,
+        source: None,
+        vars,
+        dir: left.dir,
+        data: left.data,
+        env: None,
+        external: left.external,
+        began: left.began,
+        wanted: BTreeMap::new(),
+        services: Vec::new(),
+    };
+    let done = job.tidy();
+    job.live.save();
+    done
+}
+
+/// Olvida las ejecuciones terminadas de una rutina. Las que tienen algo por recoger se conservan.
+pub fn clear_history(routine: &str) {
+    for v in history().into_iter().filter(|v| v.routine == routine && !v.can_clean) {
+        let _ = fs::remove_dir_all(past(&v.id));
+    }
+}
+
+/// Detiene todo y espera a que cada una recoja lo suyo.
+pub fn quit() {
+    for l in hold(&LIVE).iter() {
+        l.stop.store(true, Relaxed);
+        l.edit(|v| v.state = State::Stopping);
+    }
+    let start = Instant::now();
+    while !hold(&LIVE).is_empty() && start.elapsed() < Duration::from_secs(3 * LAST) {
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+// --- Preparar ---
+
+/// El nombre de cada ejecución es también el de su carpeta: ordena por fecha y sirve para nombrar cosas suyas.
+fn new_folder() -> Result<String, String> {
+    let base = past("");
+    let fail = |e: io::Error| format!("No pude guardar en {}: {e}", base.display());
+    fs::create_dir_all(&base).map_err(fail)?;
+    let mut ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    loop {
+        let id = format!("{ms:x}");
+        match fs::create_dir(base.join(&id)) {
+            Ok(()) => return Ok(id),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => ms += 1,
+            Err(e) => return Err(fail(e)),
+        }
+    }
+}
+
+fn step_views(r: &Routine) -> Vec<StepView> {
+    let new = |label: &str, kind: &str, last| StepView {
+        label: label.into(),
+        kind: kind.into(),
+        state: Mark::Pending,
+        detail: String::new(),
+        started: None,
+        ended: None,
+        last,
+    };
+    let of = |s: &Step, last| {
+        let kind = match s.kind {
+            Kind::Run => "run",
+            Kind::Serve => "serve",
+            Kind::Copy => "copy",
+            Kind::Open => "open",
+        };
+        new(&s.label, kind, last)
+    };
+    let mut out = vec![new("Comprobar lo necesario", "check", false)];
+    out.extend(r.repo.iter().map(|_| new("Preparar la versión", "version", false)));
+    out.extend(r.steps.iter().map(|s| of(s, false)));
+    out.extend(r.finally.iter().map(|s| of(s, true)));
+    out
+}
+
+fn chosen(r: &Routine, values: &BTreeMap<String, String>) -> Vec<(String, String)> {
+    let word = |c: &Control| {
+        let v = values.get(&c.id)?;
+        Some(match c.kind {
+            ControlKind::Switch if v == "true" => "sí".into(),
+            ControlKind::Switch => "no".into(),
+            ControlKind::Choice => c.options.iter().find(|o| o.value == *v).map_or(v, |o| &o.label).clone(),
+            ControlKind::File | ControlKind::Folder => file_name(Path::new(v)),
+            ControlKind::Text => v.clone(),
+            ControlKind::Secret => return None,
+        })
+    };
+    r.controls.iter().filter_map(|c| Some((c.label.clone(), word(c)?))).collect()
+}
+
+fn random() -> Result<String, String> {
+    let mut b = [0u8; 32];
+    getrandom::getrandom(&mut b).map_err(|e| format!("Tu sistema no me dio un valor al azar: {e}"))?;
+    Ok(b.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Todo texto de la rutina donde puede haber marcadores.
+fn texts(s: &Step) -> impl Iterator<Item = &String> {
+    [&s.dir, &s.ready, &s.from, &s.to, &s.target].into_iter().chain(&s.cmd).chain(s.env.values())
+}
+
+fn vars(r: &Routine, run: &str, setup: &Setup, ports: &BTreeMap<String, u16>) -> Result<Vars, String> {
+    let mut v = Vars { map: setup.values.clone(), secrets: Vec::new() };
+    for id in r.secret_ids() {
+        let value = vault::get(&r.id, &id).unwrap_or_default();
+        v.secrets.push(value.clone());
+        v.map.insert(id, value);
+    }
+    for (name, port) in ports {
+        v.map.insert(format!("puerto.{name}"), port.to_string());
+    }
+    for text in r.steps.iter().chain(&r.finally).flat_map(texts) {
+        for name in steps::names(text)?.into_iter().filter(|n| n.starts_with("azar.")) {
+            if !v.map.contains_key(name) {
+                let value = random()?;
+                v.secrets.push(value.clone());
+                v.map.insert(name.into(), value);
+            }
+        }
+    }
+    let time = chrono::Local::now();
+    let mut set = |k: &str, value: String| v.map.insert(k.into(), value);
+    set("ejecucion", run.into());
+    set("hoy", time.format("%Y-%m-%d").to_string());
+    set("ahora", time.format("%Y-%m-%d_%H-%M-%S").to_string());
+    set("rama", String::new());
+    set("commit", String::new());
+    Ok(v)
+}
+
+fn code(status: ExitStatus) -> String {
+    status.code().map_or("una señal del sistema".into(), |c| format!("el código {c}"))
+}
+
+/// Abre un enlace, una carpeta, un documento o una aplicación. Un programa suelto no: para eso está ejecutar.
+fn open(target: &str, base: &Path) -> Result<String, String> {
+    let low = target.to_ascii_lowercase();
+    if low.starts_with("http://") || low.starts_with("https://") {
+        return system::open_url(target).map(|_| target.into());
+    }
+    let path = base.join(target);
+    if path.exists() {
+        return system::open_path(&path).map(|_| path.to_string_lossy().into_owned());
+    }
+    if target.contains(['/', '\\']) || !apps::AVAILABLE {
+        return Err(format!("no encuentro {target}."));
+    }
+    let new = || apps::App { id: String::new(), name: target.into() };
+    apps::open(&apps::best(target, apps::known()).unwrap_or_else(new)).map(|_| target.into())
+}
+
+// --- Ejecutar ---
+
+impl Job {
+    fn drive(mut self) {
+        let result = self.work();
+        self.close(result);
+        hold(&LIVE).retain(|l| !Arc::ptr_eq(l, &self.live));
+        // Solo sobran las antiguas que ya no tienen nada pendiente.
+        for old in history().iter().filter(|v| v.routine == self.live.routine && !v.can_clean).skip(KEPT) {
+            let _ = fs::remove_dir_all(past(&old.id));
+        }
+    }
+
+    /// Hace algo mientras el paso `at` se muestra en curso, y anota cómo acabó.
+    fn doing(
+        &mut self,
+        at: usize,
+        work: impl FnOnce(&mut Self) -> Result<(Mark, String), String>,
+    ) -> Result<(), String> {
+        self.live.edit(|v| (v.steps[at].state, v.steps[at].started) = (Mark::Running, Some(now())));
+        self.live.save();
+        let done = work(self);
+        self.live.edit(|v| {
+            let s = &mut v.steps[at];
+            let (state, detail) = match &done {
+                Ok((m, d)) => (*m, d.clone()),
+                Err(e) if e == STOPPED => (Mark::Stopped, String::new()),
+                Err(e) => (Mark::Failed, e.clone()),
+            };
+            s.state = state;
+            // Sin nada mejor que decir, vale lo último que escribió el programa.
+            if !detail.is_empty() {
+                s.detail = detail;
+            }
+            s.ended = (state != Mark::Ready).then(now);
+        });
+        self.live.save();
+        done.map(drop)
+    }
+
+    fn work(&mut self) -> Result<(), String> {
+        let live = self.live.clone();
+        let stop: Stop = Some(&live.stop);
+        self.doing(0, |j| j.check())?;
+        fs::create_dir_all(&self.data).map_err(|e| format!("No pude crear {}: {e}", self.data.display()))?;
+        self.jot();
+        if let Some(repo) = self.routine.repo.clone() {
+            self.doing(1, |j| j.version(&repo, stop))?;
+            // La copia de trabajo ya tiene su sitio definitivo.
+            self.jot();
+        }
+        if stopped(stop) {
+            return Err(STOPPED.into());
+        }
+        self.live.state(State::Running);
+        self.began = true;
+        self.jot();
+        let first = self.first();
+        for (n, step) in self.routine.steps.clone().iter().enumerate() {
+            if stopped(stop) {
+                return Err(STOPPED.into());
+            }
+            self.watch().transpose()?;
+            let at = first + n;
+            if !self.applies(step) {
+                self.skip(at, "No hace falta con estas opciones");
+                continue;
+            }
+            if self.unchanged(n, step) {
+                self.skip(at, "Sin cambios desde la última vez");
+                continue;
+            }
+            match self.doing(at, |j| j.step(at, step, stop, if step.kind == Kind::Serve { READY } else { RUN })) {
+                Ok(()) => self.stamp(n),
+                Err(e) if e == STOPPED => return Err(e),
+                Err(e) if step.optional => {
+                    self.live.note(format!("«{}» no salió bien y seguí sin él: {e}", step.label))
+                }
+                Err(e) => return Err(format!("«{}»: {e}", step.label)),
+            }
+        }
+        if self.services.is_empty() {
+            return Ok(());
+        }
+        // Si ningún paso abrió nada, al menos se puede abrir lo que está funcionando.
+        self.live.edit(|v| {
+            let web = |s: &&StepView| s.state == Mark::Ready && s.detail.starts_with("http");
+            if let Some(target) = v.steps.iter().find(web).map(|s| s.detail.clone()).filter(|_| v.links.is_empty()) {
+                v.links.push(Link { label: "Abrir".into(), target });
+            }
+        });
+        self.live.state(State::Ready);
+        loop {
+            if stopped(stop) {
+                return Err(STOPPED.into());
+            }
+            if let Some(end) = self.watch() {
+                return end;
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// En qué lugar de la lista está el primer paso de la rutina.
+    fn first(&self) -> usize {
+        1 + usize::from(self.routine.repo.is_some())
+    }
+
+    fn applies(&self, s: &Step) -> bool {
+        s.when.iter().all(|w| self.vars.map.get(&w.control).is_some_and(|v| *v == w.is))
+    }
+
+    fn skip(&self, at: usize, why: &str) {
+        self.live.edit(|v| (v.steps[at].state, v.steps[at].detail) = (Mark::Skipped, why.into()));
+    }
+
+    /// Lo que se puede saber antes de tocar nada: mejor ahora que a mitad.
+    fn check(&mut self) -> Result<(Mark, String), String> {
+        let mine = |v: &RunView| v.routine == self.live.routine && v.can_clean;
+        for old in history().iter().filter(|v| mine(v)) {
+            if let Err(e) = clean(&old.id) {
+                self.live.note(format!("Sigue pendiente recoger algo de una ejecución anterior: {e}"));
+            }
+        }
+        let mut missing: Vec<String> = Vec::new();
+        let active: Vec<&Step> =
+            self.routine.steps.iter().chain(&self.routine.finally).filter(|s| self.applies(s)).collect();
+        for s in &active {
+            if let Some(name) = s.cmd.first().and_then(|c| steps::needs(c))
+                && steps::locate(name, None).is_none()
+                && !missing.iter().any(|m| m == name)
+            {
+                missing.push(name.into());
+            }
+        }
+        if !missing.is_empty() {
+            return Err(format!(
+                "No encuentro {} en este equipo. Instala lo que falta o revisa que esté en el PATH, y vuelve a probar.",
+                missing.join(" ni ")
+            ));
+        }
+        for c in &self.routine.controls {
+            let value = self.vars.map.get(&c.id).map_or("", |v| v);
+            let mut used = active.iter().flat_map(|s| texts(s));
+            let used = used.any(|t| steps::names(t).is_ok_and(|n| n.contains(&c.id.as_str())));
+            let there = match c.kind {
+                ControlKind::File => Path::new(value).is_file(),
+                ControlKind::Folder => Path::new(value).is_dir(),
+                ControlKind::Secret => !value.is_empty(),
+                _ => true,
+            };
+            if used && !there {
+                return Err(match value {
+                    "" => format!("Falta elegir «{}».", c.label),
+                    _ => format!("No encuentro «{}» en {value}. Si lo moviste, elige dónde está ahora.", c.label),
+                });
+            }
+        }
+        if self.routine.repo.is_some() {
+            match envs::free() {
+                Some(n) if n < FULL => {
+                    return Err(format!(
+                        "Queda muy poco espacio en {}. Libera al menos 1 GB o cambia la carpeta de los entornos.",
+                        envs::root().display()
+                    ));
+                }
+                Some(n) if n < LOW => {
+                    self.live.note(format!("Queda poco espacio donde se preparan las versiones: {} GB.", n >> 30));
+                }
+                _ => {}
+            }
+        } else if let Some(folder) = self.routine.folder.as_ref().filter(|f| !f.is_dir()) {
+            return Err(format!("No encuentro la carpeta {}. Cámbiala al editar la rutina.", folder.display()));
+        }
+        Ok((Mark::Done, "Todo está en su sitio".into()))
+    }
+
+    fn version(&mut self, path: &Path, stop: Stop) -> Result<(Mark, String), String> {
+        let repo = Repo::open(path)?;
+        let source = self.source.clone().map_or_else(|| repo.usual(), Ok)?;
+        let (version, notes) = repo.resolve(&source, stop)?;
+        self.live.edit(|v| {
+            v.version = Some(version.clone());
+            v.notes.extend(notes);
+        });
+        self.live.save();
+        if version.external {
+            self.outside(&version, stop)?;
+        }
+        let wanted = self.stamps(&repo, &version.sha);
+        let mut env = envs::take(&self.routine.id, &repo.mirror, &version.sha, &wanted)?;
+        // Lo que se instaló para otra versión no sirve para esta: se vuelve a preparar desde cero.
+        env.stamps.retain(|e| wanted.values().any(|v| v == e));
+        let keep = self.routine.steps.iter().enumerate();
+        let keep = keep.filter(|(n, _)| wanted.get(n).is_none_or(|v| env.stamps.contains(v)));
+        let keep: Vec<String> = keep.flat_map(|(_, s)| s.outputs.clone()).collect();
+        (env.sha, env.label) = (version.sha.clone(), version.label.clone());
+        self.dir = envs::dir(&env.name);
+        self.env = Some(env);
+        self.save_env();
+        repo.place(&self.dir, &version.sha, &keep, stop)?;
+        self.wanted = wanted;
+        let mut set = |k: &str, v: String| self.vars.map.insert(k.into(), v);
+        set("rama", version.label.clone());
+        set("commit", version.sha.clone());
+        set("carpeta", self.dir.to_string_lossy().into_owned());
+        Ok((Mark::Done, format!("{} · {}", version.label, &version.sha[..7.min(version.sha.len())])))
+    }
+
+    /// El código de fuera no recibe nada tuyo, y solo se ejecuta si lo autorizas para ese commit exacto.
+    fn outside(&mut self, version: &Version, stop: Stop) -> Result<(), String> {
+        self.external = true;
+        let mut off = Vec::new();
+        for c in self.routine.controls.iter().filter(|c| c.personal || c.kind == ControlKind::Secret) {
+            let none = if c.kind == ControlKind::Switch { "false" } else { "" };
+            let was = self.vars.map.insert(c.id.clone(), none.into());
+            if was.is_some_and(|w| w != none) {
+                off.push(format!("«{}»", c.label));
+            }
+        }
+        if !off.is_empty() {
+            self.live.note(format!("Es código de fuera, así que no recibe tus datos: desactivé {}.", off.join(", ")));
+            let words = chosen(&self.routine, &self.vars.map);
+            self.live.edit(|v| v.chosen = words);
+        }
+        if memory(&self.routine.id).trusted.contains(&version.sha) {
+            return Ok(());
+        }
+        let from = if version.kind == "Commit" {
+            "Este commit no está en ninguna rama del proyecto.".to_string()
+        } else {
+            format!("{} lo publicó desde una copia del proyecto que no controla tu equipo.", version.author)
+        };
+        let text = format!(
+            "{from} Si sigues, su código y lo que instale podrán leer y cambiar lo mismo que tú en este equipo. Revisa los cambios antes de ejecutarlo."
+        );
+        self.live.edit(|v| v.question = Some(text));
+        self.live.state(State::Asking);
+        let yes = loop {
+            if stopped(stop) {
+                return Err(STOPPED.into());
+            }
+            if let Some(a) = hold(&self.live.answer).take() {
+                break a;
+            }
+            thread::sleep(Duration::from_millis(80));
+        };
+        self.live.edit(|v| v.question = None);
+        if !yes {
+            return Err(STOPPED.into());
+        }
+        let trust = |m: &mut Memory| {
+            m.trusted.push(version.sha.clone());
+            let extra = m.trusted.len().saturating_sub(50);
+            m.trusted.drain(..extra);
+        };
+        remember(&self.routine.id, trust)?;
+        self.live.state(State::Preparing);
+        Ok(())
+    }
+
+    /// De cada paso con `inputs`, un resumen de lo que lo haría salir distinto.
+    fn stamps(&self, repo: &Repo, sha: &str) -> BTreeMap<usize, String> {
+        let one = |s: &Step| {
+            let mut h = Sha256::new();
+            let mut add = |t: &str| {
+                h.update((t.len() as u64).to_le_bytes());
+                h.update(t);
+            };
+            add(&s.script);
+            s.env.keys().for_each(|k| add(k));
+            for t in texts(s) {
+                add(t);
+                for c in steps::names(t).unwrap_or_default() {
+                    // Las opciones cuentan; lo que cambia en cada ejecución, no.
+                    if self.routine.controls.iter().any(|x| x.id == c) {
+                        add(self.vars.map.get(c).map_or("", |v| v));
+                    }
+                }
+            }
+            for p in &s.inputs {
+                add(p);
+                add(&repo.blob(sha, p));
+            }
+            h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+        };
+        let list = self.routine.steps.iter().enumerate().filter(|(_, s)| !s.inputs.is_empty());
+        list.map(|(n, s)| (n, one(s))).collect()
+    }
+
+    fn unchanged(&self, n: usize, s: &Step) -> bool {
+        let (Some(e), Some(v)) = (&self.env, self.wanted.get(&n)) else { return false };
+        e.stamps.contains(v) && s.outputs.iter().all(|o| self.dir.join(o).exists())
+    }
+
+    fn stamp(&mut self, n: usize) {
+        if let (Some(e), Some(v)) = (&mut self.env, self.wanted.get(&n)) {
+            e.stamps.insert(v.clone());
+            self.save_env();
+        }
+    }
+
+    /// Si no se puede anotar, la próxima vez se prepara de nuevo.
+    fn save_env(&self) {
+        let _ = self.env.as_ref().map(envs::save);
+    }
+
+    fn folder(&self, s: &Step) -> Result<PathBuf, String> {
+        let dir = self.dir.join(self.vars.fill(&s.dir)?);
+        if dir.is_dir() { Ok(dir) } else { Err(format!("no encuentro la carpeta {}.", dir.display())) }
+    }
+
+    fn launch(&self, at: usize, s: &Step) -> Result<Process, String> {
+        let cmd = s.cmd.iter().map(|c| self.vars.fill(c)).collect::<Result<Vec<_>, _>>()?;
+        let dir = self.folder(s)?;
+        let fail = |e: io::Error| format!("no pude iniciar {}: {e}", cmd[0]);
+        let script = match steps::interpreter(&cmd[0]).filter(|_| !s.script.is_empty()) {
+            Some((ext, _)) => {
+                let file = self.data.join(format!(".paso-{at}.{ext}"));
+                // PowerShell 5 lee como ANSI los archivos sin esta marca.
+                let bom = if ext == "ps1" { "\u{feff}" } else { "" };
+                fs::write(&file, format!("{bom}{}", s.script)).map_err(fail)?;
+                Some(file)
+            }
+            None => None,
+        };
+        let mut c = steps::command(&cmd, script.as_deref(), &dir, self.external)?;
+        for (k, v) in self.vars.map.iter().filter(|(_, v)| v.is_empty() || !self.vars.secrets.contains(v)) {
+            c.env(format!("MAESTRO_{}", k.replace('.', "_").to_uppercase()), v);
+        }
+        for (k, v) in &s.env {
+            c.env(k, self.vars.fill(v)?);
+        }
+        let mut log = Log::new(past(&self.live.id).join(format!("{at}.txt")));
+        log.line(&self.vars.hide(&format!("> {}", cmd.join(" "))));
+        log.line(&format!("  en {}\n", dir.display()));
+        let (from, to) = io::pipe().map_err(fail)?;
+        c.stdout(to.try_clone().map_err(fail)?).stderr(to);
+        let tree = Tree::spawn(&mut c).map_err(fail)?;
+        // `c` guarda el otro extremo: mientras exista, la lectura no terminaría nunca.
+        drop(c);
+        let (live, vars) = (self.live.clone(), self.vars.clone());
+        let log = thread::spawn(move || listen(from, log, &live, at, &vars));
+        Ok(Process { at, label: s.label.clone(), tree, log })
+    }
+
+    fn step(&mut self, at: usize, s: &Step, stop: Stop, usual: u64) -> Result<(Mark, String), String> {
+        let limit = Duration::from_secs(if s.limit > 0 { s.limit } else { usual });
+        let start = Instant::now();
+        match s.kind {
+            Kind::Copy => {
+                let place = |t: &str| self.vars.fill(t).map(|t| self.dir.join(t));
+                let own = [Some(self.data.as_path()), self.env.as_ref().map(|_| self.dir.as_path())];
+                let own: Vec<&Path> = own.into_iter().flatten().collect();
+                steps::copy(&place(&s.from)?, &place(&s.to)?, &own, stop).map(|n| (Mark::Done, n))
+            }
+            Kind::Open => {
+                let target = open(&self.vars.fill(&s.target)?, &self.dir)?;
+                self.live.edit(|v| v.links.push(Link { label: s.label.clone(), target: target.clone() }));
+                Ok((Mark::Done, target))
+            }
+            Kind::Run => {
+                let mut p = self.launch(at, s)?;
+                let end = loop {
+                    match p.tree.child.try_wait() {
+                        Ok(Some(status)) if status.success() => break Ok((Mark::Done, String::new())),
+                        Ok(Some(status)) => break Err(format!("terminó con {}.", code(status))),
+                        Err(e) => break Err(format!("lo perdí de vista: {e}")),
+                        Ok(None) if stopped(stop) => break Err(STOPPED.into()),
+                        Ok(None) if start.elapsed() > limit => {
+                            break Err(format!("no terminó en {}.", crate::when::span(limit.as_secs() as i64)));
+                        }
+                        Ok(None) => {}
+                    }
+                    if let Some(Err(e)) = self.watch() {
+                        break Err(e);
+                    }
+                    thread::sleep(Duration::from_millis(25));
+                };
+                p.end();
+                end.map_err(|e: String| self.explain(at, e))
+            }
+            Kind::Serve => {
+                let ready = self.vars.fill(&s.ready)?;
+                // Si algo ya contesta ahí, no es nuestro y no habría forma de distinguirlo.
+                if !ready.is_empty() && steps::responds(&ready) {
+                    return Err(format!("ya hay otro programa respondiendo en {ready}. No lo toco."));
+                }
+                self.live.edit(|v| v.steps[at].detail = "Esperando a que esté listo".into());
+                let mut p = self.launch(at, s)?;
+                let end = loop {
+                    match p.tree.child.try_wait() {
+                        Ok(Some(status)) => break Err(format!("se cerró antes de estar listo, con {}.", code(status))),
+                        Err(e) => break Err(format!("lo perdí de vista: {e}")),
+                        Ok(None) if stopped(stop) => break Err(STOPPED.into()),
+                        Ok(None) => {}
+                    }
+                    // Sin una dirección donde preguntar, basta con que no se cierre enseguida.
+                    let up = if ready.is_empty() { start.elapsed().as_secs() >= 1 } else { steps::responds(&ready) };
+                    if up {
+                        break Ok((Mark::Ready, if ready.is_empty() { "Abierto".into() } else { ready }));
+                    }
+                    if start.elapsed() > limit {
+                        let time = crate::when::span(limit.as_secs() as i64);
+                        break Err(format!("no respondió en {ready} después de {time}."));
+                    }
+                    thread::sleep(Duration::from_millis(200));
+                };
+                if end.is_ok() {
+                    self.services.push(p)
+                } else {
+                    p.end()
+                }
+                end.map_err(|e| self.explain(at, e))
+            }
+        }
+    }
+
+    /// Lo último que escribió un programa suele decir más que su código de salida.
+    fn explain(&self, at: usize, e: String) -> String {
+        // Las dos primeras líneas del registro son la orden y dónde se ejecutó.
+        let all = log(&self.live.id, at);
+        let last = all.lines().skip(2).filter(|l| !l.trim().is_empty()).last();
+        let Some(last) = last.filter(|_| e != STOPPED) else { return e };
+        format!("{e} Lo último que dijo: {}", last.trim().chars().take(240).collect::<String>())
+    }
+
+    /// Mira si se cerró algún servicio. Uno que se despide sin errores es alguien cerrando su ventana.
+    fn watch(&mut self) -> Option<Result<(), String>> {
+        let closed = |s: &mut Process| !matches!(s.tree.child.try_wait(), Ok(None));
+        let i = self.services.iter_mut().position(closed)?;
+        let mut s = self.services.remove(i);
+        let status = s.tree.child.try_wait().ok().flatten();
+        let fine = status.is_some_and(|s| s.success());
+        let (at, label) = (s.at, s.label.clone());
+        s.end();
+        let why = status.map_or("un error".into(), code);
+        let end = if fine { Ok(()) } else { Err(self.explain(at, format!("«{label}» se cerró con {why}."))) };
+        self.live.edit(|v| {
+            let s = &mut v.steps[at];
+            (s.state, s.ended) = (if fine { Mark::Done } else { Mark::Failed }, Some(now()));
+            s.detail = if fine { "Se cerró".into() } else { format!("Se cerró con {why}") };
+        });
+        Some(end)
+    }
+
+    // --- Recoger ---
+
+    fn close(&mut self, result: Result<(), String>) {
+        if self.began {
+            self.live.edit(|v| v.state = State::Stopping);
+        }
+        while let Some(s) = self.services.pop() {
+            let at = s.at;
+            s.end();
+            self.live.edit(|v| (v.steps[at].state, v.steps[at].ended) = (Mark::Stopped, Some(now())));
+        }
+        if let Err(e) = self.tidy() {
+            self.live.note(e);
+        }
+        if let Some(e) = self.env.take() {
+            envs::release(&e);
+        }
+        let state = match &result {
+            Ok(()) => State::Done,
+            Err(e) if e == STOPPED => State::Stopped,
+            Err(_) => State::Failed,
+        };
+        self.live.edit(|v| {
+            v.ended = Some(now());
+            v.question = None;
+            v.problem = result.err().filter(|e| e != STOPPED);
+        });
+        self.live.state(state);
+    }
+
+    /// Anota qué habría que recoger si esto se cortara ahora.
+    fn jot(&self) {
+        let secret = |v: &String| !v.is_empty() && self.vars.secrets.contains(v);
+        let left = Leftover {
+            routine: self.routine.clone(),
+            vars: self.vars.map.iter().filter(|(_, v)| !secret(v)).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            dir: self.dir.clone(),
+            data: self.data.clone(),
+            external: self.external,
+            began: self.began,
+        };
+        let text = serde_json::to_string(&left).unwrap_or_default();
+        let _ = store::write(&format!("{}/historial/{}/pendiente.json", super::DIR, self.live.id), &text);
+    }
+
+    /// Los pasos finales y la carpeta desechable. Si algo falla, queda anotado para volver a intentarlo.
+    fn tidy(&mut self) -> Result<(), String> {
+        let first = self.first() + self.routine.steps.len();
+        let mut failed = Vec::new();
+        let last = if self.began { self.routine.finally.clone() } else { Vec::new() };
+        for (n, s) in last.iter().enumerate() {
+            let at = first + n;
+            if !self.applies(s) {
+                self.skip(at, "No hace falta con estas opciones");
+            } else if let Err(e) = self.doing(at, |j| j.step(at, s, None, LAST))
+                && !s.optional
+            {
+                failed.push(format!("«{}»: {e}", s.label));
+            }
+        }
+        // La ruta sale de un archivo: solo se borra si es sin duda la de esta ejecución.
+        if self.data.ends_with(Path::new("datos").join(&self.live.id))
+            && let Err(e) = envs::remove(&self.data)
+        {
+            failed.push(format!("no pude borrar {}: {e}", self.data.display()));
+        }
+        if failed.is_empty() {
+            let _ = fs::remove_file(past(&self.live.id).join("pendiente.json"));
+            return Ok(());
+        }
+        Err(format!("No pude recogerlo todo. {}", failed.join(" ")))
+    }
+}
+
+/// El registro de un paso. No crece sin fin: al pasarse, se queda con la mitad más reciente.
+struct Log {
+    path: PathBuf,
+    file: Option<File>,
+    size: u64,
+}
+
+impl Log {
+    fn new(path: PathBuf) -> Self {
+        // Se añade al final: recoger más tarde no debe borrar lo que se dijo antes.
+        let file = File::options().create(true).append(true).open(&path).ok();
+        Self { size: fs::metadata(&path).map_or(0, |m| m.len()), path, file }
+    }
+    fn line(&mut self, text: &str) {
+        let Some(f) = &mut self.file else { return };
+        self.size += text.len() as u64 + 1;
+        let _ = f.write_all(format!("{text}\n").as_bytes());
+        if self.size > LOG_LIMIT {
+            self.file = None;
+            let bytes = fs::read(&self.path).unwrap_or_default();
+            let half = &bytes[bytes.len() / 2..];
+            let from = half.iter().position(|b| *b == b'\n').map_or(0, |i| i + 1);
+            let _ = fs::write(&self.path, [b"(el principio se recort\xc3\xb3)\n", &half[from..]].concat());
+            *self = Self::new(self.path.clone());
+        }
+    }
+}
+
+/// Guarda lo que dice un programa, línea a línea, y muestra la última.
+fn listen(mut from: impl Read, mut log: Log, live: &Live, at: usize, vars: &Vars) {
+    let mut buf = [0u8; 16 << 10];
+    let mut line: Vec<u8> = Vec::new();
+    let mut returned = false;
+    let mut emit = |line: &mut Vec<u8>, keep: bool| {
+        let text = vars.hide(&steps::clean_line(&steps::decode(line)));
+        line.clear();
+        if keep {
+            log.line(&text);
+        }
+        if !text.trim().is_empty() {
+            let short: String = text.trim().chars().take(180).collect();
+            // De un servicio importa si ya responde; lo que va diciendo está en el registro.
+            live.edit(|v| {
+                if v.steps[at].kind != "serve" {
+                    v.steps[at].detail = short;
+                }
+            });
+        }
+    };
+    while let Ok(n @ 1..) = from.read(&mut buf) {
+        for &b in &buf[..n] {
+            // Una barra de progreso reescribe su línea: se muestra, pero no llena el registro.
+            if returned && b != b'\n' && b != b'\r' {
+                emit(&mut line, false);
+            }
+            returned = b == b'\r';
+            match b {
+                b'\n' => emit(&mut line, true),
+                b'\r' => {}
+                _ if line.len() < 8000 => line.push(b),
+                _ => {}
+            }
+        }
+    }
+    if !line.is_empty() {
+        emit(&mut line, true);
+    }
+}

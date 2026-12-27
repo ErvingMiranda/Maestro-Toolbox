@@ -5,6 +5,7 @@ use crate::{
     apps::App,
     limits::Report,
     machine::Machine,
+    routines::{RunView, Saved, State as RunState},
     space::Folder,
     when,
 };
@@ -124,6 +125,30 @@ pub fn apps(favorites: &[App], all: &[App]) -> String {
         out = format!("Favoritas\n{}\n\n", names(favorites));
     }
     out + &format!("Todas\n{}\n\nPara abrir una: mst abrir nombre", names(all))
+}
+
+pub fn routines(list: &[Saved], past: &[RunView], now: i64) -> String {
+    if list.is_empty() {
+        return "Todavía no tienes rutinas. Crea la primera en la sección Rutinas de la ventana: mst app".into();
+    }
+    let name = |s: &Saved| s.routine.as_ref().map_or(&s.id, |r| &r.name).clone();
+    let wide = list.iter().map(|s| name(s).chars().count()).max().unwrap_or(0);
+    let row = |s: &Saved| {
+        let star = if s.memory.favorite { "★" } else { " " };
+        let last = past.iter().find(|v| v.routine == s.id).map(|v| {
+            let how = match v.state {
+                RunState::Done => "terminó bien",
+                RunState::Failed => "falló",
+                RunState::Interrupted => "se interrumpió",
+                _ => "se detuvo",
+            };
+            format!("{how} {}", when::due(v.started, now))
+        });
+        let what = if s.error.is_some() { "no se puede leer".into() } else { last.unwrap_or("sin estrenar".into()) };
+        format!("{star} {:<wide$}  {what}", name(s))
+    };
+    let rows: Vec<String> = list.iter().map(row).collect();
+    format!("{}\n\nPara ejecutar una: mst rutina nombre", rows.join("\n"))
 }
 
 pub fn machine(m: &Machine) -> String {

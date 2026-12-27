@@ -1,0 +1,476 @@
+//! Lo que hace falta para dar un paso: rellenar los datos, encontrar el programa, copiar y saber si algo ya responde.
+
+use crate::tex::{Tree, is_program, path_dirs};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::{self, Read},
+    net::{TcpListener, TcpStream, ToSocketAddrs},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Se consulta mientras se espera: si se pone a `true`, hay que dejarlo.
+pub(super) type Stop<'a> = Option<&'a AtomicBool>;
+pub(super) const STOPPED: &str = "Detenida.";
+
+pub(super) fn stopped(stop: Stop) -> bool {
+    stop.is_some_and(|s| s.load(Relaxed))
+}
+
+// --- Marcadores ---
+
+/// Los trozos de un texto: literal, o el nombre de un marcador como `{datos}`.
+/// Solo cuenta lo que parece un nombre: `{"a":1}`, `{}` y `${HOME}` se quedan como están. `{{` es una llave.
+fn pieces(text: &str) -> Result<Vec<(bool, &str)>, String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(['{', '}']) {
+        let (before, at) = rest.split_at(i);
+        out.push((false, before));
+        if at.starts_with("{{") || at.starts_with("}}") {
+            out.push((false, &at[..1]));
+            rest = &at[2..];
+            continue;
+        }
+        let body = at[1..].split_once('}').map(|(b, _)| b).filter(|_| at.starts_with('{'));
+        let name = body.filter(|b| {
+            b.starts_with(|c: char| c.is_ascii_lowercase())
+                && b.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'.')
+        });
+        match name {
+            Some(n) => {
+                out.push((true, n));
+                rest = &at[n.len() + 2..];
+            }
+            None => {
+                out.push((false, &at[..1]));
+                rest = &at[1..];
+            }
+        }
+    }
+    out.push((false, rest));
+    Ok(out)
+}
+
+pub(super) fn names(text: &str) -> Result<Vec<&str>, String> {
+    Ok(pieces(text)?.into_iter().filter(|p| p.0).map(|p| p.1).collect())
+}
+
+/// Lo que vale cada marcador en una ejecución.
+#[derive(Default, Clone)]
+pub(super) struct Vars {
+    pub map: BTreeMap<String, String>,
+    /// Lo que no debe aparecer en ningún registro.
+    pub secrets: Vec<String>,
+}
+
+impl Vars {
+    pub fn fill(&self, text: &str) -> Result<String, String> {
+        let mut out = String::new();
+        for (is_name, piece) in pieces(text)? {
+            out += if is_name {
+                self.map.get(piece).ok_or_else(|| format!("No sé cuánto vale {{{piece}}}."))?
+            } else {
+                piece
+            };
+        }
+        Ok(out)
+    }
+
+    pub fn hide(&self, line: &str) -> String {
+        // Un secreto muy corto taparía medio registro sin proteger nada.
+        self.secrets.iter().filter(|s| s.len() > 3).fold(line.to_string(), |l, s| l.replace(s.as_str(), "•••"))
+    }
+}
+
+// --- Programas ---
+
+/// Dónde está un programa. Con una ruta relativa se busca desde `dir`; con un nombre, en el PATH.
+pub(super) fn locate(name: &str, dir: Option<&Path>) -> Option<PathBuf> {
+    let tries: &[&str] =
+        if cfg!(windows) && Path::new(name).extension().is_none() { &[".exe", ".cmd", ".bat"] } else { &[""] };
+    let find =
+        |base: PathBuf| tries.iter().map(|e| PathBuf::from(format!("{}{e}", base.display()))).find(|p| is_program(p));
+    if name.contains(['/', '\\']) {
+        return find(dir.map_or_else(|| name.into(), |d| d.join(name)));
+    }
+    path_dirs(&env::var_os("PATH").unwrap_or_default()).into_iter().find_map(|d| find(d.join(name)))
+}
+
+/// Con qué se interpreta un script: extensión del archivo y argumentos que van delante.
+pub(super) fn interpreter(program: &str) -> Option<(&'static str, &'static [&'static str])> {
+    // Windows bloquea los scripts sin firmar por defecto. Esto vale solo para este proceso y para el archivo elegido.
+    const PS: &[&str] = &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"];
+    match program {
+        "powershell" => Some(("ps1", PS)),
+        "pwsh" => Some(("ps1", if cfg!(windows) { PS } else { &["-NoProfile", "-NonInteractive", "-File"] })),
+        "python" | "python3" | "py" => Some(("py", &["-u"])),
+        "node" => Some(("mjs", &[])),
+        "bash" | "sh" => Some(("sh", &[])),
+        _ => None,
+    }
+}
+
+/// Un script guardado se reconoce por su extensión, como haría el explorador de archivos.
+fn runner(file: &str) -> Option<&'static str> {
+    Some(match crate::system::ext(Path::new(file)).as_str() {
+        "ps1" if cfg!(windows) => "powershell",
+        "ps1" => "pwsh",
+        "py" if cfg!(windows) => "python",
+        "py" => "python3",
+        "js" | "mjs" | "cjs" => "node",
+        "sh" => "bash",
+        _ => return None,
+    })
+}
+
+/// El programa que tiene que estar instalado para dar un paso. Los que trae el proyecto se buscan después.
+pub(super) fn needs(first: &str) -> Option<&str> {
+    // Una ruta suelta dentro del proyecto se busca allí, cuando ya esté preparado.
+    if first.contains('{') { None } else { runner(first).or_else(|| (!first.contains(['/', '\\'])).then_some(first)) }
+}
+
+/// La orden completa. Cada argumento llega tal cual al programa, sin pasar por una shell.
+pub(super) fn command(cmd: &[String], script: Option<&Path>, dir: &Path, external: bool) -> Result<Command, String> {
+    let first = cmd.first().map_or("", |c| c.as_str());
+    let missing = |name: &str| {
+        if name.contains(['/', '\\']) {
+            format!("No encuentro «{name}» en {}.", dir.display())
+        } else {
+            format!("No encuentro «{name}» en este equipo. Instálalo o revisa que esté en el PATH.")
+        }
+    };
+    let file = script.map(Path::to_path_buf).or_else(|| runner(first).map(|_| dir.join(first)));
+    let mut out = match &file {
+        Some(file) => {
+            let with = if script.is_some() { first } else { runner(first).unwrap_or_default() };
+            if !file.is_file() {
+                return Err(missing(first));
+            }
+            let mut c = Command::new(locate(with, None).ok_or_else(|| missing(with))?);
+            c.args(interpreter(with).map_or(&[][..], |i| i.1)).arg(file);
+            c
+        }
+        None => Command::new(locate(first, Some(dir)).ok_or_else(|| missing(first))?),
+    };
+    out.args(&cmd[1.min(cmd.len())..]).current_dir(dir).stdin(Stdio::null());
+    if external {
+        out.env_clear().envs(safe_env());
+    }
+    // Que la salida llegue línea a línea, sin colores y con tildes.
+    out.envs([("NO_COLOR", "1"), ("PYTHONUNBUFFERED", "1"), ("PYTHONIOENCODING", "utf-8")]);
+    Ok(out)
+}
+
+/// Variables que un programa necesita para funcionar. Con código de fuera es lo único que hereda:
+/// ahí no llegan los tokens que tengas en tu entorno.
+fn safe_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    const KEEP: [&str; 33] = [
+        "PATH",
+        "PATHEXT",
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "WINDIR",
+        "COMSPEC",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "HOME",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "PROGRAMW6432",
+        "COMMONPROGRAMFILES",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "OS",
+        "USERNAME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "LC_ALL",
+        "JAVA_HOME",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XDG_RUNTIME_DIR",
+    ];
+    env::vars_os().filter(|(k, _)| KEEP.contains(&k.to_string_lossy().to_uppercase().as_str())).collect()
+}
+
+pub(super) struct Output {
+    pub ok: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Ejecuta y devuelve lo que dijo. Si se detiene o se pasa de tiempo, no deja nada vivo.
+pub(super) fn capture(cmd: &mut Command, limit: Duration, stop: Stop) -> Result<Output, String> {
+    let name = crate::file_name(Path::new(cmd.get_program()));
+    let mut tree = Tree::spawn(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))
+        .map_err(|e| format!("No pude iniciar {name}: {e}"))?;
+    fn drain(from: Option<impl Read + Send + 'static>) -> thread::JoinHandle<String> {
+        thread::spawn(move || {
+            let mut v = Vec::new();
+            let _ = from.map(|f| f.take(32 << 20).read_to_end(&mut v));
+            decode(&v)
+        })
+    }
+    let (out, err) = (drain(tree.child.stdout.take()), drain(tree.child.stderr.take()));
+    let start = Instant::now();
+    let ended = loop {
+        match tree.child.try_wait() {
+            Ok(Some(status)) => break Ok(status.success()),
+            Ok(None) if stopped(stop) => break Err(STOPPED.to_string()),
+            Ok(None) if start.elapsed() > limit => break Err(format!("{name} no respondió en {} s.", limit.as_secs())),
+            Ok(None) => thread::sleep(Duration::from_millis(15)),
+            Err(e) => break Err(format!("Perdí de vista a {name}: {e}")),
+        }
+    };
+    drop(tree);
+    let (stdout, stderr) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    ended.map(|ok| Output { ok, stdout, stderr })
+}
+
+/// Casi todo escribe en UTF-8. Lo que no, en Windows, usa la página de códigos de la consola.
+pub(super) fn decode(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.into(),
+        #[cfg(windows)]
+        Err(_) => console_text(bytes),
+        #[cfg(not(windows))]
+        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+#[cfg(windows)]
+fn console_text(bytes: &[u8]) -> String {
+    const CP_OEMCP: u32 = 1;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MultiByteToWideChar(page: u32, flags: u32, from: *const u8, len: i32, to: *mut u16, room: i32) -> i32;
+    }
+    let mut wide = vec![0u16; bytes.len()];
+    let Ok(len) = i32::try_from(bytes.len()) else { return String::from_utf8_lossy(bytes).into_owned() };
+    // SAFETY: cada byte da como mucho una unidad UTF-16, así que siempre cabe.
+    let n = unsafe { MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), len) };
+    String::from_utf16_lossy(&wide[..n.max(0) as usize])
+}
+
+/// Quita los colores y movimientos de cursor que algunos programas escriben igualmente.
+pub(super) fn clean_line(line: &str) -> String {
+    let mut out = String::new();
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\x1b' => match chars.next() {
+                Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
+                Some(']') => while chars.next().is_some_and(|c| c != '\x07' && c != '\\') {},
+                _ => {}
+            },
+            '\t' => out.push_str("    "),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out.trim_end().into()
+}
+
+// --- Copiar ---
+
+/// Copia sin tocar el original. Fuera de `own`, las carpetas desechables de la ejecución, nunca reemplaza nada.
+pub(super) fn copy(from: &Path, to: &Path, own: &[&Path], stop: Stop) -> Result<String, String> {
+    let fail = |e: io::Error| {
+        if stopped(stop) {
+            STOPPED.into()
+        } else {
+            format!("No pude copiar {} a {}: {e}", from.display(), to.display())
+        }
+    };
+    let source = fs::canonicalize(from).map_err(|_| format!("No encuentro {}.", from.display()))?;
+    let parent = to.parent().ok_or("El destino de la copia no es válido.")?;
+    let inside = own.iter().any(|o| to.starts_with(o));
+    if to.exists() && !(inside && source.is_file() && to.is_file()) {
+        return Err(format!(
+            "{} ya existe y no voy a reemplazarlo. Cambia el destino; con {{ahora}} será distinto cada vez.",
+            to.display()
+        ));
+    }
+    fs::create_dir_all(parent).map_err(fail)?;
+    if fs::canonicalize(parent).is_ok_and(|p| p.starts_with(&source)) {
+        return Err("El destino está dentro de lo que se copia.".into());
+    }
+    // Se copia con otro nombre y se renombra al final: a medias nunca parece terminada.
+    let tmp = parent.join(format!(".{}.maestro-parcial", crate::file_name(to)));
+    let done = if source.is_dir() { copy_dir(&source, &tmp, stop) } else { copy_file(&source, &tmp) };
+    let done = done.and_then(|n| fs::rename(&tmp, to).map(|_| n));
+    if done.is_err() {
+        let _ = if tmp.is_dir() { fs::remove_dir_all(&tmp) } else { fs::remove_file(&tmp) };
+    }
+    let n = done.map_err(fail)?;
+    Ok(if n == 1 { "1 archivo".into() } else { format!("{n} archivos") })
+}
+
+/// Si alguien escribe en el original mientras se copia, se repite: media escritura no sirve.
+fn copy_file(from: &Path, to: &Path) -> io::Result<u64> {
+    let mark = || fs::metadata(from).and_then(|m| Ok((m.len(), m.modified()?)));
+    for _ in 0..5 {
+        let before = mark()?;
+        fs::copy(from, to)?;
+        if mark()? == before {
+            // Una copia de algo protegido contra escritura también sirve para trabajar.
+            #[cfg(windows)]
+            if let Ok(m) = fs::metadata(to) {
+                let mut p = m.permissions();
+                #[allow(clippy::permissions_set_readonly_false)]
+                p.set_readonly(false);
+                let _ = fs::set_permissions(to, p);
+            }
+            return Ok(1);
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    Err(io::Error::other("otro programa no deja de escribir en el original"))
+}
+
+fn copy_dir(from: &Path, to: &Path, stop: Stop) -> io::Result<u64> {
+    fs::create_dir_all(to)?;
+    let mut n = 0;
+    for e in fs::read_dir(from)? {
+        if stopped(stop) {
+            return Err(io::Error::other(STOPPED));
+        }
+        let e = e?;
+        let kind = e.file_type()?;
+        // Un enlace podría llevar a cualquier sitio, o a sí mismo.
+        if kind.is_dir() {
+            n += copy_dir(&e.path(), &to.join(e.file_name()), stop)?;
+        } else if kind.is_file() {
+            n += copy_file(&e.path(), &to.join(e.file_name()))?;
+        }
+    }
+    Ok(n)
+}
+
+// --- Puertos ---
+
+fn free(port: u16) -> bool {
+    // Alguien puede escuchar solo en IPv4, solo en IPv6 o en todas las direcciones.
+    let taken = |a: &str| {
+        a.to_socket_addrs()
+            .is_ok_and(|mut a| a.any(|a| TcpStream::connect_timeout(&a, Duration::from_millis(150)).is_ok()))
+    };
+    TcpListener::bind(("127.0.0.1", port)).is_ok()
+        && TcpListener::bind(("0.0.0.0", port)).is_ok()
+        && !taken(&format!("[::1]:{port}"))
+}
+
+/// El preferido si está libre y nadie más lo tiene pedido; si no, otro cualquiera.
+pub(super) fn port(prefer: u16, used: &[u16]) -> Result<u16, String> {
+    if prefer != 0 && !used.contains(&prefer) && free(prefer) {
+        return Ok(prefer);
+    }
+    for _ in 0..50 {
+        let any = TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map(|a| a.port());
+        let p = any.map_err(|e| format!("No encuentro un puerto libre: {e}"))?;
+        if !used.contains(&p) && free(p) {
+            return Ok(p);
+        }
+    }
+    Err("No encuentro un puerto libre.".into())
+}
+
+/// ¿Acepta la conexión? Windows tarda dos segundos en rendirse si el puerto está cerrado; esto, no.
+fn listens(at: &str) -> bool {
+    let limit = Duration::from_millis(300);
+    at.to_socket_addrs().is_ok_and(|mut a| a.any(|a| TcpStream::connect_timeout(&a, limit).is_ok()))
+}
+
+/// ¿Ya responde? Una dirección web tiene que contestar algo que no sea un error suyo; `equipo:puerto`, aceptar la conexión.
+pub(super) fn responds(ready: &str) -> bool {
+    if let Some((scheme, rest)) = ready.split_once("://") {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+        let full = if host.contains(':') {
+            host.into()
+        } else {
+            format!("{host}:{}", if scheme == "https" { 443 } else { 80 })
+        };
+        if !listens(&full) {
+            return false;
+        }
+        let limit = Duration::from_secs(3);
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(limit))
+                .http_status_as_error(false)
+                .max_redirects(0)
+                .build(),
+        );
+        return agent.get(ready).call().is_ok_and(|r| r.status().as_u16() < 500);
+    }
+    listens(ready)
+}
+
+#[test]
+fn rellena_solo_los_marcadores() {
+    let v = Vars {
+        map: [("datos", "C:\\d d"), ("puerto.web", "5173")].map(|(k, v)| (k.into(), v.into())).into(),
+        secrets: vec!["clave-larga".into(), "ab".into()],
+    };
+    assert_eq!(v.fill("{datos}/x --port={puerto.web}").unwrap(), "C:\\d d/x --port=5173");
+    // Nada de esto es un marcador, y lo que lleva dentro un valor tampoco se vuelve a leer.
+    for same in [r#"{"a":1}"#, "find {} ;", "${HOME}", "a } b {", ""] {
+        assert_eq!(v.fill(same).unwrap(), same);
+    }
+    assert_eq!(v.fill("awk '{{print}}'").unwrap(), "awk '{print}'");
+    assert!(v.fill("{pueto.web}").is_err());
+    assert_eq!(names("{a}{{b}}{c.d}").unwrap(), ["a", "c.d"]);
+    assert_eq!(v.hide("x clave-larga ab"), "x ••• ab");
+    assert_eq!(clean_line("\x1b[32mlisto\x1b[0m\r"), "listo");
+}
+
+#[test]
+fn copia_sin_reemplazar_nada_ajeno() {
+    let dir = env::temp_dir().join(format!("maestro-copiar-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let (from, own) = (dir.join("original"), dir.join("propia"));
+    fs::create_dir_all(from.join("sub")).unwrap();
+    fs::create_dir_all(&own).unwrap();
+    fs::write(from.join("sub/a.txt"), "uno").unwrap();
+    fs::write(from.join("b.txt"), "dos").unwrap();
+    assert_eq!(copy(&from, &dir.join("copia"), &[&own], None).unwrap(), "2 archivos");
+    assert_eq!(fs::read_to_string(dir.join("copia/sub/a.txt")).unwrap(), "uno");
+    // Ni una carpeta que existe, ni un archivo que existe, ni dentro de sí misma.
+    assert!(copy(&from, &dir.join("copia"), &[&own], None).unwrap_err().contains("ya existe"));
+    fs::write(dir.join("mio.txt"), "mío").unwrap();
+    assert!(copy(&from.join("b.txt"), &dir.join("mio.txt"), &[&own], None).is_err());
+    assert_eq!(fs::read_to_string(dir.join("mio.txt")).unwrap(), "mío");
+    assert!(copy(&from, &from.join("sub/otra"), &[&own], None).unwrap_err().contains("dentro"));
+    // En la carpeta desechable sí: es de esta ejecución.
+    copy(&from.join("b.txt"), &own.join("x.txt"), &[&own], None).unwrap();
+    copy(&from.join("sub/a.txt"), &own.join("x.txt"), &[&own], None).unwrap();
+    assert_eq!(fs::read_to_string(own.join("x.txt")).unwrap(), "uno");
+    let halted = AtomicBool::new(true);
+    assert_eq!(copy(&from, &dir.join("nueva"), &[&own], Some(&halted)).unwrap_err(), STOPPED);
+    assert!(!dir.join("nueva").exists() && !dir.join(".nueva.maestro-parcial").exists());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn un_puerto_ocupado_se_cambia_por_otro() {
+    let busy = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let p = busy.local_addr().unwrap().port();
+    let other = port(p, &[]).unwrap();
+    assert!(other != p && other != 0);
+    assert!(responds(&format!("127.0.0.1:{p}")) && !responds(&format!("http://127.0.0.1:{other}/")));
+    assert_ne!(port(other, &[other]).unwrap(), other);
+}

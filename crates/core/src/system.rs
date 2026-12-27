@@ -40,6 +40,15 @@ pub fn open_external_doc(p: &Path) -> Result<(), String> {
     }
 }
 
+/// Abre una carpeta o un documento con su aplicación de siempre. Lo que podría ejecutarse, no.
+pub fn open_path(p: &Path) -> Result<(), String> {
+    let e = ext(p);
+    if p.is_dir() || VIEWABLE.contains(&e.as_str()) || EXTERNAL.contains(&e.as_str()) {
+        return open_default(p.as_os_str());
+    }
+    if viewable(p) { open_window(Some(p.as_os_str())) } else { Err(format!("No abro archivos «.{e}».")) }
+}
+
 pub fn open_url(u: &str) -> Result<(), String> {
     let l = u.to_ascii_lowercase();
     if !(l.starts_with("https://") || l.starts_with("http://")) {

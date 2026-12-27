@@ -99,7 +99,9 @@ pub(crate) fn read(name: &str) -> String {
 pub(crate) fn write(name: &str, text: &str) -> Result<(), String> {
     let dir = home();
     let fail = |e: std::io::Error| format!("No pude guardar en {}: {e}", dir.display());
-    fs::create_dir_all(&dir).map_err(fail)?;
+    if let Some(parent) = dir.join(name).parent() {
+        fs::create_dir_all(parent).map_err(fail)?;
+    }
     // Escribir aparte y renombrar: un corte a mitad no deja el archivo vacío.
     let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
     fs::write(&tmp, text).map_err(fail)?;
@@ -159,11 +161,21 @@ pub fn add_recent(p: &Path) {
     let _ = write("recientes.txt", &text.join("\n"));
 }
 
+/// Una carpeta temporal para todas las pruebas que guardan algo: ninguna toca tu configuración.
+#[cfg(test)]
+pub(crate) fn test_home() -> PathBuf {
+    static HOME: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
+        let dir = env::temp_dir().join(format!("maestro-prueba-{}", std::process::id()));
+        // SAFETY: se cambia una sola vez, y nadie más en las pruebas cambia el entorno.
+        unsafe { env::set_var("MAESTRO_HOME", &dir) };
+        dir
+    });
+    HOME.clone()
+}
+
 #[test]
 fn recuerda_notas_recientes_y_tema() {
-    let dir = env::temp_dir().join(format!("maestro-prueba-{}", std::process::id()));
-    // SAFETY: es la única prueba que lee o cambia MAESTRO_HOME.
-    unsafe { env::set_var("MAESTRO_HOME", &dir) };
+    let dir = test_home();
     assert_eq!(theme(), Theme::Bosque);
     set_theme(Theme::Atardecer).unwrap();
     assert_eq!(theme(), Theme::Atardecer);
@@ -198,5 +210,7 @@ fn recuerda_notas_recientes_y_tema() {
     add_recent(Path::new("/d/15.md"));
     assert_eq!(recents().len(), 12);
     assert_eq!(recents()[0], Path::new("/d/15.md"));
-    fs::remove_dir_all(&dir).unwrap();
+    for name in ["tema.txt", "estilo.txt", "notas.md", "recientes.txt"] {
+        fs::remove_file(dir.join(name)).unwrap();
+    }
 }
