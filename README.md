@@ -11,7 +11,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-MIT-5d8570?style=flat-square&labelColor=21392d" alt="Licencia MIT"></a>
 </p>
 
-Maestro es **una sola bandeja** para las cosas pequeñas del día: ver un documento, hacer una cuenta, convertir un color, guardar una nota, saber qué tarea toca entregar, abrir una aplicación o descubrir qué llenó el disco. Le sueltas lo que tengas a mano y averigua qué es. Nació como mi caja de herramientas de estudiante de Ingeniería en Sistemas y está pensada para que también sea la tuya.
+Maestro es **una sola bandeja** para las cosas pequeñas del día: ver un documento, hacer una cuenta, convertir un color, guardar una nota, saber qué tarea toca entregar, abrir una aplicación, preparar un proyecto con un botón o descubrir qué llenó el disco. Le sueltas lo que tengas a mano y averigua qué es. Nació como mi caja de herramientas de estudiante de Ingeniería en Sistemas y está pensada para que también sea la tuya.
 
 <img src="docs/assets/demo.webp" width="100%" alt="La ventana de Maestro en uso: se escribe algo en la bandeja y la respuesta aparece al momento.">
 
@@ -44,6 +44,7 @@ También queda en el menú Inicio, por si hoy no tienes ganas de terminal. Para 
 | `mst nota comprar pan` | La guarda. Si escribes tres palabras o más, ni siquiera hace falta `nota` |
 | `mst tareas` | Lo que tienes pendiente en Moodle |
 | `mst abrir spotify` | Abre la aplicación |
+| `mst rutina respaldo` | Ejecuta una de tus rutinas |
 | `mst equipo` | Cómo van el procesador, la memoria y los discos |
 | `mst espacio Descargas` | Qué ocupa esa carpeta, de mayor a menor |
 | `mst limites` | Cuánto te queda de Codex, Claude Code, Antigravity, Copilot o Grok Build, según los que uses |
@@ -61,6 +62,18 @@ Cada documento se puede leer en cuatro estilos: **Maestro**, **Académico** para
 <img src="docs/assets/estilos.png" width="100%" alt="El mismo apunte de integrales en los cuatro estilos de lectura: Maestro, Académico, Cuaderno y Pizarra.">
 
 También muestra PDF, imágenes, código con colores, CSV como tabla, cuadernos de Jupyter, JSON, texto y HTML, este último con los scripts apagados. Un `.tex` se compila con el motor que ya tengas instalado (Tectonic, pdfLaTeX o XeLaTeX), y solo cuando pulsas el botón. Los documentos de Office se abren en tu aplicación de siempre.
+
+## Rutinas: varios pasos, un botón
+
+Hay cosas que siempre haces en el mismo orden: instalar, cargar datos, arrancar el servidor y abrir el navegador. O copiar una carpeta antes de tocarla. Una **rutina** guarda esos pasos y los ejecuta con un clic, con interruptores para lo que cambia cada vez.
+
+<img src="docs/assets/rutinas.png" width="100%" alt="La vista Rutinas con una en marcha arriba y cuatro tarjetas debajo, cada una con su botón Ejecutar. Los datos son de ejemplo.">
+
+Dale una carpeta o un script y Maestro propone los pasos. Si el proyecto usa Git, eliges qué ejecutar: una rama, un Pull Request o un commit. Lo prepara en una copia aparte, así que tu carpeta no cambia y puedes tener dos versiones abiertas a la vez para compararlas. El código de otras personas no se ejecuta hasta que lo autorizas.
+
+<img src="docs/assets/rutina.png" width="100%" alt="Una rutina de ejemplo ya lista: a la izquierda la versión y las opciones, y a la derecha los pasos hechos, con una bolita que marca por dónde va.">
+
+La [guía de Rutinas](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Rutinas) explica cómo crear la tuya.
 
 ## Tu equipo, de un vistazo
 
@@ -138,7 +151,7 @@ flowchart LR
     end
     subgraph core["crates/core"]
         lib["detect.rs<br/>action.rs"]
-        cosas["calc, markdown, formats, tex<br/>academia, limits<br/>machine, space, apps"]
+        cosas["calc, markdown, formats, tex<br/>academia, limits<br/>machine, space, apps<br/>routines"]
         base["store, system<br/>say, when"]
     end
     bins -->|sin argumentos| tui
@@ -172,7 +185,7 @@ El porqué de cada pieza está en [docs/arquitectura.md](docs/arquitectura.md).
 
 - **Windows es donde lo uso y lo pruebo.** En macOS y Linux compila y pasa las pruebas automáticas, pero nadie ha usado la ventana a mano. Trátalo como experimental y [cuéntame](https://github.com/ErvingMiranda/Maestro-Toolbox/issues/new/choose) cómo te fue.
 - **El instalador no está firmado.** De ahí el aviso de SmartScreen.
-- **Tus datos se quedan contigo.** Notas, ajustes, favoritas y recientes son archivos de texto en `%APPDATA%\Maestro` o `~/.config/maestro`. No hay telemetría. Solo usa la red para tu Moodle, los enlaces que abres y tus agentes de código cuando preguntas por tus límites.
+- **Tus datos se quedan contigo.** Notas, ajustes, favoritas y recientes son archivos de texto en `%APPDATA%\Maestro` o `~/.config/maestro`. No hay telemetría. Solo usa la red para tu Moodle, los enlaces que abres, los proyectos de Git de tus rutinas y tus agentes de código cuando preguntas por tus límites.
 
 ## Sigue por aquí
 

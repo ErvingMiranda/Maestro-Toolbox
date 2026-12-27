@@ -8,6 +8,7 @@
 **Usar**
 
 - [[Visor|Visor]]
+- [[Rutinas|Rutinas]]
 - [[Tu equipo|Equipo]]
 - [[Aplicaciones y atajo|Aplicaciones]]
 - [[Academia|Academia]]

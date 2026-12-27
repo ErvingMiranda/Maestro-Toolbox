@@ -65,6 +65,10 @@ It's in the Start menu too. For macOS, Linux or building it yourself, see the [i
   </tr>
 </table>
 
+**Routines** run several steps with one button: install, load sample data, start the server and open the browser, or back up a folder before you touch it. Point Maestro at a project or a script and it suggests the steps. With Git, you pick a branch, a pull request or a commit, and it's prepared in a separate copy, so your folder never changes. Code from other people doesn't run until you allow it.
+
+<img src="docs/assets/rutinas.png" width="100%" alt="The Rutinas view with one routine running and four cards below, using sample data.">
+
 **Your apps** (Windows only for now). Everything in your Start menu, with your favourites on the home screen. `mst atajo m` makes **Ctrl + Alt + M** open Maestro from anywhere; Windows watches for the shortcut, so nothing stays running.
 
 **Academia** connects to your Moodle: due dates, attendance, task details and attachments. You can upload a file or submit a draft; Maestro shows you what it's about to do, waits for your confirmation and then checks in Moodle that it went through. Your password is never stored, and the token goes to your system's credential store. `mst tareas demo` lets you look around without an account.
@@ -110,7 +114,7 @@ The [Spanish README](README.md#cómo-está-hecho) has a diagram of the code.
 - **Windows is where I use and test it.** On macOS and Linux it compiles and passes the automated tests, but nobody has tried the window by hand. Treat it as experimental.
 - **The installer isn't signed**, hence the SmartScreen warning.
 - **Moodle needs its mobile app service enabled.** Sites that sign in through SSO aren't supported, and group submissions open in Moodle.
-- **Your data stays with you.** Notes, settings, favourites and recent files are plain text in `%APPDATA%\Maestro` or `~/.config/maestro`. There is no telemetry. The network is used only for your Moodle, the links you open, and your coding agents' own programs when you ask for your limits.
+- **Your data stays with you.** Notes, settings, favourites and recent files are plain text in `%APPDATA%\Maestro` or `~/.config/maestro`. There is no telemetry. The network is used only for your Moodle, the links you open, the Git projects in your routines, and your coding agents' own programs when you ask for your limits.
 
 ## Where to go next
 

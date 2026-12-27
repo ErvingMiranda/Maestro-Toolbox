@@ -6,6 +6,7 @@ Maestro no tiene telemetría, cuentas propias ni servidor. Lo que haces se queda
 | --- | --- |
 | Usas Academia | Tu Moodle, directamente y solo por HTTPS |
 | Abres un enlace, o `mst actualizar` | Tu navegador abre esa página |
+| Ejecutas una rutina con un proyecto de Git, o actualizas sus ramas | El servidor de ese proyecto, con las credenciales que Git ya tenga. Para los Pull Requests, también la API pública de GitHub, sin identificarte |
 | Pides `mst limites` | Los agentes de código que tengas instalados. Cada uno consulta a su propio servicio con su sesión |
 
 Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicaciones y usar la demo de Academia funcionan sin conexión. Maestro no comprueba actualizaciones por su cuenta.
@@ -19,6 +20,8 @@ Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicac
 - **Dirección de tu Moodle y usuario**: en `academia.json`, en la misma carpeta de datos, si recordaste la sesión.
 - **Contraseña de Moodle**: en ningún sitio.
 - **Cuota de Claude Code**: porcentajes y horas, si [[conectaste Claude Code|Limites]]. Maestro cambia entonces una clave de su `settings.json`, con tu permiso, y deja una copia al lado.
+- **Rutinas**: sus pasos, lo que elegiste y lo que escribieron las últimas 20 ejecuciones de cada una, en `rutinas`, dentro de la carpeta de datos. Las contraseñas de una rutina van al almacén de credenciales y se tapan en los registros.
+- **Copias de trabajo de tus proyectos**: en la caché de tu usuario. Las ves y las borras en Rutinas.
 - **PDF compilados de LaTeX**: en la carpeta temporal del sistema. Al compilar, Maestro borra los que tengan más de una semana.
 
 ## Cómo se protege de un documento ajeno
@@ -29,7 +32,6 @@ Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicac
 - Mientras escribes, Maestro no consulta rutas de red como `\\servidor\carpeta`. Solo lo hace si pides abrir una. Windows podría enviar tus credenciales a ese servidor.
 - Los enlaces solo se abren si son `http` o `https`. Office se abre con tu aplicación; un ejecutable, nunca.
 - LaTeX solo se compila cuando pulsas el botón.
-
 - Un cuaderno de Jupyter se muestra con sus resultados guardados. No se ejecuta y el HTML que traiga se omite.
 
 ## Cómo se protegen tus archivos
@@ -37,6 +39,14 @@ Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicac
 - Borrar es siempre enviar a la Papelera, con confirmación.
 - Solo se puede enviar algo que esté dentro de la carpeta que acabas de medir.
 - Los discos, las carpetas del sistema y las principales de tu usuario están bloqueados.
+
+## Cómo se protegen tus proyectos
+
+- Una rutina prepara la versión elegida en una copia aparte. Tu carpeta, tus ramas, lo que no confirmaste y tu stash no cambian.
+- El código de fuera no se ejecuta, ni siquiera al instalar dependencias, hasta que lo autorizas. El permiso vale para ese commit.
+- Lo que marcaste como personal y las contraseñas no llegan al código de fuera.
+- Los pasos nunca pasan por una terminal, así que un nombre raro es un argumento y no una orden.
+- Detener una rutina cierra solo lo que ella abrió. Mira [[Rutinas|Rutinas#código-de-otras-personas]].
 
 ## Cómo se protege tu Moodle
 
@@ -47,6 +57,7 @@ Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicac
 
 - Un programa malicioso que ya se ejecute con tu usuario puede leer lo mismo que tú, incluido el almacén de credenciales.
 - Un documento LaTeX en el que confiaste y no debías puede leer tus archivos al compilar.
+- Una rutina ejecuta programas con tu usuario. El código que autorices puede leer tus archivos, igual que si lo ejecutaras tú.
 - El instalador no está firmado. Descárgalo solo de la [página de Releases](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest).
 
 ## Encontré un fallo de seguridad

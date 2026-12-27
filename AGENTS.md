@@ -12,6 +12,8 @@ Maestro es una bandeja: recibe texto o un archivo, decide qué es y actúa. Esta
 | cambiar la interfaz de terminal | `crates/cli/src/tui.rs` |
 | añadir un comando que la ventana pueda pedir | `app/src/`, y registrarlo en `main.rs` |
 | que Límites conozca otro agente | `crates/core/src/limits/agents.rs` y `AGENTS`, en `limits.rs` |
+| que una rutina haga otra cosa | `crates/core/src/routines/run.rs`; qué puede llevar, en `routines.rs` |
+| que Maestro proponga pasos para otro tipo de proyecto | `crates/core/src/routines/suggest.rs` |
 | cambiar una pantalla | `app/ui/js/<vista>.js` y `app/ui/css/` |
 
 ## Órdenes
@@ -35,10 +37,11 @@ Usa `MAESTRO_HOME` con una carpeta temporal para no tocar datos reales. Con `MAE
 3. **Nada irreversible sin preguntar.** Escribir en Moodle o mandar algo a la Papelera pide confirmación y dice antes qué va a pasar.
 4. **Lo ajeno es texto.** En la interfaz se usa `textContent`; `innerHTML` queda para lo que el núcleo ya limpió.
 5. **Nunca pases por una shell.** Los nombres de archivo son argumentos, no órdenes.
-6. **Sin dependencias para lo que se resuelve en pocas líneas.** Si añades una, anótala en `THIRD_PARTY_NOTICES.md`.
-7. **Comentarios breves, y solo para explicar un porqué** que el código no puede decir.
-8. **La lógica nueva lleva una prueba** que falle sin ella, al final del mismo archivo.
-9. **Datos inventados** en pruebas, ejemplos y capturas.
+6. **El repositorio de la persona solo se lee.** Las rutinas trabajan en copias de Maestro y no ejecutan código de fuera sin permiso para ese commit.
+7. **Sin dependencias para lo que se resuelve en pocas líneas.** Si añades una, anótala en `THIRD_PARTY_NOTICES.md`.
+8. **Comentarios breves, y solo para explicar un porqué** que el código no puede decir.
+9. **La lógica nueva lleva una prueba** que falle sin ella, al final del mismo archivo.
+10. **Datos inventados** en pruebas, ejemplos y capturas.
 
 ## Textos
 

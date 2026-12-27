@@ -61,11 +61,11 @@ El paso a paso para añadir una está en la [wiki](https://github.com/ErvingMira
 
 ## Qué no encaja
 
-- Orquestar agentes o lanzar tareas de IA. Se quitó a propósito al pasar a la 1.0.
+- Orquestar agentes o lanzar tareas de IA. Se quitó a propósito al pasar a la 1.0. Las rutinas ejecutan los programas que cada persona elige, sin saber qué son: nada en ellas debe depender de un proyecto o una herramienta concretos.
 - Telemetría, cuentas propias o servicios intermedios.
 - Borrar sin pasar por la Papelera, cerrar programas ajenos o «optimizar» el equipo.
 - Escribir en Moodle sin mostrar antes el efecto y pedir confirmación.
-- Sistemas de complementos, archivos de configuración largos u opciones para casos que nadie ha tenido. Los ajustes son pocos y se ven al momento: tema, estilo de lectura y atajo.
+- Sistemas de complementos, archivos de configuración largos u opciones para casos que nadie ha tenido. Los ajustes son pocos y se ven al momento: tema, estilo de lectura y atajo. Una rutina se crea y se cambia en la ventana, sin escribir su archivo a mano.
 - Una dependencia nueva para lo que se resuelve en pocas líneas.
 
 ## Seguridad y convivencia

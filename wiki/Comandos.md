@@ -81,6 +81,15 @@ La tubería acepta cualquier texto UTF-8, no solo JSON, hasta 16 MiB.
 | `mst estilo cuaderno` | Cómo se ven los documentos: `maestro`, `académico`, `cuaderno` o `pizarra` |
 | `mst ajustes` | Abre los ajustes en la ventana |
 
+## Rutinas
+
+| Escribes | Qué pasa |
+| --- | --- |
+| `mst rutinas` | Tus rutinas y cómo terminó cada una |
+| `mst rutina respaldo` | La ejecuta en la ventana, con lo último que elegiste. Basta parte del nombre. También vale `ejecutar` |
+
+Se crean en la ventana. Mira [[Rutinas|Rutinas]].
+
 ## Equipo y aplicaciones
 
 | Escribes | Qué pasa |
@@ -119,7 +128,7 @@ Los detalles están en [[Academia|Academia]] y [[Límites|Limites]].
 
 ## Cómo decide
 
-Maestro prueba en este orden y se queda con lo primero que encaje: orden conocida, archivo que existe, color, JSON, enlace, cuenta, aplicación, fórmula, errata de una orden, archivo que no existe y, por último, nota.
+Maestro prueba en este orden y se queda con lo primero que encaje: orden conocida, archivo que existe, color, JSON, enlace, cuenta, rutina, aplicación, fórmula, errata de una orden, archivo que no existe y, por último, nota.
 
 - **Si te equivocas, sugiere.** `mst viw` responde `¿Querías decir «view»?`.
 - **Tres palabras o más forman una frase**, y las frases se guardan como nota. `mst ver si llueve mañana` es una nota, no la orden `ver`.

@@ -12,6 +12,7 @@ mst 7d9f88              # rgb(125, 159, 136)
 mst apuntes.md          # abre el documento en la ventana
 mst nota comprar pan    # guarda una nota
 mst equipo              # procesador, memoria y discos
+mst rutina respaldo     # ejecuta una de tus rutinas
 mst tareas demo         # tareas inventadas, sin cuenta
 mst                     # la interfaz de terminal
 ```
@@ -21,6 +22,7 @@ mst                     # la interfaz de terminal
 ## Qué quieres hacer
 
 - Leer un Markdown, un PDF o un documento LaTeX: [[Visor|Visor]]
+- Preparar y abrir un proyecto, o lanzar tus scripts, con un botón: [[Rutinas|Rutinas]]
 - Saber qué llena el disco o cómo va la memoria: [[Tu equipo|Equipo]]
 - Abrir tus aplicaciones, o Maestro con el teclado: [[Aplicaciones y atajo|Aplicaciones]]
 - Ver tus tareas de Moodle o entregar un archivo: [[Academia|Academia]]

@@ -38,6 +38,14 @@ Revisa la sintaxis: el bloque debe empezar con ` ```mermaid ` y la fórmula ir e
 
 No. Al cerrar la ventana no queda nada abierto, ni siquiera con el atajo de teclado puesto: de ese se encarga Windows.
 
+### ¿Una rutina puede estropear mi proyecto?
+
+Maestro no toca tu carpeta: prepara otra copia. Los pasos que tú escribas hacen lo que digan, así que revisa las rutas que pongas en ellos. Mira [[Rutinas|Rutinas#tu-carpeta-no-cambia]].
+
+### ¿Las rutinas siguen si cierro la ventana?
+
+No. Maestro te avisa, y si aceptas las detiene y hace sus pasos finales.
+
 ### ¿Puede borrar algo importante al revisar el disco?
 
 Nada se borra solo. Tú eliges qué enviar a la Papelera, confirmas y puedes recuperarlo. Las carpetas de Windows y las principales de tu usuario están bloqueadas. Mira [[Tu equipo|Equipo#qué-ocupa-el-disco]].
