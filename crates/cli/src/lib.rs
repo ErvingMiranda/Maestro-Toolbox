@@ -28,6 +28,7 @@ Escribe algo y Maestro lo resuelve según lo que sea. `maestro` y `mst` son lo m
   mst conectar claude      deja que Maestro lea la cuota de Claude Code (mst desconectar claude lo deshace)
 
   mst abrir spotify        abre una aplicación (mst apps las muestra todas)
+  mst rutina respaldo      ejecuta una de tus rutinas en la ventana (mst rutinas las muestra todas)
   mst equipo               procesador, memoria, discos y qué programas pesan más
   mst espacio C:\\Users     qué ocupa una carpeta (sin ruta, el disco del sistema)
 
