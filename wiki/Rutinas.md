@@ -120,7 +120,7 @@ Antes de guardar ves una lista con lo que se quitó y de qué paso. Si algo no e
 Una contraseña se reconoce por su nombre: el valor de `DB_PASSWORD` o de `--token` se quita aunque sea corto, lleve barras o parezca de ejemplo, y quien reciba la rutina escribirá la suya. Si el nombre engaña, como en `AUTH_MODE`, apaga su interruptor. En un script no se puede pedir: quedará un hueco que habrá que completar a mano, y Maestro te avisará de que lo repases, porque en un programa hay mil maneras de escribir una. Las que tienen la forma inconfundible de una credencial, como las de GitHub, no se pueden dejar.
 
 > [!IMPORTANT]
-> Maestro encuentra rutas, correos y contraseñas, también dentro de los scripts. Lo que escribiste con tus palabras, como un nombre propio en una descripción, solo lo reconoces tú. Tampoco puede saber que algo es una contraseña si nada lo dice, como en `x = "…"`, en la opción corta de un programa que no conoce (`-hp…`) o si es el nombre de otra cosa (`{"miclave": 1}`): dale un vistazo con **Ver el archivo**.
+> Maestro encuentra rutas, correos y contraseñas, también dentro de los scripts. Lo que escribiste con tus palabras, como un nombre propio en una descripción, solo lo reconoces tú. Tampoco puede saber que algo es una contraseña si nada lo dice, como en `x = "…"`, en la opción corta de un programa que no conoce, sin nada que la nombre (`net user ana …`) o si es el nombre de otra cosa (`{"miclave": 1}`): dale un vistazo con **Ver el archivo**.
 
 **Ver como texto**, en el editor, es otra cosa: enseña la rutina tal como está, con tus carpetas. Sirve para retocarla, no para compartirla.
 

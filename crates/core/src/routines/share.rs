@@ -136,12 +136,12 @@ patterns! {
     // Lo mismo en una lista: `['mysql', '-pclave']`, `['curl', '-u', 'ana:clave']`.
     // Puede seguir en lo que se le suma (`cmd += ['-pclave']`) o en una lista de opciones (`x = ['-pclave']`), no en la lista de otro programa.
     LISTED = concat!(
-        r#"\b(?i:mysql|mariadb|7z)[\w-]*(?:\.exe)?["'](?:\s*,\s*\[)?(?:[^;|&\[]|[a-zA-Z0-9_)](?:\[[^\[\]]*\])+|(?:\+=?|\*|\.\.\.|(?:extend|concat)\()\s*\[|=\s*\[\s*["']-){0,300}?(?:=\s*\[\s*)?["']-p([^\s"',]+)["']"#,
+        r#"\b(?i:mysql|mariadb|7z)[\w-]*(?:\.exe)?["'](?:\s*,\s*\[)?(?:[^;|&\[]|[a-zA-Z0-9_)](?:\[[^\[\]]*\])+|:\s*\[[^\[\]]*\]|(?:\+=?|\*|\.\.\.|(?:extend|concat)\()\s*\[|=\s*\[\s*["']-){0,300}?(?:=\s*\[\s*)?["']-p([^\s"',]+)["']"#,
         // Aquí `-p` va antes del programa que lanza: el de `ssh` es el puerto.
         r#"|\bsshpass(?:\.exe)?["'](?:\s*,\s*\[?\s*["'](?:-v|-P["']\s*,\s*["'][^"'\n]*)["'])*\s*,\s*\[?\s*["']-p(?:["']\s*,\s*["'])?([^"'\n]+)["']"#
     );
-    LISTED_LOGIN = r#"\b(?i:docker|podman)["']\s*,\s*\[?\s*["']login["'](?:\s*,\s*\[)?(?:[^;|&\[]|[a-zA-Z0-9_)](?:\[[^\[\]]*\])+|(?:\+=?|\*|\.\.\.|(?:extend|concat)\()\s*\[|=\s*\[\s*["']-){0,300}?(?:=\s*\[\s*)?["']-p["']\s*,\s*["']([^"'\n]+)["']"#;
-    LISTED_CURL = r#"\bcurl(?:\.exe)?["'](?:\s*,\s*\[)?(?:[^;|&\[]|[a-zA-Z0-9_)](?:\[[^\[\]]*\])+|(?:\+=?|\*|\.\.\.|(?:extend|concat)\()\s*\[|=\s*\[\s*["']-){0,300}?(?:=\s*\[\s*)?["'](?:-u|--user=|(?:-u|--user)["']\s*,\s*["'])[^\s:"']+:([^"'\n]+)["']"#;
+    LISTED_LOGIN = r#"\b(?i:docker|podman)["']\s*,\s*\[?\s*["']login["'](?:\s*,\s*\[)?(?:[^;|&\[]|[a-zA-Z0-9_)](?:\[[^\[\]]*\])+|:\s*\[[^\[\]]*\]|(?:\+=?|\*|\.\.\.|(?:extend|concat)\()\s*\[|=\s*\[\s*["']-){0,300}?(?:=\s*\[\s*)?["']-p["']\s*,\s*["']([^"'\n]+)["']"#;
+    LISTED_CURL = r#"\bcurl(?:\.exe)?["'](?:\s*,\s*\[)?(?:[^;|&\[]|[a-zA-Z0-9_)](?:\[[^\[\]]*\])+|:\s*\[[^\[\]]*\]|(?:\+=?|\*|\.\.\.|(?:extend|concat)\()\s*\[|=\s*\[\s*["']-){0,300}?(?:=\s*\[\s*)?["'](?:-u|--user=|(?:-u|--user)["']\s*,\s*["'])[^\s:"']+:([^"'\n]+)["']"#;
     // `sqlcmd -P clave`, `redis-cli -a clave` y `plink -pw clave`.
     OTHERS = r#"\b(?:(?i:sqlcmd|bcp|unzip)\b[^\n;|&]*?\s-P\s*|(?i:redis-cli)\b[^\n;|&]*?\s-a\s+|(?i:plink|pscp|psftp)\b[^\n;|&]*?\s-pw\s+)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
     SECURE = r#"(?i)\bConvertTo-SecureString\s+(?:-String\s+)?(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"'$(-][^\s"')]*))"#;
@@ -150,11 +150,14 @@ patterns! {
     EACH = r"(?s)^-{0,2}([\w.-]+)=(.+)$";
     SECRET_NAME = format!(r"(?i){SECRET_WORDS}|(?:^|[_.-])(?:pass|pwd|pat|pin|jwt|psk|auth|creds?)(?:$|[_.-])|authorization|pass$|^(?:pg|db|mysql|redis)pwd$|[_-]key$");
     NAMES = r"[^\W\d][\w-]*";
-    // Programas a los que se les suele dar la contraseña en una opción corta, y después una así. Amplio a propósito: solo avisa.
-    KEYED = concat!(
-        r#"(?is)\b(?:(?:mysql|mariadb|mongo)\w*|7z\w?|rar|zip|unzip|sshpass|(?:docker|podman)\W+login|sqlcmd|bcp|redis-cli|plink|pscp|psftp|smbclient|ldapsearch)\b.*?["'`\s]-(?:hp|[pawu])"#,
-        r#"|\b(?:curl|wget)\b.*?["'`\s](?:-u|--user)"#
-    );
+    // Programas a los que se les suele dar la contraseña en una opción corta, y esa opción, en cualquier orden: a veces
+    // las opciones se guardan antes de nombrar el programa. Amplio a propósito: solo avisa.
+    KEYED = r"(?i)\b(?:(?:mysql|mariadb|mongo)\w*|7z\w?|rar|zip|unzip|sshpass|sqlcmd|bcp|redis-cli|plink|pscp|psftp|smbclient|ldapsearch|login)\b";
+    KEYED_BY = r#"(?i)["'`\s]-(?:hp|[pawu])"#;
+    FETCH = r"(?i)\b(?:curl|wget)\b";
+    FETCH_BY = r#"["'`\s](?:-u|--user)"#;
+    // `smtp.login("ana", "clave")`, `connect("host", "ana", "clave")` y `echo clave | sudo -S`.
+    GIVEN = r#"\.login\(\s*[^)\s]|\.connect\(\s*["'][^"'\n]*["']\s*,\s*["']|\bsudo\s+-S\b"#;
     // Un argumento con espacios que no es una cabecera, como en `ssh equipo "orden"`.
     ORDER = r"^(?:[^\s:]+|[^\s:]*:\S+)\s";
     // Se parecen, pero no lo son.
@@ -1395,7 +1398,12 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
         };
         let named =
             || NAMES.find_iter(text).any(|m| SECRET_NAME.is_match(m.as_str()) && !NOT_SECRET.is_match(m.as_str()));
-        if order && (named() || KEYED.is_match(text)) {
+        let keyed = || {
+            KEYED.is_match(text) && KEYED_BY.is_match(text)
+                || FETCH.is_match(text) && FETCH_BY.is_match(text)
+                || GIVEN.is_match(text)
+        };
+        if order && (named() || keyed()) {
             seen.push(at.said.clone());
         }
         None
@@ -2415,9 +2423,14 @@ fn la_contrasena_de_un_argumento_corto_tambien_sale() {
         }
     }
     // Lo que no se llega a reconocer en un script, al menos avisa.
-    for script in
-        ["rar a -hpzeta9 x.rar", "f(['mysqldump', '--tables', ['a','b'][0], '-pzeta9'])", "g(`curl`, x, `-uana:zeta9`)"]
-    {
+    for script in [
+        "rar a -hpzeta9 x.rar",
+        "f(['mysqldump', '--tables', ['a','b'][0], '-pzeta9'])",
+        "g(`curl`, x, `-uana:zeta9`)",
+        "a = ['-uroot', '-pzeta9']\\nrun(['mysqldump'] + a)",
+        "c = ['docker']\\nc += ['login', '-p', 'zeta9']",
+        "s.login('ana', 'zeta9')",
+    ] {
         let r = format!(r#"{{"name":"x","steps":[{{"label":"a","cmd":["python"],"script":"{script}"}}]}}"#);
         let e = pack(parse(&r).unwrap(), None, &[]).unwrap();
         assert!(!e.text.contains("zeta9") || e.notes.iter().any(|n| n.contains("dale un vistazo")), "{script}");
@@ -2526,6 +2539,11 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         (py, "cmd = ['mysqldump']\ncmd += ['bd', '-pzeta9']", "cmd = ['mysqldump']\ncmd += ['bd', '-p█']"),
         (js, "spawn('7z', ['a', '-pzeta9', 'x.7z'])", "spawn('7z', ['a', '-p█', 'x.7z'])"),
         (js, "spawn('mysql', ['bd', '-uroot', '-pzeta9'])", "spawn('mysql', ['bd', '-uroot', '-p█'])"),
+        (
+            py,
+            "run(['curl', '-d', '{\"a\": [1]}', '-u', 'ana:zeta9'])",
+            "run(['curl', '-d', '{\"a\": [1]}', '-u', 'ana:█'])",
+        ),
         (js, "spawn('curl', ['https://h.com', '-u', 'ana:zeta9'])", "spawn('curl', ['https://h.com', '-u', 'ana:█'])"),
         (sh, "sshpass -P 'Tu clave:' -p zeta9 ssh h", "sshpass -P 'Tu clave:' -p █ ssh h"),
         (py, "run(['mysqldump', '-h', CFG['h'], '-pzeta9', 'bd'])", "run(['mysqldump', '-h', CFG['h'], '-p█', 'bd'])"),
