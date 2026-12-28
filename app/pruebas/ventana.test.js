@@ -275,7 +275,7 @@ test('si una contraseña no se pudo guardar o quitar, no se ejecuta con la de an
     p.run(
       "field = optionField('web', { kind: 'secret', id: 'clave', label: 'Clave' }, '', () => {}); field.children[1].children",
     );
-    const [input, drop] = p.run('field.children[1].children');
+    const [input, undo, drop] = p.run('field.children[1].children');
     // Ya había una guardada.
     p.of('routine_secrets')[0].ok(['clave']);
     await settle();
@@ -298,7 +298,7 @@ test('si una contraseña no se pudo guardar o quitar, no se ejecuta con la de an
     assert.equal(p.of('routine_start').length, 0);
     assert.match(texts(p.ids.get('answer')), /No la ejecuté.*contraseña.*El almacén no contesta/);
     assert.match(input.placeholder, value ? /No se guardó/ : /No se pudo quitar/);
-    assert.equal(drop.hidden, false);
+    assert.deepEqual([undo.hidden, drop.hidden], [false, false]);
     if (value) assert.equal(input.value, value);
 
     // Volver a pulsar lo intenta otra vez. Mientras siga fallando, tampoco.
@@ -340,6 +340,37 @@ test('arrepentirse de una contraseña que no se guardó deja usar la anterior', 
   input.onchange();
   await settle();
   assert.equal(p.of('routine_secret').at(-1).args.value, 'buena');
+});
+
+test('lo que falló al quitar una contraseña se puede deshacer', async () => {
+  const p = await open();
+  p.run("field = optionField('web', { kind: 'secret', id: 'clave', label: 'Clave' }, '', () => {})");
+  const [input, undo, drop] = p.run('field.children[1].children');
+  p.of('routine_secrets')[0].ok(['clave']);
+  await settle();
+  const fail = async call => {
+    call.done = true;
+    call.fail('no');
+    await settle();
+  };
+  drop.onclick();
+  await settle();
+  await fail(p.of('routine_secret')[0]);
+  undo.onclick();
+  p.of('routine_secrets').at(-1).ok(['clave']);
+  await settle();
+  assert.deepEqual([undo.hidden, input.placeholder], [true, 'Guardado en tu sistema']);
+
+  // Y si te arrepientes mientras se guardaba, que falle después ya no importa.
+  input.value = 'nueva';
+  input.onchange();
+  await settle();
+  input.value = '';
+  input.onchange();
+  await fail(p.of('routine_secret')[1]);
+  p.run("$('ru-go').onclick()");
+  await p.all();
+  assert.deepEqual([p.of('routine_secret').length, p.of('routine_start').length], [2, 1]);
 });
 
 test('una plantilla con avisos no dice que no encontró nada tuyo', () => {

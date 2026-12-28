@@ -443,8 +443,10 @@ pub fn save(mut r: Routine) -> Result<String, String> {
     } else {
         let path = get_file(&r.id)?;
         let (old, kept) = (fs::read_to_string(path).unwrap_or_default(), r.secret_ids());
-        let mut gone = secrets(&r.id);
-        gone.retain(|c| !kept.contains(c));
+        let had = parse(&old).map(|r| r.secret_ids()).unwrap_or_default();
+        // Las que ya no pide, y las que quedaran de otra que se llamaba así y alguien borró a mano.
+        let mut gone: Vec<String> = had.iter().filter(|c| !kept.contains(c)).cloned().collect();
+        gone.extend(kept.iter().filter(|c| !had.contains(c)).cloned());
         // Primero se guarda: si no se puede, sus contraseñas siguen donde estaban.
         store::write(&file(&r.id), &text(&r))?;
         take_secrets(&r.id, &gone).inspect_err(|_| {
@@ -510,11 +512,12 @@ pub fn memory(id: &str) -> Memory {
     serde_json::from_str(&store::read(&memory_file(id))).unwrap_or_default()
 }
 
+static REMEMBERING: Mutex<()> = Mutex::new(());
+
 /// Cambia lo que se recuerda de una rutina que existe.
 pub fn remember(id: &str, change: impl FnOnce(&mut Memory)) -> Result<Memory, String> {
     // Se lee, se cambia y se escribe: dos a la vez perderían uno de los cambios.
-    static TURN: Mutex<()> = Mutex::new(());
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let _turn = REMEMBERING.lock().unwrap_or_else(PoisonError::into_inner);
     get_file(id)?;
     let mut m = memory(id);
     change(&mut m);
@@ -580,10 +583,11 @@ pub fn secrets(id: &str) -> Vec<String> {
 fn take_secrets(id: &str, controls: &[String]) -> Result<Vec<(String, String)>, String> {
     let mut taken = Vec::new();
     for c in controls {
-        let value = vault::get(id, c);
-        if let Err(e) = vault::set(id, c, None) {
-            return Err(if give_secrets(id, &taken) { e } else { format!("{e} {LOST}") });
-        }
+        // Sin poder leerla no se borra: después no habría forma de devolverla.
+        let value = match vault::read(id, c).and_then(|v| vault::set(id, c, None).map(|()| v)) {
+            Ok(v) => v,
+            Err(e) => return Err(if give_secrets(id, &taken) { e } else { format!("{e} {LOST}") }),
+        };
         taken.extend(value.map(|v| (c.clone(), v)));
     }
     Ok(taken)
@@ -608,7 +612,15 @@ mod vault {
         }
     }
     pub fn get(id: &str, control: &str) -> Option<String> {
-        entry(id, control).and_then(|e| e.get_password()).ok()
+        read(id, control).ok().flatten()
+    }
+    /// Que no se pueda leer no es lo mismo que no tenerla.
+    pub fn read(id: &str, control: &str) -> Result<Option<String>, String> {
+        match entry(id, control).and_then(|e| e.get_password()) {
+            Ok(v) => Ok(Some(v)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err("Tu sistema no dejó leer su almacén de credenciales.".into()),
+        }
     }
     pub fn set(id: &str, control: &str, value: Option<&str>) -> Result<(), String> {
         let done = entry(id, control).and_then(|e| match value {

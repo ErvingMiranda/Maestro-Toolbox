@@ -393,7 +393,12 @@ function stepList(r) {
     else {
       exact.push(...Object.entries(s.env).map(([k, v]) => `${k}=${v}`), joinWords(s.cmd));
       if (s.dir) exact.unshift(`en ${s.dir}`);
-      if (s.ready) exact.push(`listo cuando responda ${s.ready}`);
+      if (s.ready)
+        exact.push(
+          s.ready.startsWith('dice:')
+            ? `listo cuando escriba «${s.ready.slice(5).trim()}»`
+            : `listo cuando responda ${s.ready}`,
+        );
     }
     const when = [WORK[s.kind], ...s.when.map(asked), ...(last ? ['siempre, al terminar'] : [])];
     li.append(el('b', '', s.label), el('small', '', when.join(' · ')), el('pre', 'inside', exact.join('\n')));
@@ -424,7 +429,11 @@ $('rv-save').onclick = async () => {
   try {
     let { id } = rv;
     if (id) await invoke('routine_adapted', { id, answers: rv.answers });
-    else id = await invoke('routine_receive', { reviewed: reviewed(rv), replace: rv.replace });
+    else {
+      // En fila: una contraseña que se esté guardando es de la anterior y no puede llegar a la nueva.
+      const go = () => invoke('routine_receive', { reviewed: reviewed(rv), replace: rv.replace });
+      id = await (rv.replace ? inLine(rv.replace, go) : go());
+    }
     unsaved.delete(rv.replace); // era para lo que hacía la anterior
     versions.delete(id);
     await readShelf();

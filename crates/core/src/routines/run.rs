@@ -674,8 +674,16 @@ fn vars(r: &Routine, run: &str, setup: &Setup, ports: &BTreeMap<String, u16>) ->
     Ok(v)
 }
 
+/// Un respiro antes de repetir: lo que falla por ir justo de tiempo o de red suele salir poco después.
+fn breathe(stop: Stop) {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(2) && !stopped(stop) {
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Con qué nombre recibe un programa cada marcador.
-fn variable(name: &str) -> String {
+pub(super) fn variable(name: &str) -> String {
     format!("MAESTRO_{}", name.replace('.', "_").to_uppercase())
 }
 
@@ -1119,11 +1127,7 @@ impl Job {
                 Err(e) if e != STOPPED && self.retried.get(&at).copied().unwrap_or(0) < tries => {
                     let n = self.retry(at);
                     self.live.note(self.vars.hide(&format!("«{}» falló y lo repito ({n} de {tries}): {e}", s.label)));
-                    let start = Instant::now();
-                    // Un respiro: lo que falla por ir justo de tiempo o de red suele salir poco después.
-                    while start.elapsed() < Duration::from_secs(2) && !stopped(stop) {
-                        thread::sleep(Duration::from_millis(50));
-                    }
+                    breathe(stop);
                 }
                 done => return done,
             }
@@ -1198,7 +1202,18 @@ impl Job {
                 let mut asked: Option<thread::JoinHandle<bool>> = None;
                 let end = loop {
                     match p.tree.child.try_wait() {
-                        Ok(Some(status)) => break Err(format!("se cerró antes de estar listo, con {}.", code(status))),
+                        Ok(Some(status)) => {
+                            // Lo último que escribió puede ser que ya estaba listo: entonces no es que no arrancara.
+                            let said = p.said.clone();
+                            p.end();
+                            if said.load(Relaxed) {
+                                self.retried.insert(at, u32::MAX);
+                                let e = format!("se cerró nada más estar listo, con {}.", code(status));
+                                return Err(self.explain(at, e));
+                            }
+                            let e = format!("se cerró antes de estar listo, con {}.", code(status));
+                            return Err(self.explain(at, e));
+                        }
                         Err(e) => break Err(format!("lo perdí de vista: {e}")),
                         Ok(None) if stopped(stop) => break Err(STOPPED.into()),
                         Ok(None) => {}
@@ -1275,8 +1290,11 @@ impl Job {
         if !fine
             && lasted <= patience
             && step.ready.is_empty()
-            && !stopped(stop)
             && self.retried.get(&at).copied().unwrap_or(0) < step.retries
+            && {
+                breathe(stop);
+                !stopped(stop)
+            }
             && let Ok(p) = self.launch(at, &step)
         {
             let n = self.retry(at);

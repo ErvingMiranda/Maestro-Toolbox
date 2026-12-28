@@ -117,10 +117,10 @@ Abre la rutina y pulsa **Compartir**. Hay dos maneras, y las dos dan un archivo 
 
 Antes de guardar ves una lista con lo que se quitó y de qué paso. Si algo no era privado, apaga su interruptor y se queda.
 
-Una contraseña se reconoce por su nombre: el valor de `DB_PASSWORD` o de `--token` se quita aunque sea corto, lleve barras o parezca de ejemplo, y quien reciba la rutina escribirá la suya. Si el nombre engaña, como en `MAX_TOKENS`, apaga su interruptor. En un script no se puede pedir: quedará un hueco que habrá que completar a mano. Las que tienen la forma inconfundible de una credencial, como las de GitHub, no se pueden dejar.
+Una contraseña se reconoce por su nombre: el valor de `DB_PASSWORD` o de `--token` se quita aunque sea corto, lleve barras o parezca de ejemplo, y quien reciba la rutina escribirá la suya. Si el nombre engaña, como en `AUTH_MODE`, apaga su interruptor. En un script no se puede pedir: quedará un hueco que habrá que completar a mano. Las que tienen la forma inconfundible de una credencial, como las de GitHub, no se pueden dejar.
 
 > [!IMPORTANT]
-> Maestro encuentra rutas, correos y contraseñas, también dentro de los scripts. Lo que escribiste con tus palabras, como un nombre propio en una descripción, solo lo reconoces tú: dale un vistazo con **Ver el archivo**.
+> Maestro encuentra rutas, correos y contraseñas, también dentro de los scripts. Lo que escribiste con tus palabras, como un nombre propio en una descripción, solo lo reconoces tú. Tampoco puede saber que algo es una contraseña si nada lo dice, como en `x = "…"`: dale un vistazo con **Ver el archivo**.
 
 **Ver como texto**, en el editor, es otra cosa: enseña la rutina tal como está, con tus carpetas. Sirve para retocarla, no para compartirla.
 

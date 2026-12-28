@@ -19,6 +19,14 @@ pub(super) mod vault {
     pub fn get(id: &str, control: &str) -> Option<String> {
         ALL.lock().unwrap().get(&format!("{id}/{control}")).cloned()
     }
+    /// Las que el almacén no deja leer.
+    pub static SEALED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    pub fn read(id: &str, control: &str) -> Result<Option<String>, String> {
+        if SEALED.lock().unwrap().contains(&format!("{id}/{control}")) {
+            return Err("El almacén no deja leer.".into());
+        }
+        Ok(get(id, control))
+    }
     pub fn set(id: &str, control: &str, value: Option<&str>) -> Result<(), String> {
         let key = format!("{id}/{control}");
         if value.is_none() && STUCK.lock().unwrap().contains(&key) {
@@ -1241,12 +1249,15 @@ fn un_servicio_puede_decir_que_esta_listo() {
     // Avisó: lo que pase después es de quien lo usa.
     let (used, b) = scripted("Falla en uso", "di ya puedes entrar|duerme 1500|falla", sign(3, 30));
     let (closed, c) = scripted("Se cierra", "di ya puedes entrar|duerme 1500", sign(3, 30));
+    // Avisa y se cae enseguida, antes de que nadie lo mire.
+    let (quick, f) = scripted("Avisa y cae", "di ya puedes entrar|falla", sign(3, 30));
     let (mute, d) = scripted("No avisa", "di hola|duerme 60000", sign(1, 1));
 
     until(&slow, "avisar a la segunda", |v| v.state == State::Ready);
     assert_eq!(lines(&a).len(), 2);
     let v = finish(&used);
     assert_eq!((v.state, lines(&b).len()), (State::Failed, 1), "{v:#?}");
+    assert_eq!((finish(&quick).state, lines(&f).len()), (State::Failed, 1));
     assert_eq!((finish(&closed).state, lines(&c).len()), (State::Done, 1));
     let v = finish(&mute);
     assert_eq!((v.state, lines(&d).len()), (State::Failed, 2), "{v:#?}");
@@ -1311,8 +1322,13 @@ fn un_reemplazo_que_falla_no_pierde_nada() {
     vault::STUCK.lock().unwrap().push(format!("{id}/b"));
     let e = swap().unwrap_err();
     assert!(e.contains("dejé la anterior como estaba"), "{e}");
-    vault::STUCK.lock().unwrap().clear();
+    vault::STUCK.lock().unwrap().retain(|k| !k.starts_with(&id));
     intact(&id, "borrar una contraseña");
+    // La que no se puede leer no se borra: no habría forma de devolverla.
+    vault::SEALED.lock().unwrap().push(format!("{id}/b"));
+    assert!(swap().is_err());
+    vault::SEALED.lock().unwrap().retain(|k| !k.starts_with(&id));
+    intact(&id, "leer una contraseña");
 
     // Y si no falla nada, la nueva empieza sin permisos ni contraseñas.
     assert_eq!(swap().unwrap(), id);
@@ -1369,7 +1385,7 @@ fn guardar_no_olvida_ni_hereda_contrasenas() {
     // Quitar las dos, y que la segunda no se deje borrar: tampoco se pierde la primera.
     vault::STUCK.lock().unwrap().push(format!("{id}/b"));
     assert!(save(Routine { controls: Vec::new(), ..less.clone() }).is_err());
-    vault::STUCK.lock().unwrap().clear();
+    vault::STUCK.lock().unwrap().retain(|k| !k.starts_with(&id));
     intact(&id, "borrar la segunda");
     save(less.clone()).unwrap();
     assert_eq!((vault::get(&id, "a").is_some(), vault::get(&id, "b")), (true, None));
@@ -1377,4 +1393,11 @@ fn guardar_no_olvida_ni_hereda_contrasenas() {
     fs::remove_file(get_file(&id).unwrap()).unwrap();
     assert_eq!(save(Routine { id: String::new(), ..less }).unwrap(), id);
     assert!(secrets(&id).is_empty() && memory(&id).trusted.is_empty());
+    // Aunque la opción que la pedía llegue después, al editarla.
+    let bare = Routine { id: id.clone(), controls: Vec::new(), ..get(&id).unwrap() };
+    save(bare.clone()).unwrap();
+    vault::set(&id, "b", Some("de otra")).unwrap();
+    let b = Control { id: "b".into(), label: "b".into(), kind: ControlKind::Secret, ..Control::default() };
+    save(Routine { controls: vec![b], ..bare }).unwrap();
+    assert!(secrets(&id).is_empty());
 }

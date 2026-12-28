@@ -72,7 +72,7 @@
             "properties": { "value": { "type": "string" }, "label": { "type": "string" } }
           }
         },
-        "personal": { "type": "boolean", "description": "Da acceso a datos de quien la ejecuta: se apaga con código de fuera y su valor inicial no va en las plantillas." }
+        "personal": { "type": "boolean", "description": "Da acceso a datos de quien la ejecuta: se apaga con código de fuera y el valor inicial de un texto, un archivo o una carpeta no va en las plantillas." }
       },
       "allOf": [
         {

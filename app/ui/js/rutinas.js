@@ -39,11 +39,13 @@ function inLine(id, work) {
 }
 
 // Guarda una contraseña, o la quita con `null`. Si no se puede, queda apuntada: nada se ejecuta con la de antes sin que lo sepas.
-async function storeSecret(id, control, value) {
+// `wanted` dice si sigue haciendo falta: pudiste arrepentirte mientras tanto.
+async function storeSecret(id, control, value, wanted = () => true) {
   try {
     await invoke('routine_secret', { id, control, value });
     unsaved.get(id)?.delete(control);
   } catch (e) {
+    if (!wanted()) return;
     if (!unsaved.has(id)) unsaved.set(id, new Map());
     unsaved.get(id).set(control, { value, at: ++touches, why: e });
     throw e;
@@ -154,11 +156,18 @@ function optionField(id, c, value, set) {
   i.spellcheck = false;
   box.append(name);
   if (c.kind === 'secret') {
+    let there = false; // si hay una guardada
     const line = el('div', 'path'),
       drop = button('Quitar', () => keep(null)),
+      undo = button('Dejar como estaba', () => {
+        i.value = '';
+        i.onchange();
+        i.focus();
+      }),
       waiting = () => unsaved.get(id)?.get(c.id),
       show = has => {
         const w = waiting();
+        there = has;
         i.placeholder = w
           ? w.value === null
             ? 'No se pudo quitar. Lo intento al ejecutar'
@@ -166,19 +175,24 @@ function optionField(id, c, value, set) {
           : has
             ? 'Guardado en tu sistema'
             : 'Sin guardar';
-        drop.hidden = !has && !w;
+        drop.hidden = !has;
+        undo.hidden = !w;
       };
     const look = () => invoke('routine_secrets', { id }).then(l => show(l.includes(c.id)));
+    let wish = 0;
     const keep = async value => {
+      const mine = ++wish;
       try {
         // En fila: si ejecutas nada más escribirla, primero se guarda.
-        await inLine(id, () => storeSecret(id, c.id, value));
+        await inLine(id, () => storeSecret(id, c.id, value, () => mine === wish));
         // Pudiste escribir otra mientras tanto.
         if (value === null || i.value === value) i.value = '';
-        show(value);
-        calm();
+        if (mine === wish) {
+          show(value !== null);
+          calm();
+        } else await look();
       } catch (e) {
-        show(true);
+        show(there);
         complain(e);
       }
     };
@@ -188,12 +202,13 @@ function optionField(id, c, value, set) {
     // Vaciar el campo es arrepentirse: vuelve a valer lo que hay guardado.
     i.onchange = () => {
       if (i.value) return keep(i.value);
+      wish++;
       unsaved.get(id)?.delete(c.id);
       calm();
       return look();
     };
     drop.setAttribute('aria-label', `Quitar el secreto guardado: ${c.label}`);
-    line.append(i, drop);
+    line.append(i, undo, drop);
     box.append(line);
     return box;
   }
@@ -266,7 +281,7 @@ async function start(id, setup) {
           continue;
         }
         const no = e =>
-          `No la ejecuté, porque una contraseña no se pudo ${value === null ? 'quitar' : 'guardar'}. ${e} Vuelve a ejecutarla para intentarlo otra vez, o vacía el campo para usar lo que ya tenías.`;
+          `No la ejecuté, porque una contraseña no se pudo ${value === null ? 'quitar' : 'guardar'}. ${e} Vuelve a ejecutarla para intentarlo otra vez, o pulsa «Dejar como estaba» para usar lo que ya tenías.`;
         // Falló después de pulsar: esta ejecución contaba con ella.
         if (at > pressed) throw no(why);
         await storeSecret(id, control, value).catch(e => {
