@@ -1027,10 +1027,10 @@ fn un_paso_se_repite_si_cambia_algo_de_lo_que_usa() {
         let values = [("demo".to_string(), demo.to_string())].into();
         let v = finish(&start(&id, Setup { values, ..remote(branch) }).unwrap());
         assert_eq!(v.state, State::Done, "{v:#?}");
-        let env = envs().into_iter().filter(|e| e.routine == id).max_by_key(|e| e.used).unwrap();
+        let sha = v.version.as_ref().unwrap().sha.clone();
+        let env = envs().into_iter().find(|e| e.routine == id && e.sha == sha).unwrap();
         let at = envs_root().join(&env.name);
         // Lo que hay es siempre de esta versión.
-        let sha = v.version.as_ref().unwrap().sha.clone();
         let found = [lines(&at.join("rama")), lines(&at.join("commit")), lines(&at.join("opcion"))].concat();
         assert_eq!(found, [branch.to_string(), sha, demo.to_string()]);
         ["Rama", "Commit", "Fijo", "Opción", "Variable", "Momento"].map(|s| state(&v, s))

@@ -55,6 +55,8 @@ enum Spot {
     Value,
     /// Algo escrito para leerse.
     Prose,
+    /// Una carpeta o un archivo que se elige: todo él es una ruta.
+    Disk,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -170,7 +172,7 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
     group(&IN_QUERY, &|c| c[1].into());
     group(&BEARER, &|_| "token".into());
     match spot {
-        Spot::Marks | Spot::Value => group(&NAMED, &|c| c[1].into()),
+        Spot::Marks | Spot::Value | Spot::Disk => group(&NAMED, &|c| c[1].into()),
         Spot::Script => {
             group(&QUOTED, &|c| c[1].into());
             group(&ASSIGNED, &|c| c[1].into());
@@ -208,6 +210,10 @@ fn paths(text: &str, spot: Spot) -> Vec<Range<usize>> {
     let home = people().home;
     if home.len() > 3 {
         starts.extend(text.match_indices(&home).map(|(i, _)| i));
+    }
+    // Donde se elige una carpeta o un archivo no hay duda, esté en `/srv` o en `/opt`.
+    if spot == Spot::Disk && text.starts_with('/') {
+        starts.push(0);
     }
     starts.sort();
     for from in starts {
@@ -353,8 +359,8 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
         ["name"] => new(Spot::Prose, "El nombre", ""),
         ["about"] => new(Spot::Prose, "La descripción", ""),
         ["icon"] => new(Spot::Prose, "El sello", ""),
-        ["repo"] => Place { folder: true, ..new(Spot::Value, "La carpeta del proyecto", "") },
-        ["folder"] => Place { folder: true, ..new(Spot::Value, "La carpeta donde trabaja", "") },
+        ["repo"] => Place { folder: true, ..new(Spot::Disk, "La carpeta del proyecto", "") },
+        ["folder"] => Place { folder: true, ..new(Spot::Disk, "La carpeta donde trabaja", "") },
         // Son nombres con un formato fijo; `check` no admite otra cosa.
         ["$schema"] | [.., "kind" | "id" | "control"] | ["memory", .., "source", _] => return None,
         ["controls", i, ref rest @ ..] => {
@@ -365,7 +371,11 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                 (["default"], Some("folder")) => Some((id.clone(), Gap::Folder)),
                 _ => None,
             };
-            let spot = if matches!(rest, ["label" | "help"] | [.., "label"]) { Spot::Prose } else { Spot::Value };
+            let spot = match rest {
+                ["label" | "help"] | [.., "label"] => Spot::Prose,
+                _ if choice.is_some() => Spot::Disk,
+                _ => Spot::Value,
+            };
             let name = if *rest == ["default"] { if SECRET_NAME.is_match(&id) { &id } else { &label } } else { "" };
             Place { choice, ..new(spot, &format!("Opción «{label}»"), name) }
         }
@@ -390,7 +400,11 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                 _ => new(Spot::Value, &at, ""),
             }
         }
-        ["memory", .., "values", id] => new(Spot::Value, "Tus configuraciones guardadas", id),
+        ["memory", .., "values", id] => {
+            let control = doc["controls"].as_array().and_then(|l| l.iter().find(|c| c["id"] == *id));
+            let disk = control.is_some_and(|c| c["kind"] == "file" || c["kind"] == "folder");
+            new(if disk { Spot::Disk } else { Spot::Value }, "Tus configuraciones guardadas", id)
+        }
         ["memory", ..] => new(Spot::Prose, "Tus configuraciones guardadas", ""),
         _ => new(Spot::Value, "Otro dato", ""),
     })
@@ -1198,6 +1212,18 @@ fn encuentra_rutas_y_no_confunde_direcciones() {
     assert_eq!(marks(r"\\equipo\compartida\x"), [r"\\equipo\compartida\x"]);
     assert_eq!(marks("/home/ana/x:/Users/luis/y"), ["/home/ana/x", "/Users/luis/y"]);
     assert_eq!(marks("file:///home/ana/x"), ["/home/ana/x"]);
+    // En un argumento, `/srv/x` puede ser cualquier cosa; donde se elige una carpeta, es una ruta.
+    assert_eq!((marks("/srv/ana/x").len(), found("/srv/ana/x", Spot::Disk)), (0, vec!["/srv/ana/x".into()]));
+    let r = r#"{"name":"a","repo":"/srv/ana/web","controls":[{"id":"c","label":"C","kind":"folder","default":"/opt/ana"}],"steps":[{"label":"a","kind":"open","target":"{c}"}]}"#;
+    let mut doc = document(&parse(r).unwrap(), Some(&Memory::default()));
+    doc["memory"]["last"]["values"]["c"] = "/data/ana".into();
+    let mut seen = Vec::new();
+    walk(&mut doc, &mut |at, text| {
+        seen.extend(scan(text, at.spot, &at.name).into_iter().map(|h| text[h.at].to_string()));
+        None
+    });
+    seen.sort();
+    assert_eq!(seen, ["/data/ana", "/opt/ana", "/srv/ana/web"]);
     let none: [&str; 0] = [];
     for t in [
         "https://a.b/home/c",
