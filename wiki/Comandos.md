@@ -87,8 +87,10 @@ La tubería acepta cualquier texto UTF-8, no solo JSON, hasta 16 MiB.
 | --- | --- |
 | `mst rutinas` | Tus rutinas y cómo terminó cada una |
 | `mst rutina respaldo` | La ejecuta en la ventana, con lo último que elegiste. Basta parte del nombre. También vale `ejecutar` |
+| `mst comprobar mia.maestro.json` | Dice si una rutina escrita a mano es válida y qué le falta en este equipo. No la guarda ni la ejecuta |
+| `mst mia.maestro.json` | La abre en la ventana para revisarla antes de guardarla |
 
-Se crean en la ventana. Mira [[Rutinas|Rutinas]].
+Se crean en la ventana. Mira [[Rutinas|Rutinas]] y, para escribirlas a mano, [[su formato|Formato-de-rutinas]].
 
 ## Equipo y aplicaciones
 

@@ -42,6 +42,14 @@ No. Al cerrar la ventana no queda nada abierto, ni siquiera con el atajo de tecl
 
 Maestro no toca tu carpeta: prepara otra copia. Los pasos que tú escribas hacen lo que digan, así que revisa las rutas que pongas en ellos. Mira [[Rutinas|Rutinas#tu-carpeta-no-cambia]].
 
+### ¿Puedo pasarle una rutina a alguien?
+
+Sí. Pulsa **Compartir** en la rutina: la plantilla no lleva tus carpetas ni tus contraseñas, y quien la reciba elige las suyas. Mira [[Rutinas|Rutinas#compartir-una-rutina]].
+
+### ¿Una IA puede escribirme una rutina?
+
+Sí. En **Rutinas**, **Importar**, **Copiar la guía para una IA**. Pégasela a la que uses, cuéntale qué quieres y pega su respuesta en esa misma ventana. Revisa los pasos antes de guardarla.
+
 ### ¿Las rutinas siguen si cierro la ventana?
 
 No. Maestro te avisa, y si aceptas las detiene y hace sus pasos finales.

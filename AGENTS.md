@@ -13,6 +13,7 @@ Maestro es una bandeja: recibe texto o un archivo, decide qué es y actúa. Esta
 | añadir un comando que la ventana pueda pedir | `app/src/`, y registrarlo en `main.rs` |
 | que Límites conozca otro agente | `crates/core/src/limits/agents.rs` y `AGENTS`, en `limits.rs` |
 | que una rutina haga otra cosa | `crates/core/src/routines/run.rs`; qué puede llevar, en `routines.rs` |
+| que se comparta, se importe o se explique mejor | `crates/core/src/routines/share.rs`. Un campo nuevo va también en `wiki/Formato-de-rutinas.md` y `docs/esquemas/`: una prueba lo exige |
 | que Maestro proponga pasos para otro tipo de proyecto | `crates/core/src/routines/suggest.rs` |
 | cambiar una pantalla | `app/ui/js/<vista>.js` y `app/ui/css/` |
 
@@ -25,6 +26,7 @@ cargo test -p maestro-app                                 # ventana
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 npx prettier@3.6.2 --write app/ui                         # interfaz
+cargo run -- comprobar docs/ejemplos/mi-web.maestro.json  # validar una rutina
 cargo build -p maestro-app && target/debug/maestro-app    # abrir la ventana
 ```
 
@@ -49,4 +51,4 @@ La interfaz, los commits y la documentación van en español, de tú y sin jerga
 
 ## Entregar
 
-Trabaja en una rama (`feat/…`, `fix/…`, `docs/…`) y abre un Pull Request hacia `develop` con título en Conventional Commits. De `develop` se pasa a `main`, que está protegida, y las etiquetas `v*` no se mueven. Actualiza la ayuda, la wiki (`wiki/`) y `CHANGELOG.md` en el mismo cambio.
+Trabaja en una rama (`feat/…`, `fix/…`, `docs/…`) y abre un Pull Request hacia `develop` con título en Conventional Commits. De `develop` se pasa a `main`, que está protegida, y las etiquetas `v*` no se mueven. Actualiza la ayuda, la wiki (`wiki/`) y `CHANGELOG.md` en el mismo cambio. La wiki que se lee en GitHub se publica aparte, con cada versión: [cómo](CONTRIBUTING.md#publicar-la-wiki).

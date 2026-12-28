@@ -23,6 +23,7 @@ mst                     # la interfaz de terminal
 
 - Leer un Markdown, un PDF o un documento LaTeX: [[Visor|Visor]]
 - Preparar y abrir un proyecto, o lanzar tus scripts, con un botón: [[Rutinas|Rutinas]]
+- Escribir una rutina a mano o pedírsela a una IA: [[Formato de las rutinas|Formato-de-rutinas]]
 - Saber qué llena el disco o cómo va la memoria: [[Tu equipo|Equipo]]
 - Abrir tus aplicaciones, o Maestro con el teclado: [[Aplicaciones y atajo|Aplicaciones]]
 - Ver tus tareas de Moodle o entregar un archivo: [[Academia|Academia]]

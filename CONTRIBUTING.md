@@ -48,6 +48,24 @@ docs: aclara la instalación en Linux
 chore: actualiza dependencias
 ```
 
+## Publicar la wiki
+
+La wiki se escribe en `wiki/`, para que cada cambio se revise junto con el código. La que se lee en GitHub es otro repositorio y **no se actualiza sola**: se copia al publicar una versión, cuando el cambio ya está en `main` y la etiqueta creada. Antes hablaría de cosas que nadie puede descargar, y sus imágenes, que apuntan a `main`, no existirían.
+
+Desde la raíz del repositorio, en `main` y al día:
+
+```sh
+git clone https://github.com/ErvingMiranda/Maestro-Toolbox.wiki.git ../Maestro-Toolbox.wiki
+cp wiki/*.md ../Maestro-Toolbox.wiki/
+cd ../Maestro-Toolbox.wiki
+git add -A
+git status --short         # solo debe salir lo que cambió en esta versión
+git commit -m "docs: wiki de la versión X.Y.Z"
+git push
+```
+
+Si una página se quitó de `wiki/`, bórrala también allí. Después abre las páginas nuevas desde el [README](README.md) y desde el índice de la wiki: un enlace a una página que no existe lleva a la portada, sin avisar.
+
 ## Qué encaja
 
 - **Una cosa que se reconoce por sí misma.** Si la persona tiene que recordar una opción, probablemente no es para la bandeja.
@@ -65,7 +83,7 @@ El paso a paso para añadir una está en la [wiki](https://github.com/ErvingMira
 - Telemetría, cuentas propias o servicios intermedios.
 - Borrar sin pasar por la Papelera, cerrar programas ajenos o «optimizar» el equipo.
 - Escribir en Moodle sin mostrar antes el efecto y pedir confirmación.
-- Sistemas de complementos, archivos de configuración largos u opciones para casos que nadie ha tenido. Los ajustes son pocos y se ven al momento: tema, estilo de lectura y atajo. Una rutina se crea y se cambia en la ventana, sin escribir su archivo a mano.
+- Sistemas de complementos, archivos de configuración largos u opciones para casos que nadie ha tenido. Los ajustes son pocos y se ven al momento: tema, estilo de lectura y atajo. Una rutina se crea y se cambia en la ventana; escribir su archivo a mano es posible, nunca necesario.
 - Una dependencia nueva para lo que se resuelve en pocas líneas.
 
 ## Seguridad y convivencia

@@ -63,6 +63,7 @@ flowchart LR
 | `crates/core/src/space.rs` | Medir carpetas y enviar a la Papelera |
 | `crates/core/src/apps.rs` y `shortcut.rs` | Aplicaciones del menú Inicio y atajo de teclado, en Windows |
 | `crates/core/src/routines.rs` | Qué es una rutina, cómo se guarda y qué recuerda de ella |
+| `crates/core/src/routines/share.rs` | Compartirla e importarla: qué se quita, qué hay que adaptar y cómo se explica un error |
 | `crates/core/src/routines/run.rs` y `steps.rs` | Ejecutarla: el orden, los servicios, los registros, detener y recoger |
 | `crates/core/src/routines/git.rs` y `envs.rs` | Traer la versión elegida y darle una copia de trabajo aparte |
 | `crates/core/src/routines/suggest.rs` | Los pasos que se proponen para un proyecto o un script |
@@ -82,6 +83,7 @@ flowchart LR
 | `app/src/machine.rs` y `apps.rs` | Los comandos de Equipo, Espacio y Apps |
 | `app/src/routines.rs` | Los comandos de Rutinas |
 | `app/src/home.rs` | Lo que suena, la guía y la conexión con Claude Code |
+| `wiki/Formato-de-rutinas.md`, `docs/esquemas` y `docs/ejemplos` | El formato de una rutina, para personas, editores e IA. Van dentro del programa y una prueba comprueba que coinciden con él |
 | `app/ui` | La ventana en HTML, CSS y JavaScript: un archivo por vista, sin framework ni empaquetador |
 
 ## Qué pasa con `mst apuntes.md`
@@ -128,6 +130,10 @@ sequenceDiagram
 
 **Una rutina es datos, no código.** Se guarda en un JSON que se puede leer, compartir y editar en la ventana. Hay cuatro tipos de paso y lo demás lo hacen los programas de cada persona, así que Maestro no necesita saber qué es un proyecto web o un cuaderno. Lo que se recuerda al usarla va en otro archivo, para que al compartirla no viaje nada personal.
 
+**Una rutina compartida es la misma rutina con huecos.** No hay un formato de exportación aparte: en el lugar de cada dato propio queda `{falta:carpeta:Nombre}`, y al importar se pregunta por él. Una rutina con huecos se puede guardar y editar, pero `start` no la ejecuta. Lo privado se busca en el texto de todos los campos, no en una lista de campos «con rutas», porque aparece también en scripts, argumentos y valores iniciales. La versión del formato va en `maestro` y solo sube si las rutinas anteriores dejaran de entenderse.
+
+**Lo que tarda no es lo que falla.** Cada paso tiene su tiempo, y repetir es decisión de quien escribe la rutina: Maestro no sabe si hacer algo dos veces es inofensivo. Un servicio sin dirección que consultar se da por abierto enseguida, así que durante su primer minuto un cierre con error cuenta como que no llegó a arrancar.
+
 **Las versiones se preparan en un almacén propio.** Usar `git switch` o `git worktree add` en el repositorio de la persona cambiaría su carpeta, chocaría con las ramas abiertas en otro sitio y dejaría restos en su `.git`. Maestro tiene un clon sin carpeta por proyecto y saca de él copias en el commit exacto. En el mismo disco comparte los objetos con enlaces duros y apenas ocupa. Lo que no está confirmado se lee con un índice temporal, sin tocar el de la persona. Quien usa el almacén toma antes un bloqueo de archivo que el sistema suelta si Maestro se corta; con él en la mano se pueden quitar sin riesgo los bloqueos que Git dejó a medias.
 
 **Un paso se salta por su contenido.** Instalar dependencias es lo más lento. De cada paso con archivos de entrada se guarda un resumen de esos archivos y de la orden; si coincide, no se repite. Se conservan dos copias por rutina, lo justo para comparar dos versiones sin instalar en cada cambio.
@@ -146,6 +152,7 @@ Lo que viene de fuera se trata como hostil hasta comprobarlo:
 - **Aplicaciones.** Se abren por su identificador, y solo si están en la lista del menú Inicio.
 - **Moodle.** Solo HTTPS y sin seguir redirecciones. Toda escritura sigue el orden plan, confirmación, comprobación. Un plan caduca a los diez minutos o si la tarea cambió, y dos procesos no pueden escribir a la vez.
 - **Rutinas y código de fuera.** Un Pull Request de otro repositorio, o un commit que no está en ninguna rama conocida, se descarga pero no se ejecuta hasta que la persona lo autoriza para ese commit. Mientras no sea suyo, los controles personales se apagan, los secretos no se entregan y su copia de trabajo no se comparte con las versiones propias. Al leer un repositorio, Git va sin hooks, sin monitor de archivos y sin pedir contraseñas.
+- **Una rutina importada.** Es un programa escrito por otra persona, así que importar solo lee: se muestran sus pasos completos, no se conserva ningún permiso ni la identidad que traiga, y al reemplazar una se olvidan sus contraseñas para que la nueva no las herede.
 - **Secretos de una rutina.** Van al almacén de credenciales, llegan al programa como variable de entorno y se tapan en los registros.
 - **LaTeX.** Un `.tex` es código. Se compila una copia, solo cuando la persona lo pide, sin escape a la shell y con un minuto como límite.
 

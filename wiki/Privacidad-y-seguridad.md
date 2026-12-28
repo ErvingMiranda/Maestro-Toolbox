@@ -48,6 +48,15 @@ Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicac
 - Los pasos nunca pasan por una terminal, así que un nombre raro es un argumento y no una orden.
 - Detener una rutina cierra solo lo que ella abrió. Mira [[Rutinas|Rutinas#código-de-otras-personas]].
 
+## Qué sale de tu equipo al compartir una rutina
+
+Solo el archivo que tú guardes o copies. Maestro no lo envía a ningún sitio.
+
+- **La plantilla** no lleva tus carpetas, tu nombre de usuario, correos, contraseñas ni lo que elegiste. Maestro los busca en todos los campos, también dentro de los scripts y en los valores iniciales, y te enseña qué quitó. No puede entender tus frases: repasa los nombres y las descripciones.
+- **El respaldo** es para ti. Conserva tus carpetas y tus configuraciones, y por eso lleva tu nombre de usuario. Las contraseñas no.
+- **Ver como texto**, en el editor, muestra la rutina tal cual, con tus rutas. Para dársela a alguien usa **Compartir**.
+- **Al importar** no se ejecuta nada. Los permisos para código de fuera no viajan en ningún caso: se vuelven a pedir en cada equipo.
+
 ## Cómo se protege tu Moodle
 
 - Solo HTTPS, y las redirecciones se bloquean para que el token no acabe en otro sitio.

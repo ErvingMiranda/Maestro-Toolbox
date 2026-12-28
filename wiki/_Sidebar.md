@@ -9,6 +9,7 @@
 
 - [[Visor|Visor]]
 - [[Rutinas|Rutinas]]
+  - [[Escribir una a mano|Formato-de-rutinas]]
 - [[Tu equipo|Equipo]]
 - [[Aplicaciones y atajo|Aplicaciones]]
 - [[Academia|Academia]]

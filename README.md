@@ -45,6 +45,7 @@ También queda en el menú Inicio, por si hoy no tienes ganas de terminal. Para 
 | `mst tareas` | Lo que tienes pendiente en Moodle |
 | `mst abrir spotify` | Abre la aplicación |
 | `mst rutina respaldo` | Ejecuta una de tus rutinas |
+| `mst comprobar mia.maestro.json` | Dice si una rutina está bien escrita, sin ejecutarla |
 | `mst equipo` | Cómo van el procesador, la memoria y los discos |
 | `mst espacio Descargas` | Qué ocupa esa carpeta, de mayor a menor |
 | `mst limites` | Cuánto te queda de Codex, Claude Code, Antigravity, Copilot o Grok Build, según los que uses |
@@ -73,7 +74,11 @@ Dale una carpeta o un script y Maestro propone los pasos. Si el proyecto usa Git
 
 <img src="docs/assets/rutina.png" width="100%" alt="Una rutina de ejemplo ya lista: a la izquierda la versión y las opciones, y a la derecha los pasos hechos, con una bolita que marca por dónde va.">
 
-La [guía de Rutinas](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Rutinas) explica cómo crear la tuya.
+¿Le serviría a alguien más? **Compartir** la guarda en un archivo `.maestro.json` sin tus carpetas, tu usuario ni tus contraseñas. Quien la reciba la suelta en su Maestro, la revisa, elige sus propias carpetas y la guarda. Nada se ejecuta por importarla.
+
+<img src="docs/assets/compartir.png" width="100%" alt="Compartir una rutina de ejemplo: a la izquierda la plantilla, a la derecha el respaldo, y debajo la lista de carpetas y contraseñas que se quitan del archivo.">
+
+La [guía de Rutinas](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Rutinas) explica cómo crear la tuya. Si prefieres escribirla a mano o pedírsela a una IA, el [formato](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Formato-de-rutinas) está documentado campo por campo, con un [ejemplo](docs/ejemplos/mi-web.maestro.json) y un [JSON Schema](docs/esquemas/rutina-1.json).
 
 ## Tu equipo, de un vistazo
 

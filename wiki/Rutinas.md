@@ -9,7 +9,7 @@ En **Rutinas**, pulsa **Nueva rutina** y elige por dónde empezar:
 - **De un proyecto o un script.** Eliges una carpeta y Maestro propone los pasos según lo que encuentre: Node, Python, Rust o un script suelto. Tú los revisas antes de guardar.
 - **Abrir varias cosas a la vez.** Aplicaciones, documentos y enlaces.
 - **Copia de seguridad.** Copia una carpeta a otro sitio con la fecha en el nombre.
-- **Desde cero.** En blanco, o a partir de una rutina que te pasaron en un archivo.
+- **Desde cero.** Un formulario en blanco, o [una rutina que ya existe](#importar-una-rutina).
 
 Hay cuatro tipos de paso:
 
@@ -21,6 +21,15 @@ Hay cuatro tipos de paso:
 | **Abrir algo** | Un enlace, un documento, una carpeta o una aplicación |
 
 En cada paso puedes indicar cuándo se hace, si la rutina sigue aunque falle y cuánto puede tardar. Los pasos de **Al terminar, pase lo que pase** se hacen también si algo falla o la detienes. Si un programa que se quedó funcionando se cierra solo, la rutina se detiene y te dice cuál fue, salvo que marcaras **Seguir aunque falle**.
+
+### Si algo arranca despacio
+
+Un equipo cargado puede tardar el doble en abrir lo mismo. En **Más**, dentro de cada paso:
+
+- **Minutos de paciencia** es lo que la rutina espera. Si no lo cambias, media hora para lo que tiene que terminar, cinco minutos para que un servidor conteste y un minuto para los pasos finales.
+- **Si falla, repetirlo** lo intenta otra vez, las veces que digas. Va bien con descargas y con programas que se rinden solos si tardan en abrir. No lo uses en un paso que envía o borra algo.
+
+Mientras espera, el paso dice hasta cuándo.
 
 ### Opciones antes de ejecutar
 
@@ -88,30 +97,47 @@ El permiso vale para ese commit. Si suben otro, vuelve a preguntar. Las opciones
 
 ## Compartir una rutina
 
-Una rutina es un archivo de texto. En el editor, **Ver como texto** la muestra para copiarla, y **Desde cero** abre la que te pasen. Tus elecciones, configuraciones y contraseñas se guardan aparte y no viajan con ella.
+Abre la rutina y pulsa **Compartir**. Hay dos maneras, y las dos dan un archivo `.maestro.json`:
+
+![Compartir una rutina: lo que se quita del archivo](https://raw.githubusercontent.com/ErvingMiranda/Maestro-Toolbox/main/docs/assets/compartir.png)
+
+| | Plantilla | Respaldo |
+| --- | --- | --- |
+| Para quién | Otra persona | Tú, en este equipo o en otro |
+| Tus carpetas y programas | Se quitan, y se le piden a quien la reciba | Se conservan |
+| Tu usuario y correos | Se quitan | Se conservan |
+| Lo que elegiste, favorita y configuraciones | No van | Se conservan |
+| Contraseñas | No van | No van |
+| Permisos para código de fuera | No van | No van |
+
+Antes de guardar ves una lista con lo que se quitó y de qué paso. Si algo no era privado, apaga su interruptor y se queda. Una contraseña no se puede dejar.
+
+> [!IMPORTANT]
+> Maestro encuentra rutas, correos y contraseñas, también dentro de los scripts. Lo que escribiste con tus palabras, como un nombre propio en una descripción, solo lo reconoces tú: dale un vistazo con **Ver el archivo**.
+
+**Ver como texto**, en el editor, es otra cosa: enseña la rutina tal como está, con tus carpetas. Sirve para retocarla, no para compartirla.
+
+## Importar una rutina
+
+Pulsa **Importar** en Rutinas y elige el archivo o pega su texto. También puedes soltarlo en la ventana. Vale un `.maestro.json` o cualquier `.json` con una rutina.
+
+Maestro la lee y te la enseña **sin guardarla ni ejecutarla**:
+
+![Revisar una rutina que llegó y elegir las carpetas propias](https://raw.githubusercontent.com/ErvingMiranda/Maestro-Toolbox/main/docs/assets/importar.png)
+
+- **Adáptala a tu equipo.** Lo que venía de otro sitio, como la carpeta del proyecto, aparece con un botón para elegir el tuyo. Si dejas algo vacío, la rutina se guarda y su botón dirá **Adaptar** hasta que lo completes.
+- **Si ya la tienes**, te quedas con las dos o reemplazas la tuya. La anterior va a la Papelera.
+- **Qué hará.** Los pasos uno a uno, con sus órdenes y scripts completos.
+- **Qué falta instalar**, si usa un programa que no está en tu equipo.
+
+Los permisos que alguien dio en otro equipo no cuentan aquí. Si la rutina trae código de otra persona, Maestro te preguntará como siempre.
 
 > [!IMPORTANT]
 > Una rutina ajena puede ejecutar cualquier programa con tu usuario, igual que un script. Lee sus pasos antes de ejecutarla.
 
-```json
-{
-  "name": "Mi web",
-  "about": "La prepara y la abre en el navegador.",
-  "repo": "C:/Proyectos/mi-web",
-  "ports": { "web": 5173 },
-  "controls": [{ "id": "demo", "label": "Con datos de ejemplo", "kind": "switch", "default": "true" }],
-  "steps": [
-    { "label": "Instalar", "cmd": ["npm", "ci"], "inputs": ["package-lock.json"], "outputs": ["node_modules"] },
-    { "label": "Cargar los datos", "cmd": ["npm", "run", "datos"], "when": [{ "control": "demo", "is": "true" }] },
-    {
-      "label": "Servidor",
-      "kind": "serve",
-      "cmd": ["npm", "run", "dev", "--", "--port", "{puerto.web}"],
-      "ready": "http://localhost:{puerto.web}/"
-    }
-  ]
-}
-```
+### Escribirla a mano o con una IA
+
+En **Importar** tienes un ejemplo para guardar y cambiar, la explicación del formato y **Copiar la guía para una IA**: pégasela a la que uses, dile qué quieres y pega aquí lo que responda. El formato completo está en [[Formato de las rutinas|Formato-de-rutinas]].
 
 ## Dónde se guarda
 
@@ -127,7 +153,9 @@ Una rutina es un archivo de texto. En el editor, **Ver como texto** la muestra p
 
 - **«No encuentro el programa…»** Instálalo o escribe su ruta completa. Si acabas de instalarlo, vuelve a abrir Maestro.
 - **Un script con `&&`, `|` o `*` no funciona.** Los pasos no pasan por una terminal. Escríbelo como script, y elige con qué se interpreta.
-- **«No está listo»** aunque el programa funciona. Revisa la dirección de **Está listo cuando responde**.
+- **«No está listo»** aunque el programa funciona. Revisa la dirección de **Está listo cuando responde**. Si solo tarda, [dale más tiempo](#si-algo-arranca-despacio).
+- **El botón dice «Adaptar».** Le falta una carpeta o un programa de tu equipo. Púlsalo y elígelos.
+- **«No conozco el campo…»** al importar. Está mal escrito o es de una versión más nueva de Maestro. Mira [[el formato|Formato-de-rutinas]].
 - **Queda algo de Git a medias tras un corte.** No hace falta que hagas nada: Maestro lo repara en sus copias la próxima vez.
 - **Dos ventanas de Maestro.** Solo una ejecuta rutinas. En la otra puedes verlas.
 - **El servidor pide identificarte.** Haz `git fetch` una vez en tu proyecto, en una terminal, para que Git recuerde tus credenciales.
