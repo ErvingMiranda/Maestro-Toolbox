@@ -25,7 +25,8 @@ cargo test                                                # núcleo y comandos
 cargo test -p maestro-app                                 # ventana
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
-npx prettier@3.6.2 --write app/ui                         # interfaz
+npx prettier@3.6.2 --write app/ui app/pruebas             # interfaz
+node --test app/pruebas/ventana.test.js                   # lo que decide la ventana
 cargo run -- comprobar docs/ejemplos/mi-web.maestro.json  # validar una rutina
 cargo build -p maestro-app && target/debug/maestro-app    # abrir la ventana
 ```
@@ -42,7 +43,7 @@ Usa `MAESTRO_HOME` con una carpeta temporal para no tocar datos reales. Con `MAE
 6. **El repositorio de la persona solo se lee.** Las rutinas trabajan en copias de Maestro y no ejecutan código de fuera sin permiso para ese commit.
 7. **Sin dependencias para lo que se resuelve en pocas líneas.** Si añades una, anótala en `THIRD_PARTY_NOTICES.md`.
 8. **Comentarios breves, y solo para explicar un porqué** que el código no puede decir.
-9. **La lógica nueva lleva una prueba** que falle sin ella, al final del mismo archivo.
+9. **La lógica nueva lleva una prueba** que falle sin ella, al final del mismo archivo. La de la ventana va en `app/pruebas`.
 10. **Datos inventados** en pruebas, ejemplos y capturas.
 
 ## Textos

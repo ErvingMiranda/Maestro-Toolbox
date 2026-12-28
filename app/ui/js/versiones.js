@@ -82,9 +82,10 @@ async function chooseVersion(id) {
       text = search.value.trim(),
       q = plain(text),
       out = [];
+    let number = null;
     // Lo que se pega vale aunque no esté en la lista.
     if (text) {
-      const number = await invoke('routine_pull', { text, repo: info?.slug ?? null }).catch(e => String(e));
+      number = await invoke('routine_pull', { text, repo: info?.slug ?? null }).catch(e => String(e));
       if (mine !== typed) return;
       if (typeof number === 'string') out.push(el('p', 'notice', number));
       else if (number && !(Array.isArray(pulls) && pulls.some(p => p.number === number)))
@@ -102,7 +103,12 @@ async function chooseVersion(id) {
       if (typeof pulls === 'string') out.push(el('p', 'notice', pulls));
       else if (!pulls) out.push(el('p', 'muted busy', 'Preguntando a GitHub…'));
       else {
-        const found = pulls.filter(p => plain(`#${p.number} ${p.title} ${p.branch} ${p.author}`).includes(q));
+        // Un enlace no se parece a nada de la lista: el que nombra se reconoce por su número, y va primero.
+        const found = pulls
+          .filter(
+            p => p.number === number || plain(`#${p.number} ${p.title} ${p.branch} ${p.author}`).includes(q),
+          )
+          .sort((a, b) => (b.number === number) - (a.number === number));
         out.push(...found.map(pullRow));
         if (!found.length && tab === 'prs')
           out.push(el('p', 'muted', 'No hay ninguno abierto que coincida.'));
@@ -240,10 +246,14 @@ async function showCopies() {
           bytes.textContent = size(n);
           bytes.classList.remove('busy');
         });
-        drop.disabled = x.busy;
+        drop.disabled = x.busy || x.held;
         words.append(
           el('b', '', saved(x.routine)?.routine?.name ?? x.routine),
-          el('small', '', `${x.label} · ${x.sha.slice(0, 7)} · ${x.busy ? 'en uso' : when(x.used)}`),
+          el(
+            'small',
+            '',
+            `${x.label} · ${x.sha.slice(0, 7)} · ${x.busy ? 'en uso' : x.held ? 'queda algo por recoger en «Anteriores»' : when(x.used)}`,
+          ),
         );
         line.append(words, bytes, drop);
         return line;

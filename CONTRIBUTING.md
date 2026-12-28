@@ -23,10 +23,11 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test                 # núcleo y comandos
 cargo test --workspace     # también la ventana
-npx prettier@3.6.2 --write app/ui
+npx prettier@3.6.2 --write app/ui app/pruebas
+node --test app/pruebas/ventana.test.js   # lo que decide la ventana
 ```
 
-- Si cambias lógica, deja una prueba que falle sin tu cambio. Van al final del mismo archivo y usan solo `cargo test`.
+- Si cambias lógica, deja una prueba que falle sin tu cambio. Van al final del mismo archivo y usan solo `cargo test`. Lo que decide la ventana se prueba en `app/pruebas`, con Node y sin instalar nada.
 - Las pruebas no se conectan a un Moodle real, no ejecutan agentes de código de verdad y no leen tus credenciales.
 - Usa datos inventados. La dirección de ejemplo es `https://moodle.example.test`. Nada de correos, tokens ni rutas personales, tampoco en capturas.
 - Si tocas la ventana, pruébala con los dos temas, solo con el teclado y con el movimiento reducido.

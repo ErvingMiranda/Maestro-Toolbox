@@ -42,8 +42,8 @@ function versionBox(s) {
       const chosen = await chooseVersion(s.id);
       if (chosen) useSource(chosen);
     });
-  const useSource = async chosen => {
-    await keepSource(s.id, chosen);
+  const useSource = chosen => {
+    keepSource(s.id, chosen);
     paintSetup();
     paintRun(true);
   };
@@ -99,8 +99,8 @@ function presetBox(s) {
     same = p => JSON.stringify(sorted(p.setup)) === JSON.stringify(sorted(s.memory.last));
   const sorted = x => [x.source, s.routine.controls.map(c => valueOf(c, x.values))];
   for (const p of s.memory.presets) {
-    const use = button(p.name, async () => {
-      await recall(s.id, { setup: p.setup });
+    const use = button(p.name, () => {
+      recall(s.id, { setup: p.setup });
       paintSetup();
       paintRun(true);
     });
@@ -162,8 +162,8 @@ function paintSetup() {
     const box = el('section', 'options');
     for (const c of r.controls)
       box.append(
-        optionField(s.id, c, valueOf(c, s.memory.last.values), async v => {
-          await keepValue(s.id, c.id, v);
+        optionField(s.id, c, valueOf(c, s.memory.last.values), v => {
+          keepValue(s.id, c.id, v);
           paintRun(true);
         }),
       );

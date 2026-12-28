@@ -21,8 +21,32 @@ const unseen = new Set(); // las que fallaron y aún no has mirado
 let launched = {}; // cuándo se ejecutó cada una, para que un doble clic no la lance dos veces
 
 const saved = id => shelf.list.find(s => s.id === id);
+const queues = new Map(); // rutina → lo que todavía se está guardando de ella
+const touched = new Map(); // rutina → cuándo la cambiaste aquí por última vez, contando cambios
+let touches = 0;
+let readings = 0; // lecturas pedidas, y cuál es la que se ve
+let reading = 0;
+
+// Lo de una misma rutina va en fila. A la vez, un guardado podría llegar después que otro más nuevo y borrarlo.
+function inLine(id, work) {
+  const turn = (queues.get(id) ?? Promise.resolve()).then(work);
+  queues.set(
+    id,
+    turn.catch(() => {}),
+  );
+  return turn;
+}
+
 async function readShelf() {
-  shelf = await invoke('routines');
+  const mine = ++readings,
+    since = touches;
+  await Promise.all(queues.values());
+  const fresh = await invoke('routines');
+  if (mine < reading) return; // ya se ve una lectura más nueva
+  reading = mine;
+  // Lo que cambiaste mientras se leía vale más que lo leído.
+  for (const s of fresh.list) if (touched.get(s.id) > since) s.memory = saved(s.id)?.memory ?? s.memory;
+  shelf = fresh;
   // El núcleo no manda los campos vacíos de cada paso.
   for (const { routine: r } of shelf.list)
     if (r) for (const g of ['steps', 'finally']) r[g] = r[g].map(s => ({ ...newStep(), ...s }));
@@ -114,7 +138,8 @@ function optionField(id, c, value, set) {
       };
     const keep = async value => {
       try {
-        await invoke('routine_secret', { id, control: c.id, value });
+        // En fila: si ejecutas nada más escribirla, primero se guarda.
+        await inLine(id, () => invoke('routine_secret', { id, control: c.id, value }));
         i.value = '';
         show(value);
       } catch (e) {
@@ -145,12 +170,16 @@ function optionField(id, c, value, set) {
   return box;
 }
 
-// Cambia lo que se recuerda y lo deja también en la copia de la página.
+// Cambia lo que se recuerda. Lo elegido vale desde ya, sin esperar a que se guarde: es con lo que se ejecuta y de lo
+// que parte el siguiente cambio.
 async function recall(id, change) {
+  touched.set(id, ++touches);
+  if (change.setup) saved(id).memory.last = change.setup;
   try {
-    const memory = await invoke('routine_remember', { id, change }),
+    const memory = await inLine(id, () => invoke('routine_remember', { id, change })),
       s = saved(id);
-    if (s) s.memory = memory;
+    // Pudo cambiar algo más mientras tanto.
+    if (s) s.memory = { ...memory, last: s.memory.last };
     return memory;
   } catch (e) {
     problem(e);
@@ -183,7 +212,8 @@ async function start(id, setup) {
   if (saved(id)?.routine && hasGap(saved(id).routine)) return void adaptRoutine(id);
   launched[id] = clock();
   try {
-    const run = await invoke('routine_start', { id, setup });
+    // Detrás de lo que se esté guardando, que si no llegaría después y taparía lo que se ejecutó.
+    const run = await inLine(id, () => invoke('routine_start', { id, setup }));
     await beat();
     return run;
   } catch (e) {
@@ -399,7 +429,9 @@ function routineCard(s) {
   if (r.repo) {
     const b = button('', async () => {
       const source = await chooseVersion(s.id);
-      if (source) keepSource(s.id, source).then(paintCards);
+      if (!source) return;
+      keepSource(s.id, source);
+      paintCards();
     });
     b.className = 'version';
     b.title = 'Elegir otra versión';

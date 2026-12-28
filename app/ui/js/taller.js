@@ -121,6 +121,8 @@ function check(label, on, set, help) {
   return optionField('', c, String(on), v => set(v === 'true'));
 }
 const lines = text => text.split('\n').map(l => l.trim()).filter(Boolean); // prettier-ignore
+// Una ruta elegida, para un campo con marcadores: sus llaves son parte del nombre.
+const literal = path => path.replace(/[{}]/g, '$&$&');
 const pathInput = (value, set, what, more) => {
   const box = el('div', 'path'),
     i = textInput(value, set, more);
@@ -129,7 +131,7 @@ const pathInput = (value, set, what, more) => {
       button(name, async () => {
         const p = await invoke(cmd);
         if (!p) return;
-        set(p);
+        set(more?.mark ? literal(p) : p);
         paintDraft(); // mientras elegías pudo rehacerse el formulario, y este campo ya no sería el que se ve
       }),
     );
@@ -313,7 +315,7 @@ function stepEditor(s, i, group) {
     const pick = async cmd => {
       const p = await invoke(cmd);
       if (!p) return;
-      s.cmd = [p];
+      s.cmd = [literal(p)];
       paintDraft();
     };
     // Un argumento de varias líneas no cabe en un campo de una: se perdería al tocarlo.
@@ -357,7 +359,8 @@ function stepEditor(s, i, group) {
         'Una por línea: NOMBRE=valor',
       ),
     );
-    if (s.kind === 'run' && draft.repo !== null)
+    // Los del final se hacen siempre, así que no se pueden saltar.
+    if (s.kind === 'run' && draft.repo !== null && group === draft.steps)
       more.append(
         labeled(
           'Saltar si no cambian estos archivos',
@@ -773,7 +776,11 @@ async function suggestFrom(path) {
   try {
     const r = await invoke('routine_suggest', { path });
     if (!r.steps.length) r.steps = [newStep('run')];
-    editRoutine(r, 'Es una propuesta: revisa los pasos antes de guardarla.');
+    const inside =
+      r.repo && r.repo !== path
+        ? ` Está dentro de «${folderName(r.repo)}», así que se ejecutará en una copia de todo ese proyecto.`
+        : '';
+    editRoutine(r, `Es una propuesta: revisa los pasos antes de guardarla.${inside}`);
   } catch (e) {
     problem(e);
   }
