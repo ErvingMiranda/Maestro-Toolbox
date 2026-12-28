@@ -240,7 +240,7 @@ span.sigil:is(span) {
 }
 .path button {
   border: 1px solid var(--line);
-  white-space: nowrap;
+  flex: none;
 }
 textarea {
   resize: vertical;
