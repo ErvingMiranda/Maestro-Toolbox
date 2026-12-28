@@ -372,6 +372,25 @@ test('si te arrepientes cuando ya se guardaba, no se ejecuta con la nueva sin de
   assert.equal(p.of('routine_start').length, 1);
 });
 
+test('dejarla como estaba durante el reintento tampoco ejecuta con la nueva', async () => {
+  const p = await open();
+  p.run("field = optionField('web', { kind: 'secret', id: 'clave', label: 'Clave' }, '', () => {})");
+  const [input, undo] = p.run('field.children[1].children');
+  input.value = 'nueva';
+  input.onchange();
+  await settle();
+  const first = p.of('routine_secret')[0];
+  first.done = true;
+  first.fail('no');
+  await settle();
+  p.run("$('ru-go').onclick()");
+  await settle();
+  undo.onclick();
+  await p.all();
+  assert.deepEqual([p.of('routine_secret').length, p.of('routine_start').length], [2, 0]);
+  assert.match(texts(p.ids.get('answer')), /No la ejecuté.*ahora vale la nueva/);
+});
+
 test('lo que falló al quitar una contraseña se puede deshacer', async () => {
   const p = await open();
   p.run("field = optionField('web', { kind: 'secret', id: 'clave', label: 'Clave' }, '', () => {})");

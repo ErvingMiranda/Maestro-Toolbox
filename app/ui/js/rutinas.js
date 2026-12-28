@@ -51,7 +51,9 @@ function apart(id, control, what) {
 async function storeSecret(id, control, value, wanted = () => true) {
   try {
     await invoke('routine_secret', { id, control, value });
+    const still = wanted();
     unsaved.get(id)?.delete(control);
+    return still;
   } catch (e) {
     if (!wanted()) return;
     apart(id, control, { value, why: e });
@@ -312,10 +314,15 @@ async function start(id, setup) {
           `No la ejecuté, porque una contraseña no se pudo ${value === null ? 'quitar' : 'guardar'}. ${e} Vuelve a ejecutarla para intentarlo otra vez, o pulsa «Dejar como estaba» para usar lo que ya tenías.`;
         // Falló después de pulsar: esta ejecución contaba con ella.
         if (at > pressed) throw no(why);
-        await storeSecret(id, control, value).catch(e => {
+        const entry = unsaved.get(id).get(control);
+        const pending = () => unsaved.get(id)?.get(control) === entry;
+        const still = await storeSecret(id, control, value, pending).catch(e => {
           throw no(e);
         });
+        // Pulsaste «Dejar como estaba» mientras se guardaba.
+        if (still === false) apart(id, control, { value, late: true });
         looks.get(`${id}/${control}`)?.();
+        if (still === false) throw `No la ejecuté. ${LATE}`;
       }
       return invoke('routine_start', { id, setup });
     });

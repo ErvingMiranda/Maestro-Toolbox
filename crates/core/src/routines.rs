@@ -457,7 +457,9 @@ pub fn save(mut r: Routine) -> Result<String, String> {
     }
     // Si alguien borró a mano otra que se llamaba así, tampoco hereda sus contraseñas.
     for c in r.secret_ids() {
-        vault::set(&r.id, &c, None)?;
+        vault::set(&r.id, &c, None).map_err(|_| {
+            "Esta rutina usa contraseñas y no pude abrir el almacén de credenciales de tu sistema. Ábrelo y vuelve a guardarla."
+        })?;
     }
     // Ni sus permisos.
     let _ = fs::remove_file(store::home().join(memory_file(&r.id)));
