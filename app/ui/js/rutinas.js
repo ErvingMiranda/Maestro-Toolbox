@@ -50,6 +50,17 @@ async function storeSecret(id, control, value) {
   }
 }
 
+// El aviso de una contraseña que falló se retira cuando deja de ser verdad.
+let complaint = null;
+function complain(e) {
+  problem(e);
+  complaint = $('answer').firstChild;
+}
+function calm() {
+  if (complaint && $('answer').firstChild === complaint) $('answer').replaceChildren();
+  complaint = null;
+}
+
 async function readShelf() {
   const mine = ++readings,
     since = touches;
@@ -165,9 +176,10 @@ function optionField(id, c, value, set) {
         // Pudiste escribir otra mientras tanto.
         if (value === null || i.value === value) i.value = '';
         show(value);
+        calm();
       } catch (e) {
         show(true);
-        problem(e);
+        complain(e);
       }
     };
     i.type = 'password';
@@ -177,6 +189,7 @@ function optionField(id, c, value, set) {
     i.onchange = () => {
       if (i.value) return keep(i.value);
       unsaved.get(id)?.delete(c.id);
+      calm();
       return look();
     };
     drop.setAttribute('aria-label', `Quitar el secreto guardado: ${c.label}`);
@@ -252,18 +265,22 @@ async function start(id, setup) {
           unsaved.get(id).delete(control);
           continue;
         }
+        const no = e =>
+          `No la ejecuté, porque una contraseña no se pudo ${value === null ? 'quitar' : 'guardar'}. ${e} Vuelve a ejecutarla para intentarlo otra vez, o vacía el campo para usar lo que ya tenías.`;
         // Falló después de pulsar: esta ejecución contaba con ella.
-        if (at > pressed)
-          throw `No la ejecuté, porque una contraseña no se pudo guardar. ${why} Vuelve a ejecutarla para intentarlo otra vez, o vacía el campo para usar lo que ya tenías.`;
-        await storeSecret(id, control, value);
+        if (at > pressed) throw no(why);
+        await storeSecret(id, control, value).catch(e => {
+          throw no(e);
+        });
       }
       return invoke('routine_start', { id, setup });
     });
+    calm();
     await beat();
     return run;
   } catch (e) {
     if (!run) launched[id] = 0; // no llegó a empezar, así que puedes repetirlo enseguida
-    problem(e);
+    complain(e);
   }
 }
 const halt = run => invoke('routine_stop', { run }).then(beat);

@@ -306,6 +306,7 @@ test('si una contraseña no se pudo guardar o quitar, no se ejecuta con la de an
     await settle();
     await fail();
     assert.deepEqual([p.of('routine_secret').length, p.of('routine_start').length], [2, 0]);
+    assert.match(texts(p.ids.get('answer')), /No la ejecuté/);
     p.run("$('ru-go').onclick()");
     await settle();
     assert.deepEqual(await p.all(), ['routine_secret', 'routine_start']);
@@ -313,6 +314,8 @@ test('si una contraseña no se pudo guardar o quitar, no se ejecuta con la de an
       p.of('routine_secret').map(c => c.args.value),
       [value, value, value],
     );
+    // Ya no es verdad, así que el aviso se va.
+    assert.equal(p.ids.get('answer').children.length, 0);
   }
 });
 

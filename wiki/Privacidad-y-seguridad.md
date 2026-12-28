@@ -52,7 +52,7 @@ Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicac
 
 Solo el archivo que tú guardes o copies. Maestro no lo envía a ningún sitio.
 
-- **La plantilla** no lleva tus carpetas, tu nombre de usuario, correos, contraseñas ni lo que elegiste. Maestro los busca en todos los campos, también dentro de los scripts y en los valores iniciales, y te enseña qué quitó. No puede entender tus frases: repasa los nombres y las descripciones.
+- **La plantilla** no lleva tus carpetas, tu nombre de usuario, correos, contraseñas ni lo que elegiste. Maestro los busca en todos los campos, también dentro de los scripts y en los valores iniciales, y te enseña qué quitó. Tampoco lleva el valor de las opciones marcadas como dato personal: se vuelve a pedir. No puede entender tus frases: repasa los nombres y las descripciones.
 - **El respaldo** es para ti. Conserva tus carpetas y tus configuraciones, y por eso lleva tu nombre de usuario. Las contraseñas no.
 - **Ver como texto**, en el editor, muestra la rutina tal cual, con tus rutas. Para dársela a alguien usa **Compartir**.
 - **Al importar** no se ejecuta nada. Los permisos para código de fuera no viajan en ningún caso: se vuelven a pedir en cada equipo.
