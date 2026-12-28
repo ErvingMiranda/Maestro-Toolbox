@@ -300,6 +300,8 @@ async function start(id, setup) {
     run = await inLine(id, async () => {
       const ours = saved(id)?.routine?.controls ?? [];
       for (const [control, { value, at, why, late }] of [...(unsaved.get(id) ?? [])]) {
+        // Dejaste esta como estaba mientras se guardaba otra.
+        if (!unsaved.get(id)?.has(control)) continue;
         // La quitaste al editarla.
         if (!ours.some(c => c.id === control && c.kind === 'secret')) {
           unsaved.get(id).delete(control);

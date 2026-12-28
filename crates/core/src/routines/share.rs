@@ -139,6 +139,8 @@ patterns! {
     EACH = r"(?s)^-{0,2}([\w.-]+)=(.+)$";
     SECRET_NAME = format!(r"(?i){SECRET_WORDS}|(?:^|[_.-])(?:pass|pwd|pat|pin|jwt|psk|auth|creds?)(?:$|[_.-])|authorization|pass$|^(?:pg|db|mysql|redis)pwd$|[_-]key$");
     NAMES = r"[^\W\d][\w-]*";
+    // Un argumento con espacios que no es una cabecera, como en `ssh equipo "orden"`.
+    ORDER = r"^(?:[^\s:]+|[^\s:]*:\S+)\s";
     // Se parecen, pero no lo son.
     NOT_SECRET = r"(?i)(?:bypass|compass|(?:primary|foreign|public|sort|partition|cache|unique)[_-]key)$|max_?tokens|tokeni[sz]";
     DRIVE = r"(?:^|[^A-Za-z0-9])([A-Za-z]:(?:\\+|/))";
@@ -252,6 +254,9 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
     static FIRST: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^\s*(?:@|-\s+|(?:export|set|env|arg|local|readonly|declare)\s+)*$").expect("regex fija")
     });
+    // `Server=x;User=y;` y detrás la contraseña.
+    static CHAIN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?:^|["'=\s])(?:[A-Za-z][\w ]*=[^;"'\n]*;\s*)+$"#).expect("regex fija"));
     static CMD_SET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*@?set\s+$").expect("regex fija"));
     static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d[\d_]*\b").expect("regex fija"));
     static ENDS: LazyLock<Regex> =
@@ -427,6 +432,7 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
         };
         let number = NUMBER.find(value).filter(|_| ENDS.is_match(name)).map(|m| m.as_str());
         let kind = if console { From::Shell } else { From::Nowhere };
+        let chain = tight && (within.is_some() || !script) && CHAIN.is_match(line);
         let taken = if let Some(q) = within {
             // Entre comillas dentro de otras, acaba en las de dentro.
             let nearest = before.trim_end_matches('-').chars().next_back().filter(|c| ['"', '\''].contains(c));
@@ -434,6 +440,7 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
             let head = nearest.is_some() || before.trim_end_matches('-').ends_with(q);
             match sign {
                 ":" if header => Some(up),
+                _ if chain => up.split(';').next(),
                 // Dentro de comillas, `clave: algo` es una frase.
                 ":" => number.or((c[4].is_empty() && ENDS.is_match(name)).then_some(word)),
                 // `"CLAVE=a&b"` se entrecomilla justo por eso. Solo la corta otra variable.
@@ -443,6 +450,8 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
             }
         } else if code {
             number
+        } else if chain {
+            eol.split(';').next()
         } else if flag && sign == ":" && c[2].is_empty() && c[4].is_empty() {
             Some(word)
         } else if call || before.ends_with('$') && sign == ":" {
@@ -948,12 +957,21 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                     let n = rest.first()?.parse::<usize>().ok()?;
                     let before = n.checked_sub(1).map(|b| word(&step["cmd"][b])).unwrap_or_default();
                     let flag = before.starts_with('-') && !before.contains('=');
-                    // `setx CLAVE valor`.
-                    let variable = !before.contains(|c: char| c.is_lowercase()) && SECRET_NAME.is_match(&before);
+                    // `setx CLAVE valor`. En `-e CLAVE=1234 imagen`, el valor ya vino con el nombre.
+                    let variable =
+                        !before.contains(|c: char| c.is_lowercase() || c == '=') && SECRET_NAME.is_match(&before);
                     let this = word(&step["cmd"][n]);
                     let program = last(&word(&step["cmd"][0])).to_lowercase();
-                    let curl = program.starts_with("curl");
-                    let mysql = program.starts_with("mysql") || program.starts_with("mariadb");
+                    // `docker exec bd mysql …`: el programa no siempre va el primero.
+                    let after = |names: &[&str]| {
+                        let earlier = step["cmd"].as_array().into_iter().flatten().take(n);
+                        earlier.map(|a| last(&word(a)).to_lowercase()).any(|a| names.iter().any(|p| a.starts_with(p)))
+                    };
+                    let (curl, mysql) = (after(&["curl"]), after(&["mysql", "mariadb"]));
+                    let port = this.contains(':')
+                        && this
+                            .strip_prefix("-p")
+                            .is_some_and(|p| !p.contains(|c: char| !c.is_ascii_digit() && c != ':'));
                     let login = ["docker", "podman"].iter().any(|p| program.starts_with(p))
                         && step["cmd"].as_array().is_some_and(|l| l.iter().any(|a| *a == "login"));
                     let short = program.starts_with("sshpass") || login;
@@ -963,7 +981,7 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                         "/c" | "/C" | "/k" | "/K" => "c",
                         "u" | "user" if flag && curl => CURL_USER,
                         _ if curl && (this.starts_with("--user=") || this.starts_with("-u")) => CURL_USER,
-                        _ if glued && (mysql || short) => GLUED,
+                        _ if glued && !port && (mysql || short) => GLUED,
                         "p" if flag && short => "password",
                         n if flag || variable => n,
                         _ => "",
@@ -1301,8 +1319,7 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
     walk(&mut doc, &mut |at, text| {
         let order = match &*at.name.to_lowercase() {
             "c" | "lc" | "command" => at.spot == Spot::Marks,
-            "e" | "eval" => at.spot == Spot::Marks && text.contains(' '),
-            _ => matches!(at.spot, Spot::Script(_)),
+            _ => matches!(at.spot, Spot::Script(_)) || at.spot == Spot::Marks && ORDER.is_match(text),
         };
         if order && NAMES.find_iter(text).any(|m| SECRET_NAME.is_match(m.as_str()) && !NOT_SECRET.is_match(m.as_str()))
         {
@@ -2258,6 +2275,10 @@ fn la_contrasena_de_un_argumento_corto_tambien_sale() {
         r#"["mysql","-u","root","-pzeta9","bd"]"#,
         r#"["sshpass","-p","zeta9","ssh"]"#,
         r#"["docker","login","-u","ana","-p","zeta9"]"#,
+        r#"["docker","exec","bd","mysql","-uroot","-pzeta9"]"#,
+        r#"["cmd","/c","curl","-u","ana:zeta9","x"]"#,
+        r#"["prog","Server=h;User=sa;Password=ab|c zeta9;"]"#,
+        r#"["prog","--conn=Server=h;Password=a&zeta9"]"#,
     ] {
         let r = parse(&format!(r#"{{"name":"x","steps":[{{"label":"a","cmd":{cmd}}}]}}"#)).unwrap();
         for memory in [None, Some(Memory::default())] {
@@ -2265,12 +2286,28 @@ fn la_contrasena_de_un_argumento_corto_tambien_sale() {
             assert!(!e.text.contains("zeta9") && e.taken.len() == 1, "{}", e.text);
         }
     }
-    for cmd in [r#"["docker","run","-p","8080:80","img"]"#, r#"["gh","auth","login","-p","ssh"]"#] {
+    for cmd in [
+        r#"["docker","run","-p","8080:80","img"]"#,
+        r#"["gh","auth","login","-p","ssh"]"#,
+        r#"["mysql",":","€:","-p",""]"#,
+        r#"["docker","run","--name","mysql","-p3306:3306","img"]"#,
+    ] {
         let r = parse(&format!(r#"{{"name":"x","steps":[{{"label":"a","cmd":{cmd}}}]}}"#)).unwrap();
         assert!(pack(r, None, &[]).unwrap().taken.is_empty(), "{cmd}");
     }
+    // El valor no puede acabar siendo el nombre de otra opción, ni lo que sigue tomarse por una contraseña.
+    for value in ["9981", "ZETA-9", "Zeta9", "$X"] {
+        for cmd in [r#""docker","run","-e","DB_PASSWORD=VALOR","postgres""#, r#""env","API_KEY=VALOR","postgres""#] {
+            let r = r#"{"name":"x","steps":[{"label":"a","cmd":[CMD]}]}"#.replace("CMD", &cmd.replace("VALOR", value));
+            for memory in [None, Some(Memory::default())] {
+                let e = pack(parse(&r).unwrap(), memory, &[]).unwrap();
+                assert!(e.text.contains("\"postgres\"") && !e.text.contains(value), "{}", e.text);
+                assert!(e.taken.iter().all(|t| !t.name.contains(value)), "{:?}", e.taken);
+            }
+        }
+    }
     // Una orden entera en un argumento avisa igual que un script.
-    for shell in [r#""bash","-c""#, r#""cmd","/c""#] {
+    for shell in [r#""bash","-c""#, r#""cmd","/c""#, r#""ssh","equipo""#] {
         let r = r#"{"name":"x","steps":[{"label":"a","cmd":[SHELL,"echo hola | docker login --password-stdin"]}]}"#;
         let e = pack(parse(&r.replace("SHELL", shell)).unwrap(), None, &[]).unwrap();
         assert!(e.notes.iter().any(|n| n.contains("dale un vistazo")), "{:?}", e.notes);
@@ -2343,6 +2380,7 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         (py, "user, clave = usuario, b\"demo\"  # x", "user, clave = usuario, b\"█\"  # x"),
         (sh, "setx DB_PASSWORD demo", "setx DB_PASSWORD █"),
         (sh, "T=\"${API_TOKEN:-${OTRA:-demo}}\"", "T=\"${API_TOKEN:-${OTRA:-█}}\""),
+        (sh, "x \"Server=h;User=sa;Password=ab&de mo;Db=1\"", "x \"Server=h;User=sa;Password=█;Db=1\""),
         (arg, "Server=h;User=a;Password=ab(demo;", "Server=h;User=a;Password=█;"),
         (other, "$p = ConvertTo-SecureString \"demo\" -AsPlainText", "$p = ConvertTo-SecureString \"█\" -AsPlainText"),
         (other, "Conectar -Password:demo", "Conectar -Password:█"),
