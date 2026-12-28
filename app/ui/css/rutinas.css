@@ -235,8 +235,12 @@ span.sigil:is(span) {
   display: flex;
   gap: 8px;
 }
+.path input {
+  min-width: 0;
+}
 .path button {
   border: 1px solid var(--line);
+  white-space: nowrap;
 }
 textarea {
   resize: vertical;

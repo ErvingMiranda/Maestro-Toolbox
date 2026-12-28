@@ -298,7 +298,7 @@ test('si una contraseña no se pudo guardar o quitar, no se ejecuta con la de an
     assert.equal(p.of('routine_start').length, 0);
     assert.match(texts(p.ids.get('answer')), /No la ejecuté.*contraseña.*El almacén no contesta/);
     assert.match(input.placeholder, value ? /No se guardó/ : /No se pudo quitar/);
-    assert.deepEqual([undo.hidden, drop.hidden], [false, false]);
+    assert.deepEqual([undo.hidden, drop.hidden], [false, true]);
     if (value) assert.equal(input.value, value);
 
     // Volver a pulsar lo intenta otra vez. Mientras siga fallando, tampoco.
@@ -340,6 +340,36 @@ test('arrepentirse de una contraseña que no se guardó deja usar la anterior', 
   input.onchange();
   await settle();
   assert.equal(p.of('routine_secret').at(-1).args.value, 'buena');
+});
+
+test('si te arrepientes cuando ya se guardaba, no se ejecuta con la nueva sin decirlo', async () => {
+  const p = await open();
+  p.run("field = optionField('web', { kind: 'secret', id: 'clave', label: 'Clave' }, '', () => {})");
+  const [input] = p.run('field.children[1].children');
+  const write = value => {
+    input.value = value;
+    input.onchange();
+  };
+  // Aún no se había enviado: no llega a salir.
+  p.run("inLine('web', () => invoke('routine_remember', {}))");
+  write('una');
+  write('');
+  await settle();
+  await p.all();
+  assert.equal(p.of('routine_secret').length, 0);
+  // Ya estaba saliendo.
+  write('otra');
+  await settle();
+  write('');
+  p.run("$('ru-go').onclick()");
+  await settle();
+  await p.all();
+  assert.equal(p.of('routine_start').length, 0);
+  assert.match(texts(p.ids.get('answer')), /ahora vale la nueva/);
+  p.run("$('ru-go').onclick()");
+  await settle();
+  await p.all();
+  assert.equal(p.of('routine_start').length, 1);
 });
 
 test('lo que falló al quitar una contraseña se puede deshacer', async () => {

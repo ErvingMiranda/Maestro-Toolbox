@@ -515,7 +515,7 @@ fn collect(run: &str, stop: Stop) -> Result<(), String> {
     }
     let mut vars = Vars { map: left.vars, secrets: Vec::new() };
     for id in left.routine.secret_ids().into_iter().filter(|_| !left.external) {
-        let value = vault::get(&view.routine, &id).unwrap_or_default();
+        let value = vault::read(&view.routine, &id)?.unwrap_or_default();
         vars.secrets.push(value.clone());
         vars.map.insert(id, value);
     }
@@ -656,7 +656,7 @@ fn chance<'a>(v: &mut Vars, steps: impl IntoIterator<Item = &'a Step>) -> Result
 fn vars(r: &Routine, run: &str, setup: &Setup, ports: &BTreeMap<String, u16>) -> Result<Vars, String> {
     let mut v = Vars { map: setup.values.clone(), secrets: Vec::new() };
     for id in r.secret_ids() {
-        let value = vault::get(&r.id, &id).unwrap_or_default();
+        let value = vault::read(&r.id, &id)?.unwrap_or_default();
         v.secrets.push(value.clone());
         v.map.insert(id, value);
     }

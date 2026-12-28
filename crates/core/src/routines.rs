@@ -443,7 +443,8 @@ pub fn save(mut r: Routine) -> Result<String, String> {
     } else {
         let path = get_file(&r.id)?;
         let (old, kept) = (fs::read_to_string(path).unwrap_or_default(), r.secret_ids());
-        let had = parse(&old).map(|r| r.secret_ids()).unwrap_or_default();
+        // Si no se entiende lo que había, no se sabe cuáles sobran: se quedan todas.
+        let had = parse(&old).map_or_else(|_| kept.clone(), |r| r.secret_ids());
         // Las que ya no pide, y las que quedaran de otra que se llamaba así y alguien borró a mano.
         let mut gone: Vec<String> = had.iter().filter(|c| !kept.contains(c)).cloned().collect();
         gone.extend(kept.iter().filter(|c| !had.contains(c)).cloned());
@@ -455,8 +456,8 @@ pub fn save(mut r: Routine) -> Result<String, String> {
         return Ok(r.id);
     }
     // Si alguien borró a mano otra que se llamaba así, tampoco hereda sus contraseñas.
-    for c in r.secret_ids().iter().filter(|c| vault::get(&r.id, c).is_some()) {
-        vault::set(&r.id, c, None)?;
+    for c in r.secret_ids() {
+        vault::set(&r.id, &c, None)?;
     }
     // Ni sus permisos.
     let _ = fs::remove_file(store::home().join(memory_file(&r.id)));

@@ -130,11 +130,15 @@ patterns! {
     BEARER = r"(?i)\b(Bearer|Basic)\s+([A-Za-z0-9._~+/-]{12,}=*)";
     // `"Bearer abc"`, el texto entero: aunque sea corta no es una frase.
     ONLY_BEARER = r#"(?i)["'`]Bearer\s+([^"'`]+)["'`]"#;
-    CURL = r#"(?i)\bcurl\b[^\n]*?\s(?:-u|--user)[\s=]+["']?[^\s:"'/]+:([^\s"']+)"#;
+    CURL = r#"(?i)\bcurl\b(?:[\\`]\r?\n|[^\n])*?\s(?:-u\s*|--user[\s=]+)(?:"[^\s:"/]+:([^"\n]+)|'[^\s:'/]+:([^'\n]+)|[^\s:"'/]+:([^\s"']+))"#;
+    // `mysql -pclave` la lleva pegada; `sshpass -p clave`, no hace falta.
+    SHORT = r#"(?i)(?:\b(?:mysql|mariadb)[\w-]*\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p|\b(?:sshpass|docker\s+login|podman\s+login)\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p\s*)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
+    SECURE = r#"(?i)\bConvertTo-SecureString\s+(?:-String\s+)?(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"'$(-][^\s"')]*))"#;
     AUTH_PAIR = r#"(?i)\bauth\s*=\s*\(\s*[^,()]+,\s*["']([^"'\n]+)["']"#;
     // Un argumento entero: `--clave=valor` o `CLAVE=valor`.
     EACH = r"(?s)^-{0,2}([\w.-]+)=(.+)$";
     SECRET_NAME = format!(r"(?i){SECRET_WORDS}|(?:^|[_.-])(?:pass|pwd|pat|pin|jwt|psk|auth|creds?)(?:$|[_.-])|authorization|pass$|^(?:pg|db|mysql|redis)pwd$|[_-]key$");
+    NAMES = r"[^\W\d][\w-]*";
     // Se parecen, pero no lo son.
     NOT_SECRET = r"(?i)(?:bypass|compass|(?:primary|foreign|public|sort|partition|cache|unique)[_-]key)$|max_?tokens|tokeni[sz]";
     DRIVE = r"(?:^|[^A-Za-z0-9])([A-Za-z]:(?:\\+|/))";
@@ -168,6 +172,8 @@ enum From {
     Nowhere,
     /// `$X`, `%X%`, `${X}` y `$(orden)`.
     Shell,
+    /// Lo mismo en PowerShell, donde `$datos.clave` es todo una referencia.
+    Power,
     /// `${expresión}`, o `{expresión}` en un texto con formato.
     Code,
 }
@@ -176,12 +182,14 @@ enum From {
 /// Aquí no se mira cómo es el valor: corto, con barras o de ejemplo, quien le puso ese nombre dijo que era secreto.
 fn typed(value: &str, from: From) -> Vec<Range<usize>> {
     const HOLE: &str = r"\{falta:[a-z]+:[^{}\n]{1,80}\}";
-    static KINDS: LazyLock<[Regex; 4]> = LazyLock::new(|| {
-        let shell = r"\\?\$\{\{?[^{}]*\}?\}|\$\([^()]*\)|\$(?:env:)?\w+|%\w+%";
+    static KINDS: LazyLock<[Regex; 5]> = LazyLock::new(|| {
+        let shell =
+            r"\\?\$\{\{?(?:[^{}]|\$\{[^{}]*\})*\}?\}|\$\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|\$(?:env:)?\w+|%\w+%";
         [
             format!(r"{HOLE}|\{{\{{|\}}\}}|\{{[a-z][a-z0-9_.]*\}}"),
             HOLE.to_string(),
             format!("{HOLE}|{shell}"),
+            format!(r"{HOLE}|\$(?:\w+:)?\w+(?:\.\w+|\[[^\]\s]*\])+|{shell}"),
             format!(r"{HOLE}|\\?\$?\{{+[^{{}}]*\}}+"),
         ]
         .map(|re| Regex::new(&re).expect("regex fija"))
@@ -190,7 +198,10 @@ fn typed(value: &str, from: From) -> Vec<Range<usize>> {
         LazyLock::new(|| Regex::new(r"(?i)^\s*(?:bearer|basic|token|api-?key|bot|digest)\s+").expect("regex fija"));
     // `${X:-demo}`: si falta la variable vale `demo`, que está escrito ahí.
     static OR_ELSE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\\?\$\{\w+(?::[-=]|-)([^{}]+)\}$").expect("regex fija"));
+        LazyLock::new(|| Regex::new(r"^\\?\$\{\w+(?::[-=]|-)((?:[^{}]|\{[^{}]*\})+)\}$").expect("regex fija"));
+    // `%1` en un `.bat` y `%s` en Python: el valor entero llega después.
+    static LATER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^%(?:~?[a-z]{0,4}\d|s|\(\w+\)s)$").expect("regex fija"));
     let mut parts: Vec<Range<usize>> = Vec::new();
     let mut start = SCHEME.find(value).map_or(0, |m| m.end());
     let mut linked = false;
@@ -200,8 +211,10 @@ fn typed(value: &str, from: From) -> Vec<Range<usize>> {
         }
         parts.push(start..m.start());
         if let Some(c) = OR_ELSE.captures(m.as_str()) {
+            // Y si falta puede valer otra variable.
             let c = c.get(1).unwrap();
-            parts.push(m.start() + c.start()..m.start() + c.end());
+            let at = m.start() + c.start();
+            parts.extend(typed(c.as_str(), from).into_iter().map(|r| at + r.start..at + r.end));
         }
         (start, linked) = (m.end(), true);
     }
@@ -213,14 +226,17 @@ fn typed(value: &str, from: From) -> Vec<Range<usize>> {
             let word = part.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
             let link = linked && ["", "bearer", "basic", "token"].contains(&&*word);
             let at = r.start + value[r].find(part)?;
-            (!part.is_empty() && !link).then(|| at..at + part.len())
+            (!part.is_empty() && !link && !LATER.is_match(part)).then(|| at..at + part.len())
         })
         .collect()
 }
 
+/// El nombre de una contraseña y dónde está su valor.
+type Named = (String, Range<usize>);
+
 /// Cada `nombre = valor` escrito en un texto cuyo nombre es el de una contraseña: como opción de un programa, variable,
 /// clave de un objeto o cabecera. Da dónde está lo escrito a mano.
-fn pairs(text: &str, spot: Spot) -> Vec<(String, Range<usize>)> {
+fn pairs(text: &str, spot: Spot) -> Vec<Named> {
     static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\W\d][\w.-]*").expect("regex fija"));
     static SIGN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"^(\\?["'`]?[\])]*)([ \t]*)(={1,3}>?|!==?|:=|:|,|\|\||\?\?|or\b)([ \t]*(?:\r?\n[ \t]*)?)"#)
@@ -241,6 +257,16 @@ fn pairs(text: &str, spot: Spot) -> Vec<(String, Range<usize>)> {
     static ENDS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(&format!(r"(?i)(?:{SECRET_WORDS}|[_.-](?:pass|pwd|pin))$")).expect("regex fija"));
 
+    // `add_argument("--clave", default="demo")`.
+    static DEFAULT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"^["'`]\s*,[^()]{0,300}?\bdefault\s*[=:]\s*[bBrRuU]{0,2}(?:"([^"\n]*)"|'([^'\n]*)')"#)
+            .expect("regex fija")
+    });
+    static SETX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\bsetx(?:\.exe)?\s+(?:/m\s+)?$").expect("regex fija"));
+    // Donde empieza la siguiente variable de `a=1&b=2` o de `Server=x;Password=y`.
+    static NEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[&;]\s*\w[\w. -]*=").expect("regex fija"));
+
     let whole = match spot {
         Spot::Script(l) => l,
         _ => Lang::Shell,
@@ -249,9 +275,16 @@ fn pairs(text: &str, spot: Spot) -> Vec<(String, Range<usize>)> {
     // Un argumento suelto no pasa por ninguna consola: ahí `$x` es un texto.
     let console = script || text.contains([' ', '"', '\'']);
     const BLOCKS: [&str; 3] = ["\"\"\"", "'''", "`"];
-    let (mut starts, mut seen, mut outer, mut blocks) = (0, 0, None, [0; 3]);
-    let mut out = Vec::new();
+    let (mut starts, mut seen, mut outer, mut blocks, mut here) = (0, 0, None, [0; 3], false);
+    // Lo que se escribe dentro de un archivo: `cat > .env <<EOF`.
+    let written = if whole == Lang::Shell && script { heredocs(text) } else { Vec::new() };
+    let (mut out, together) = if whole == Lang::Code { unpacked(text) } else { Default::default() };
+    // Lo que ya es el valor de una contraseña no se vuelve a mirar por dentro.
+    let mut covered = 0;
     for m in WORD.find_iter(text) {
+        if m.start() < covered || together.iter().any(|r| r.contains(&m.start())) {
+            continue;
+        }
         let name = m.as_str().trim_end_matches(['.', '-']);
         // De `datos.clave` cuenta `clave`; de `token.json`, nada.
         let name = name.rsplit('.').next().unwrap_or(name);
@@ -266,6 +299,8 @@ fn pairs(text: &str, spot: Spot) -> Vec<(String, Range<usize>)> {
         }
         let mut found = |at: usize, value: &str, from: From| {
             if sensitive(name, value) {
+                let from = if from == From::Shell && whole == Lang::Other { From::Power } else { from };
+                covered = end + at + value.len();
                 let part = |r: Range<usize>| (name.to_string(), end + at + r.start..end + at + r.end);
                 out.extend(typed(value, from).into_iter().map(part));
             }
@@ -273,7 +308,12 @@ fn pairs(text: &str, spot: Spot) -> Vec<(String, Range<usize>)> {
         if before.ends_with("${") {
             // `${CLAVE:-demo}`.
             if let Some(n) = [":-", ":=", "-"].iter().find(|s| rest.starts_with(**s)) {
-                let len = rest[n.len()..].find(['}', '\n']).unwrap_or(rest.len() - n.len());
+                let mut deep = 0;
+                let ends = |c: char| {
+                    deep += i32::from(c == '{') - i32::from(c == '}');
+                    deep < 0 || c == '\n'
+                };
+                let len = rest[n.len()..].find(ends).unwrap_or(rest.len() - n.len());
                 found(n.len(), &rest[n.len()..n.len() + len], From::Shell);
             }
             continue;
@@ -281,8 +321,14 @@ fn pairs(text: &str, spot: Spot) -> Vec<(String, Range<usize>)> {
         // Se sigue donde se quedó: en una línea larguísima, empezar cada vez no acabaría nunca.
         let begins = text[seen..m.start()].rfind('\n').map_or(starts, |i| seen + i + 1);
         if begins > starts {
+            let passed = &text[starts..begins];
             for (n, q) in blocks.iter_mut().zip(BLOCKS) {
-                *n += text[starts..begins].matches(q).count();
+                *n += passed.matches(q).count();
+            }
+            // El texto de varias líneas de PowerShell: `@"` al final de una y `"@` al principio de otra.
+            for l in passed.lines().filter(|_| whole == Lang::Other) {
+                here = l.trim_end().ends_with("@\"") || l.trim_end().ends_with("@'") || here;
+                here &= !(l.starts_with("\"@") || l.starts_with("'@"));
             }
             (starts, seen, outer) = (begins, begins, None);
         }
@@ -294,12 +340,21 @@ fn pairs(text: &str, spot: Spot) -> Vec<(String, Range<usize>)> {
         let within = outer.filter(|_| !closed);
         let flag = before.ends_with('-');
         // Un `.env` o un YAML dentro de un script, en un texto que empezó en otra línea.
-        let inside = whole != Lang::Shell && blocks.iter().zip(BLOCKS).any(|(n, q)| n % 2 == 1 && !line.contains(q));
+        let inside = here
+            || written.iter().any(|r| r.contains(&m.start()))
+            || whole != Lang::Shell && blocks.iter().zip(BLOCKS).any(|(n, q)| n % 2 == 1 && !line.contains(q));
         let lang = if inside { Lang::Shell } else { whole };
         let caps = !name.contains(|c: char| c.is_lowercase());
         let header = name.contains('-') && !flag || name.eq_ignore_ascii_case("authorization");
 
-        // `--clave demo`.
+        if closed
+            && lang != Lang::Shell
+            && let Some(v) = DEFAULT.captures(rest).and_then(|c| c.get(1).or(c.get(2)))
+        {
+            found(v.start(), v.as_str(), From::Nowhere);
+        }
+        // `--clave demo` y `setx CLAVE demo`.
+        let flag = flag || (rest.starts_with([' ', '\t']) && SETX.is_match(line));
         if flag && rest.starts_with([' ', '\t']) && (lang == Lang::Shell || within.is_some() || lang == Lang::Other) {
             let from = rest.len() - rest.trim_start_matches([' ', '\t']).len();
             let value = &rest[from..];
@@ -326,10 +381,12 @@ fn pairs(text: &str, spot: Spot) -> Vec<(String, Range<usize>)> {
             let after = &value[at + body.len()..];
             // `pedir("token", "Escribe el tuyo")` es una frase. `leer("CLAVE", "mi valor")`, casi seguro que no.
             // Y en `['token', 'otro']` son dos cosas seguidas, no una y su valor.
-            let list = sign == "," && !(flag || caps || before.trim_end_matches(['"', '\'', '`']).ends_with('('));
+            let list = sign == "," && !(!c[1].contains(')') && (flag || caps || enclosing(before) == Some('(')));
             let phrase = sign == "," && !(flag || caps) && body.trim().contains(char::is_whitespace);
             let opened = sign == "," && before.trim_end_matches(['"', '\'']).ends_with("open(");
-            if phrase || list || opened || (sign != "=" && !body.contains(char::is_alphanumeric)) {
+            // `TOKEN=`orden`` toma lo que escriba la orden.
+            let order = mark == "`" && lang != Lang::Code && c[2].is_empty() && c[4].is_empty();
+            if order || phrase || list || opened || (sign != "=" && !body.contains(char::is_alphanumeric)) {
                 continue;
             }
             if sign == "," && body.starts_with('-') {
@@ -354,8 +411,18 @@ fn pairs(text: &str, spot: Spot) -> Vec<(String, Range<usize>)> {
         let tight = sign == "=" && c[2].is_empty() && c[4].is_empty();
         let first = FIRST.is_match(line);
         let eol = &value[..value.find(['\n', '\r']).unwrap_or(value.len())];
-        let word = &value[..bare(value, within)];
-        let call = value[word.len()..].starts_with('(');
+        // En un programa, sin comillas solo hay números y nombres de otras cosas. `export X=y` es de una consola.
+        let code = lang == Lang::Code && within.is_none() && !line.trim_end().ends_with("export");
+        let word = if code { "" } else { &value[..bare(value, within)] };
+        let opens = value[word.len()..].starts_with('(');
+        let call = opens && lang == Lang::Other && within.is_none();
+        // En lo demás un paréntesis es una letra más.
+        let word = if opens && !word.is_empty() && !call {
+            let ends = |c: char| c.is_whitespace() || ";\"'".contains(c);
+            &value[..word.len() + value[word.len()..].find(ends).unwrap_or(value.len() - word.len())]
+        } else {
+            word
+        };
         let number = NUMBER.find(value).filter(|_| ENDS.is_match(name)).map(|m| m.as_str());
         let kind = if console { From::Shell } else { From::Nowhere };
         let taken = if let Some(q) = within {
@@ -365,10 +432,15 @@ fn pairs(text: &str, spot: Spot) -> Vec<(String, Range<usize>)> {
                 ":" if header => Some(up),
                 // Dentro de comillas, `clave: algo` es una frase.
                 ":" => number.or((c[4].is_empty() && ENDS.is_match(name)).then_some(word)),
-                _ if tight && head && !(script && up.contains(['&', ';', '='])) => Some(up),
+                // `"CLAVE=a&b"` se entrecomilla justo por eso. Solo la corta otra variable.
+                _ if tight && head => Some(&up[..NEXT.find(up).map_or(up.len(), |m| m.start())]),
                 _ if tight => Some(word),
                 _ => None,
             }
+        } else if code {
+            number
+        } else if flag && sign == ":" && c[2].is_empty() && c[4].is_empty() {
+            Some(word)
         } else if call || before.ends_with('$') && sign == ":" {
             None
         } else if tight && lang == Lang::Shell && CMD_SET.is_match(line) {
@@ -377,12 +449,14 @@ fn pairs(text: &str, spot: Spot) -> Vec<(String, Range<usize>)> {
             match sign {
                 ":" if header || (first && script) => Some(comment(eol)),
                 ":" if !script && (c[4].len() + c[2].len() > 0 || ENDS.is_match(name)) => Some(word),
+                // En un `.env` el valor es toda la línea.
+                "=" if inside && first => Some(comment(eol)),
                 "=" if tight || first || !script => Some(word),
                 _ => number,
             }
         } else if caps && !closed && (tight || (first && (sign == ":" || lang == Lang::Other))) {
-            let code = eol.trim_end().ends_with([',', ';']) || eol.contains('(');
-            if sign == ":" { (!code).then(|| comment(eol)) } else { Some(word) }
+            let program = eol.trim_end().ends_with([',', ';']) || eol.contains('(');
+            if sign == ":" { (!program).then(|| comment(eol)) } else { Some(word) }
         } else {
             number
         };
@@ -392,6 +466,68 @@ fn pairs(text: &str, spot: Spot) -> Vec<(String, Range<usize>)> {
         found(from, v, kind);
     }
     out
+}
+
+/// Lo que un script de consola escribe tal cual: `<<EOF … EOF`.
+fn heredocs(text: &str) -> Vec<Range<usize>> {
+    static TAG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"<<-?[ \t]*\\?["']?([A-Za-z_]\w*)["']?[^\n]*\n"#).expect("regex fija"));
+    let ends = |from: usize, tag: &str| {
+        let mut at = from;
+        for l in text[from..].split_inclusive('\n') {
+            if l.trim() == tag {
+                break;
+            }
+            at += l.len();
+        }
+        at
+    };
+    TAG.captures_iter(text).map(|c| (c.get(0).unwrap().end(), c)).map(|(at, c)| at..ends(at, &c[1])).collect()
+}
+
+/// `usuario, clave = "ana", "demo"`: cada valor es de quien está en su sitio. Da también dónde están esas líneas.
+fn unpacked(text: &str) -> (Vec<Named>, Vec<Range<usize>>) {
+    static LINE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^[ \t]*(?:(?:const|let|var)\s+)?[\[(]?[ \t]*([\w.]+(?:[ \t]*,[ \t]*[\w.]+)+)[ \t]*[\])]?[ \t]*=([^=\n][^\n]*)")
+            .expect("regex fija")
+    });
+    static EACH: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#""((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'"#).expect("regex fija"));
+    let (mut out, mut lines) = (Vec::new(), Vec::new());
+    for c in LINE.captures_iter(text) {
+        let names: Vec<&str> = c[1].split(',').map(|n| n.trim().rsplit('.').next().unwrap_or_default()).collect();
+        let Some(name) = names.iter().find(|n| sensitive(n, "")) else { continue };
+        let right = c.get(2).unwrap();
+        // Con algo que no sea un texto en medio no se sabe cuál es cuál: entonces, todos.
+        let paired = right.as_str().split(',').count() == names.len();
+        // `clave, _, valor = linea.partition("=")` no escribe ninguna.
+        if !paired && right.as_str().contains('(') {
+            continue;
+        }
+        for v in EACH.captures_iter(right.as_str()) {
+            let n = right.as_str()[..v.get(0).unwrap().start()].matches(',').count();
+            let at = v.get(1).or(v.get(2)).unwrap().range();
+            if !paired || names.get(n).is_none_or(|n| sensitive(n, "")) {
+                out.push((name.to_string(), right.start() + at.start..right.start() + at.end));
+            }
+        }
+        lines.push(c.get(0).unwrap().range());
+    }
+    (out, lines)
+}
+
+/// El paréntesis, el corchete o la llave que sigue abierto justo antes.
+fn enclosing(before: &str) -> Option<char> {
+    let mut deep = 0;
+    for c in before.chars().rev().take(400) {
+        match c {
+            ')' | ']' | '}' => deep += 1,
+            '(' | '[' | '{' if deep == 0 => return Some(c),
+            '(' | '[' | '{' => deep -= 1,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// La comilla que sigue abierta al final de un trozo de línea.
@@ -462,6 +598,8 @@ fn comment(line: &str) -> &str {
 
 /// `curl -u ana:clave`: solo es una contraseña lo que va detrás de los dos puntos.
 const CURL_USER: &str = "curl -u";
+/// `mysql -pclave`: va pegada a la letra.
+const GLUED: &str = "mysql -p";
 
 /// Todo lo que hay en un texto, en orden y sin solaparse. `name` es cómo se llama ese valor: su variable o su argumento.
 fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
@@ -506,6 +644,8 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
     } else if name == CURL_USER {
         let at = text.find(':').map_or(text.len(), |i| i + 1);
         field("contraseña", at..text.len());
+    } else if name == GLUED {
+        field("contraseña", 2..text.len());
     } else if spot == Spot::Marks && !["c", "lc", "command"].contains(&&*name.to_lowercase()) {
         // `--env=CLAVE=valor` lleva una dentro de otra.
         let mut from = 0;
@@ -531,19 +671,20 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
     let console = text.contains([' ', '"', '\'']);
     let mut group = |re: &Regex, called: Option<&str>| {
         for c in re.captures_iter(text) {
-            let m = c.get(c.len() - 1).unwrap();
+            let m = (1..c.len()).rev().find_map(|i| c.get(i)).unwrap();
             let value = m.as_str();
             let from = match spot {
                 Spot::Script(_) if value.contains('{') && !value.contains("${") => From::Code,
                 Spot::Script(Lang::Code) if value.contains("${") => From::Code,
                 Spot::Script(Lang::Code) => From::Nowhere,
+                Spot::Script(Lang::Other) => From::Power,
                 Spot::Script(_) => From::Shell,
                 Spot::Marks if value.contains('{') || !console => From::Marks,
                 Spot::Marks => From::Shell,
                 _ => From::Nowhere,
             };
             for part in typed(value, from) {
-                add(m.start() + part.start..m.start() + part.end, secret(false, called.unwrap_or(&c[1])));
+                add(m.start() + part.start..m.start() + part.end, secret(false, called.unwrap_or_else(|| &c[1])));
             }
         }
     };
@@ -554,6 +695,8 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
         group(&ONLY_BEARER, Some("token"));
         group(&CURL, Some("contraseña"));
         group(&AUTH_PAIR, Some("contraseña"));
+        group(&SHORT, Some("contraseña"));
+        group(&SECURE, Some("contraseña"));
     }
     for at in paths(text, spot) {
         add(at, What::Path);
@@ -785,9 +928,18 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                     let flag = before.starts_with('-') && !before.contains('=');
                     // `setx CLAVE valor`.
                     let variable = !before.contains(|c: char| c.is_lowercase()) && SECRET_NAME.is_match(&before);
-                    let curl = last(&word(&step["cmd"][0])).to_lowercase().starts_with("curl");
+                    let this = word(&step["cmd"][n]);
+                    let program = last(&word(&step["cmd"][0])).to_lowercase();
+                    let curl = program.starts_with("curl");
+                    let mysql = program.starts_with("mysql") || program.starts_with("mariadb");
+                    let login = step["cmd"].as_array().is_some_and(|l| l.iter().any(|a| *a == "login"));
+                    let short = program.starts_with("sshpass") || login;
+                    let glued = this.len() > 2 && this.starts_with("-p");
                     let name = match before.trim_start_matches('-') {
                         "u" | "user" if flag && curl => CURL_USER,
+                        _ if curl && (this.starts_with("--user=") || this.starts_with("-u")) => CURL_USER,
+                        _ if glued && (mysql || short) => GLUED,
+                        "p" if flag && short => "password",
                         n if flag || variable => n,
                         _ => "",
                     };
@@ -1118,6 +1270,20 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
             let (name, places) = (&taken[*i].name, places.join("; "));
             notes.push(format!("Quité «{name}», pero lo mismo sigue escrito en otro sitio: {places}. Repásalo."));
         }
+    }
+    // En un programa una contraseña se puede escribir de mil maneras. Que nadie piense que se vieron todas.
+    let mut seen: Vec<String> = Vec::new();
+    walk(&mut doc, &mut |at, text| {
+        if matches!(at.spot, Spot::Script(_)) && NAMES.find_iter(text).any(|m| sensitive(m.as_str(), "")) {
+            seen.push(at.said.clone());
+        }
+        None
+    });
+    if !seen.is_empty() {
+        notes.push(format!(
+            "Aquí se usan contraseñas. Quité las que reconocí, pero dale un vistazo: {}.",
+            seen.join("; ")
+        ));
     }
     let (mut r, mut memory) = read(doc)?;
     // Una contraseña no llega sola a los programas, como el resto de las opciones.
@@ -1531,8 +1697,12 @@ fn swap(id: &str, path: &Path, r: &Routine, new: &str) -> Result<(), String> {
     ids.dedup();
     if let Err(e) = trash::delete(path) {
         // Por si protestó después de moverla.
-        if !path.exists() {
-            let _ = fs::rename(store::home().join(aside("previa")), path);
+        if !path.exists() && fs::rename(store::home().join(aside("previa")), path).is_err() {
+            let _ = fs::remove_file(store::home().join(aside("nueva")));
+            return Err(format!(
+                "La Papelera falló a mitad y no pude devolver la anterior a su sitio. Está en {}: {e}",
+                aside("previa")
+            ));
         }
         clear();
         return Err(format!("No pude enviar la anterior a la Papelera, así que no cambié nada: {e}"));
@@ -2049,6 +2219,26 @@ fn lo_personal_se_vuelve_a_pedir_en_una_plantilla() {
 
 /// Cada caso: quién lo lee, lo escrito y cómo queda, con `█` en lugar de lo quitado.
 #[test]
+fn la_contrasena_de_un_argumento_corto_tambien_sale() {
+    for cmd in [
+        r#"["curl","-u","ana:zeta9","x"]"#,
+        r#"["curl","--user=ana:zeta9","x"]"#,
+        r#"["curl","-uana:zeta9","x"]"#,
+        r#"["mysql","-u","root","-pzeta9","bd"]"#,
+        r#"["sshpass","-p","zeta9","ssh"]"#,
+        r#"["docker","login","-u","ana","-p","zeta9"]"#,
+    ] {
+        let r = parse(&format!(r#"{{"name":"x","steps":[{{"label":"a","cmd":{cmd}}}]}}"#)).unwrap();
+        for memory in [None, Some(Memory::default())] {
+            let e = pack(r.clone(), memory, &[]).unwrap();
+            assert!(!e.text.contains("zeta9") && e.taken.len() == 1, "{}", e.text);
+        }
+    }
+    let r = parse(r#"{"name":"x","steps":[{"label":"a","cmd":["docker","run","-p","8080:80","img"]}]}"#).unwrap();
+    assert!(pack(r, None, &[]).unwrap().taken.is_empty());
+}
+
+#[test]
 fn una_contrasena_sale_se_escriba_como_se_escriba() {
     let clean = |text: &str, spot| rewrite(text, &scan(text, spot, ""), |_, _| Some("█".into()));
     let mut wrong = Vec::new();
@@ -2090,6 +2280,35 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         (sh, "curl -d '{\"password\":\"demo\"}' x", "curl -d '{\"password\":\"█\"}' x"),
         (sh, "set DB_PASSWORD=mi clave larga", "set DB_PASSWORD=█"),
         (sh, "psql postgres://${U}:demo@h/db", "psql postgres://${U}:█@h/db"),
+        (sh, "docker run -e \"DB_PASSWORD=ab&de;mo\" img", "docker run -e \"DB_PASSWORD=█\" img"),
+        (sh, "curl -d \"token=ab&x=1\" u", "curl -d \"token=█&x=1\" u"),
+        (sh, "set \"DB_PASSWORD=ab&demo\"", "set \"DB_PASSWORD=█\""),
+        (
+            sh,
+            "cat > .env <<EOF\nDB_PASSWORD=ab&d(e mo\nX=1\nEOF\nrun",
+            "cat > .env <<EOF\nDB_PASSWORD=█\nX=1\nEOF\nrun",
+        ),
+        (sh, "curl \\\n  -u ana:demo x", "curl \\\n  -u ana:█ x"),
+        (sh, "curl -uana:demo x", "curl -uana:█ x"),
+        (sh, "curl -u \"ana:de mo\" x", "curl -u \"ana:█\" x"),
+        (sh, "mysql -u root -pdemo bd", "mysql -u root -p█ bd"),
+        (sh, "sshpass -p demo ssh x", "sshpass -p █ ssh x"),
+        (sh, "docker login -u ana -p 'de mo'", "docker login -u ana -p '█'"),
+        (sh, "setx DB_PASSWORD demo", "setx DB_PASSWORD █"),
+        (sh, "T=\"${API_TOKEN:-${OTRA:-demo}}\"", "T=\"${API_TOKEN:-${OTRA:-█}}\""),
+        (arg, "Server=h;User=a;Password=ab(demo;", "Server=h;User=a;Password=█;"),
+        (other, "$p = ConvertTo-SecureString \"demo\" -AsPlainText", "$p = ConvertTo-SecureString \"█\" -AsPlainText"),
+        (other, "Conectar -Password:demo", "Conectar -Password:█"),
+        (other, "$x = @\"\ndb_password=de&mo\n\"@\n$y = 1", "$x = @\"\ndb_password=█\n\"@\n$y = 1"),
+        (py, "x = '''\nDB_PASSWORD=ab&demo\n'''", "x = '''\nDB_PASSWORD=█\n'''"),
+        (py, "user, clave = \"ana\", \"demo\"", "user, clave = \"ana\", \"█\""),
+        (
+            py,
+            "p.add_argument('--password', type=str, default='demo')",
+            "p.add_argument('--password', type=str, default='█')",
+        ),
+        (py, "os.environ.get('API_TOKEN', default='demo')", "os.environ.get('API_TOKEN', default='█')"),
+        (py, "cfg.set('db', 'password', 'demo')", "cfg.set('db', 'password', '█')"),
         // Programas.
         (other, "$env:DB_PASS = \"demo\"", "$env:DB_PASS = \"█\""),
         (py, "DB_PASS = 'demo'", "DB_PASS = '█'"),
@@ -2143,6 +2362,14 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         (sh, ": \"${API_TOKEN:?falta}\" ${API_TOKEN:-}\nif [ -z \"$TOKEN\" ]; then echo \"uso: --token <token>\"; fi"),
         (other, "$token = Get-Clave\n$h = \"Bearer $token\""),
         (js, "x = `\n  MOICA_TOKEN: \"\\${OTRA:-}\"\n  B_TOKEN: \"\\${OTRA:?}\"\n`"),
+        (py, "run(env=dict(os.environ, PGPASSWORD=clave))\nf(SECRET_KEY=config.key)\nPASSWORD=os.environ[\"X\"]"),
+        (py, "x = 'password=%s' % p\nh = 'Bearer %s' % token"),
+        (js, "const o = {\n  API_TOKEN: process.env.API_TOKEN\n}"),
+        (other, "Conectar -Password $cfg.Password -Token $tokens[0]"),
+        (sh, "API_KEY=$(grep KEY \"$(dirname \"$0\")/.env\" | cut -d= -f2)\nTOKEN=`cat x`"),
+        (sh, "TOKEN=\"${GITHUB_TOKEN:-$GH_TOKEN}\"\nTOKEN=\"${GH_TOKEN:-$(gh auth token)}\"\necho ${TOKEN:-${OTRA}}"),
+        (sh, "set TOKEN=%1\nset \"TOKEN=%~1\""),
+        (py, "clave, _, valor = linea.partition('=')\nver(post(RUTA, datos(token=token)), 'texto')"),
         (js, "const CLAVE = ['auth', 'sesion']; campos({'token', 'nodo'})"),
         (js, "x=`a`,token=t.idx+`b${c}`;y={token:z,otro:`c`}"),
         (arg, "print('clave:', x)"),

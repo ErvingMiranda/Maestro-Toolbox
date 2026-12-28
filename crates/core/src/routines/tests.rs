@@ -1398,6 +1398,19 @@ fn guardar_no_olvida_ni_hereda_contrasenas() {
     save(bare.clone()).unwrap();
     vault::set(&id, "b", Some("de otra")).unwrap();
     let b = Control { id: "b".into(), label: "b".into(), kind: ControlKind::Secret, ..Control::default() };
-    save(Routine { controls: vec![b], ..bare }).unwrap();
+    save(Routine { controls: vec![b], ..bare.clone() }).unwrap();
     assert!(secrets(&id).is_empty());
+
+    // Se dañó el archivo mientras se editaba: guardarla la arregla, no olvida lo que había.
+    set_secret(&id, "b", Some("inventada-3")).unwrap();
+    let whole = get(&id).unwrap();
+    fs::write(get_file(&id).unwrap(), "{roto").unwrap();
+    save(whole).unwrap();
+    assert_eq!(vault::get(&id, "b").as_deref(), Some("inventada-3"));
+
+    // Con el almacén cerrado no se ejecuta como si no tuviera contraseña.
+    vault::SEALED.lock().unwrap().push(format!("{id}/b"));
+    let e = start(&id, Setup::default()).unwrap_err();
+    vault::SEALED.lock().unwrap().retain(|k| !k.starts_with(&id));
+    assert!(e.contains("no deja leer"), "{e}");
 }

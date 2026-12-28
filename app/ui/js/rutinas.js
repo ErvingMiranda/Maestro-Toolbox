@@ -25,6 +25,9 @@ const queues = new Map(); // rutina → lo que todavía se está guardando de el
 const touched = new Map(); // rutina → cuándo la cambiaste aquí por última vez, contando cambios
 let touches = 0;
 const unsaved = new Map(); // rutina → contraseñas que no se pudieron guardar: opción → { value, at, why }
+const looks = new Map(); // campo de una contraseña → cómo ponerlo al día
+const LATE =
+  'La contraseña ya se había guardado cuando vaciaste el campo, así que ahora vale la nueva. Si no la quieres, escribe otra o pulsa «Quitar».';
 let readings = 0; // lecturas pedidas, y cuál es la que se ve
 let reading = 0;
 
@@ -38,6 +41,11 @@ function inLine(id, work) {
   return turn;
 }
 
+function apart(id, control, what) {
+  if (!unsaved.has(id)) unsaved.set(id, new Map());
+  unsaved.get(id).set(control, { ...what, at: ++touches });
+}
+
 // Guarda una contraseña, o la quita con `null`. Si no se puede, queda apuntada: nada se ejecuta con la de antes sin que lo sepas.
 // `wanted` dice si sigue haciendo falta: pudiste arrepentirte mientras tanto.
 async function storeSecret(id, control, value, wanted = () => true) {
@@ -46,8 +54,7 @@ async function storeSecret(id, control, value, wanted = () => true) {
     unsaved.get(id)?.delete(control);
   } catch (e) {
     if (!wanted()) return;
-    if (!unsaved.has(id)) unsaved.set(id, new Map());
-    unsaved.get(id).set(control, { value, at: ++touches, why: e });
+    apart(id, control, { value, why: e });
     throw e;
   }
 }
@@ -164,7 +171,10 @@ function optionField(id, c, value, set) {
         i.onchange();
         i.focus();
       }),
-      waiting = () => unsaved.get(id)?.get(c.id),
+      waiting = () => {
+        const w = unsaved.get(id)?.get(c.id);
+        return w?.late ? null : w;
+      },
       show = has => {
         const w = waiting();
         there = has;
@@ -175,22 +185,34 @@ function optionField(id, c, value, set) {
           : has
             ? 'Guardado en tu sistema'
             : 'Sin guardar';
-        drop.hidden = !has;
+        // Con una pendiente, primero se decide qué pasa con ella: los dos no caben.
+        drop.hidden = !has || !!w;
         undo.hidden = !w;
       };
     const look = () => invoke('routine_secrets', { id }).then(l => show(l.includes(c.id)));
-    let wish = 0;
+    looks.set(`${id}/${c.id}`, look);
+    let wish = 0,
+      regret = false;
     const keep = async value => {
       const mine = ++wish;
+      let late = false;
+      regret = false;
       try {
         // En fila: si ejecutas nada más escribirla, primero se guarda.
-        await inLine(id, () => storeSecret(id, c.id, value, () => mine === wish));
+        await inLine(id, async () => {
+          if (mine !== wish) return;
+          await storeSecret(id, c.id, value, () => mine === wish);
+          late = regret && mine !== wish;
+          // Lo que ya estaba en la fila contaba con la anterior.
+          if (late) apart(id, c.id, { value, late });
+        });
         // Pudiste escribir otra mientras tanto.
         if (value === null || i.value === value) i.value = '';
         if (mine === wish) {
           show(value !== null);
           calm();
         } else await look();
+        if (late) complain(LATE);
       } catch (e) {
         show(there);
         complain(e);
@@ -203,6 +225,7 @@ function optionField(id, c, value, set) {
     i.onchange = () => {
       if (i.value) return keep(i.value);
       wish++;
+      regret = true;
       unsaved.get(id)?.delete(c.id);
       calm();
       return look();
@@ -274,9 +297,14 @@ async function start(id, setup) {
     // Detrás de lo que se esté guardando, que si no llegaría después y taparía lo que se ejecutó.
     run = await inLine(id, async () => {
       const ours = saved(id)?.routine?.controls ?? [];
-      for (const [control, { value, at, why }] of [...(unsaved.get(id) ?? [])]) {
+      for (const [control, { value, at, why, late }] of [...(unsaved.get(id) ?? [])]) {
         // La quitaste al editarla.
         if (!ours.some(c => c.id === control && c.kind === 'secret')) {
+          unsaved.get(id).delete(control);
+          continue;
+        }
+        if (late) {
+          if (at > pressed) throw `No la ejecuté. ${LATE}`;
           unsaved.get(id).delete(control);
           continue;
         }
@@ -287,6 +315,7 @@ async function start(id, setup) {
         await storeSecret(id, control, value).catch(e => {
           throw no(e);
         });
+        looks.get(`${id}/${control}`)?.();
       }
       return invoke('routine_start', { id, setup });
     });
