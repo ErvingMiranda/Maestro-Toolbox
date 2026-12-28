@@ -132,16 +132,16 @@ patterns! {
     ONLY_BEARER = r#"(?i)["'`]Bearer\s+([^"'`]+)["'`]"#;
     CURL = r#"(?i)\bcurl\b(?:[\\`]\r?\n|[^\n])*?\s(?:-u\s*|--user[\s=]+)(?:"[^\s:"/]+:([^"\n]+)|'[^\s:'/]+:([^'\n]+)|[^\s:"'/]+:([^\s"']+))"#;
     // `mysql -pclave` la lleva pegada; `sshpass -p clave`, no hace falta.
-    SHORT = r#"(?:\b(?i:mysql|mariadb|7z)[\w-]*\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p|\b(?i:sshpass(?:\.exe)?)["')]*(?:\s+-v|\s+-P\s*\S+|\s*[\\`]\r?\n)*\s+-p\s*|\b(?i:docker|podman)\s+login\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p\s*)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
+    SHORT = r#"(?:\b(?i:mysql|mariadb|7z)[\w-]*\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p|\b(?i:sshpass(?:\.exe)?)["')]*(?:\s+-v|\s+-P\s*(?:"[^"\n]*"|'[^'\n]*'|\S+)|\s*[\\`]\r?\n)*\s+-p\s*|\b(?i:docker|podman)\s+login\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p\s*)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
     // Lo mismo en una lista: `['mysql', '-pclave']`, `['curl', '-u', 'ana:clave']`.
-    // Puede seguir en otra lista que empiece por una opción (`cmd += ['-pclave']`), no en la de otro programa.
+    // Puede seguir en lo que se le suma (`cmd += ['-pclave']`) o en una lista de opciones (`x = ['-pclave']`), no en la lista de otro programa.
     LISTED = concat!(
-        r#"\b(?i:mysql|mariadb|7z)[\w-]*(?:\.exe)?["'](?:[^;|&\[]|\[\s*["']-|\[[^\[\]"']*\]|\[["'][^\[\]"',]*["']\]){0,300}?(?:\[\s*)?["']-p([^\s"',]+)["']"#,
+        r#"\b(?i:mysql|mariadb|7z)[\w-]*(?:\.exe)?["'](?:\s*,\s*\[)?(?:[^;|&\[]|[a-zA-Z0-9_)](?:\[[^\[\]]*\])+|(?:\+=?|\*|\.\.\.|(?:extend|concat)\()\s*\[|=\s*\[\s*["']-){0,300}?(?:=\s*\[\s*)?["']-p([^\s"',]+)["']"#,
         // Aquí `-p` va antes del programa que lanza: el de `ssh` es el puerto.
         r#"|\bsshpass(?:\.exe)?["'](?:\s*,\s*\[?\s*["'](?:-v|-P["']\s*,\s*["'][^"'\n]*)["'])*\s*,\s*\[?\s*["']-p(?:["']\s*,\s*["'])?([^"'\n]+)["']"#
     );
-    LISTED_LOGIN = r#"\b(?i:docker|podman)["']\s*,\s*\[?\s*["']login["'](?:[^;|&\[]|\[\s*["']-|\[[^\[\]"']*\]|\[["'][^\[\]"',]*["']\]){0,300}?(?:\[\s*)?["']-p["']\s*,\s*["']([^"'\n]+)["']"#;
-    LISTED_CURL = r#"\bcurl(?:\.exe)?["'](?:[^;|&\[]|\[\s*["']-|\[[^\[\]"']*\]|\[["'][^\[\]"',]*["']\]){0,300}?(?:\[\s*)?["'](?:-u|--user=|(?:-u|--user)["']\s*,\s*["'])[^\s:"']+:([^"'\n]+)["']"#;
+    LISTED_LOGIN = r#"\b(?i:docker|podman)["']\s*,\s*\[?\s*["']login["'](?:\s*,\s*\[)?(?:[^;|&\[]|[a-zA-Z0-9_)](?:\[[^\[\]]*\])+|(?:\+=?|\*|\.\.\.|(?:extend|concat)\()\s*\[|=\s*\[\s*["']-){0,300}?(?:=\s*\[\s*)?["']-p["']\s*,\s*["']([^"'\n]+)["']"#;
+    LISTED_CURL = r#"\bcurl(?:\.exe)?["'](?:\s*,\s*\[)?(?:[^;|&\[]|[a-zA-Z0-9_)](?:\[[^\[\]]*\])+|(?:\+=?|\*|\.\.\.|(?:extend|concat)\()\s*\[|=\s*\[\s*["']-){0,300}?(?:=\s*\[\s*)?["'](?:-u|--user=|(?:-u|--user)["']\s*,\s*["'])[^\s:"']+:([^"'\n]+)["']"#;
     // `sqlcmd -P clave`, `redis-cli -a clave` y `plink -pw clave`.
     OTHERS = r#"\b(?:(?i:sqlcmd|bcp|unzip)\b[^\n;|&]*?\s-P\s*|(?i:redis-cli)\b[^\n;|&]*?\s-a\s+|(?i:plink|pscp|psftp)\b[^\n;|&]*?\s-pw\s+)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
     SECURE = r#"(?i)\bConvertTo-SecureString\s+(?:-String\s+)?(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"'$(-][^\s"')]*))"#;
@@ -150,6 +150,11 @@ patterns! {
     EACH = r"(?s)^-{0,2}([\w.-]+)=(.+)$";
     SECRET_NAME = format!(r"(?i){SECRET_WORDS}|(?:^|[_.-])(?:pass|pwd|pat|pin|jwt|psk|auth|creds?)(?:$|[_.-])|authorization|pass$|^(?:pg|db|mysql|redis)pwd$|[_-]key$");
     NAMES = r"[^\W\d][\w-]*";
+    // Programas a los que se les suele dar la contraseña en una opción corta, y después una así. Amplio a propósito: solo avisa.
+    KEYED = concat!(
+        r#"(?is)\b(?:(?:mysql|mariadb|mongo)\w*|7z\w?|rar|zip|unzip|sshpass|(?:docker|podman)\W+login|sqlcmd|bcp|redis-cli|plink|pscp|psftp|smbclient|ldapsearch)\b.*?["'`\s]-(?:hp|[pawu])"#,
+        r#"|\b(?:curl|wget)\b.*?["'`\s](?:-u|--user)"#
+    );
     // Un argumento con espacios que no es una cabecera, como en `ssh equipo "orden"`.
     ORDER = r"^(?:[^\s:]+|[^\s:]*:\S+)\s";
     // Se parecen, pero no lo son.
@@ -1388,8 +1393,9 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
             "c" | "lc" | "command" => at.spot == Spot::Marks,
             _ => matches!(at.spot, Spot::Script(_)) || at.spot == Spot::Marks && ORDER.is_match(text),
         };
-        if order && NAMES.find_iter(text).any(|m| SECRET_NAME.is_match(m.as_str()) && !NOT_SECRET.is_match(m.as_str()))
-        {
+        let named =
+            || NAMES.find_iter(text).any(|m| SECRET_NAME.is_match(m.as_str()) && !NOT_SECRET.is_match(m.as_str()));
+        if order && (named() || KEYED.is_match(text)) {
             seen.push(at.said.clone());
         }
         None
@@ -2408,6 +2414,14 @@ fn la_contrasena_de_un_argumento_corto_tambien_sale() {
             }
         }
     }
+    // Lo que no se llega a reconocer en un script, al menos avisa.
+    for script in
+        ["rar a -hpzeta9 x.rar", "f(['mysqldump', '--tables', ['a','b'][0], '-pzeta9'])", "g(`curl`, x, `-uana:zeta9`)"]
+    {
+        let r = format!(r#"{{"name":"x","steps":[{{"label":"a","cmd":["python"],"script":"{script}"}}]}}"#);
+        let e = pack(parse(&r).unwrap(), None, &[]).unwrap();
+        assert!(!e.text.contains("zeta9") || e.notes.iter().any(|n| n.contains("dale un vistazo")), "{script}");
+    }
     // Una lista de opciones larga.
     let long = format!("run(['mysqldump', {}'-pzeta9', 'bd'])", "'--skip-lock-tables', ".repeat(11));
     let r = format!(r#"{{"name":"x","steps":[{{"label":"a","cmd":["python"],"script":"{long}"}}]}}"#);
@@ -2509,6 +2523,11 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
             "cmd = ['mysqldump', '-uroot']\ncmd += ['-pzeta9', 'bd']",
             "cmd = ['mysqldump', '-uroot']\ncmd += ['-p█', 'bd']",
         ),
+        (py, "cmd = ['mysqldump']\ncmd += ['bd', '-pzeta9']", "cmd = ['mysqldump']\ncmd += ['bd', '-p█']"),
+        (js, "spawn('7z', ['a', '-pzeta9', 'x.7z'])", "spawn('7z', ['a', '-p█', 'x.7z'])"),
+        (js, "spawn('mysql', ['bd', '-uroot', '-pzeta9'])", "spawn('mysql', ['bd', '-uroot', '-p█'])"),
+        (js, "spawn('curl', ['https://h.com', '-u', 'ana:zeta9'])", "spawn('curl', ['https://h.com', '-u', 'ana:█'])"),
+        (sh, "sshpass -P 'Tu clave:' -p zeta9 ssh h", "sshpass -P 'Tu clave:' -p █ ssh h"),
         (py, "run(['mysqldump', '-h', CFG['h'], '-pzeta9', 'bd'])", "run(['mysqldump', '-h', CFG['h'], '-p█', 'bd'])"),
         (sh, "sshpass -v -p zeta9 ssh h", "sshpass -v -p █ ssh h"),
         (sh, "sshpass -p zeta9 ssh -p 2222 h", "sshpass -p █ ssh -p 2222 h"),
@@ -2595,6 +2614,11 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         (sh, "sshpass -e ssh -p 2222 h"),
         (py, "run(['mysqldump', 'bd'])\nrun(['docker', 'run', '-p8080:80', 'web'])"),
         (py, "run(['sshpass', '-e', 'ssh', '-p', '2222', 'h'])"),
+        (
+            js,
+            "spawnSync('docker', ['login', 'h'])\nspawnSync('ssh', ['-p', '2222', 'h'])\nspawnSync('mkdir', ['-p', 'dist'])",
+        ),
+        (js, "spawnSync('mysqldump', ['bd'])\nspawnSync('cp', ['-pr', 'a', 'b'])"),
         (py, "run(['mkdir', '-p', 'carpeta']); run(['curl', '-u', usuario])"),
         (sh, "ssh h \"X=1; TOKEN=$T docker run -e A=b img\""),
         (arg, "A=1; DB_PASSWORD=$P run && otro"),
