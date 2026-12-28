@@ -3,7 +3,8 @@
 use crate::tex::{Tree, is_program, program_dirs};
 use std::{
     collections::BTreeMap,
-    env, fs,
+    env,
+    fs::{self, File},
     io::{self, Read},
     net::{TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
@@ -24,6 +25,11 @@ pub(super) fn stopped(stop: Stop) -> bool {
 }
 
 // --- Marcadores ---
+
+/// Una ruta tal cual, para un campo que admite marcadores: ahí `{x}` querría decir otra cosa.
+pub(super) fn literal(text: &str) -> String {
+    text.replace('{', "{{").replace('}', "}}")
+}
 
 /// Los trozos de un texto: literal, o el nombre de un marcador como `{datos}`.
 /// Solo cuenta lo que parece un nombre: `{"a":1}`, `{}` y `${HOME}` se quedan como están. `{{` es una llave.
@@ -83,10 +89,25 @@ impl Vars {
         Ok(out)
     }
 
-    pub fn hide(&self, line: &str) -> String {
-        // Un secreto muy corto taparía medio registro sin proteger nada. Los espacios que se cuelan al pegarlo no cuentan.
-        let long = self.secrets.iter().map(|s| s.trim()).filter(|s| s.len() > 3);
-        long.fold(line.to_string(), |l, s| l.replace(s, HIDDEN))
+    /// Tapa todos los secretos, por cortos que sean y aunque se solapen. Uno de una letra tapará muchas más.
+    pub fn hide(&self, text: &str) -> String {
+        // Los espacios que se cuelan al pegarlo no cuentan, y el registro va línea a línea.
+        let lines = self.secrets.iter().flat_map(|s| s.lines()).map(str::trim);
+        let secrets: Vec<&str> = lines.filter(|s| !s.is_empty()).collect();
+        let (mut out, mut until) = (String::new(), 0);
+        for (i, c) in text.char_indices() {
+            let here = secrets.iter().filter(|s| text[i..].starts_with(**s));
+            if let Some(end) = here.map(|s| i + s.len()).max() {
+                if i >= until {
+                    out += HIDDEN;
+                }
+                until = until.max(end);
+            }
+            if i >= until {
+                out.push(c);
+            }
+        }
+        out
     }
 }
 
@@ -141,8 +162,8 @@ fn runner(file: &str) -> Option<&'static str> {
 
 /// El programa que tiene que estar instalado para dar un paso. Los que trae el proyecto se buscan después.
 pub(super) fn needs(first: &str) -> Option<&str> {
-    // Una ruta suelta dentro del proyecto se busca allí, cuando ya esté preparado.
-    if first.contains('{') { None } else { runner(first).or_else(|| (!first.contains(['/', '\\'])).then_some(first)) }
+    // Una ruta suelta dentro del proyecto se busca allí, cuando ya esté preparado. Con un marcador, al rellenarlo.
+    runner(first).or_else(|| (!first.contains(['/', '\\', '{'])).then_some(first))
 }
 
 /// La orden completa. Cada argumento llega tal cual al programa, sin pasar por una shell.
@@ -332,14 +353,36 @@ pub(super) fn copy(from: &Path, to: &Path, own: &[&Path], stop: Stop) -> Result<
         return Err("El destino está dentro de lo que se copia.".into());
     }
     // Se copia con otro nombre y se renombra al final: a medias nunca parece terminada.
-    let tmp = parent.join(format!(".{}.maestro-parcial", crate::file_name(to)));
-    let done = if source.is_dir() { copy_dir(&source, &tmp, stop) } else { copy_file(&source, &tmp) };
-    let done = done.and_then(|n| fs::rename(&tmp, &real).map(|_| n));
+    let folder = source.is_dir();
+    let tmp = reserve(&parent, &crate::file_name(to), folder).map_err(fail)?;
+    let done = if folder { copy_dir(&source, &tmp, stop) } else { copy_file(&source, &tmp) };
+    let done = done.and_then(|n| {
+        // Renombrar un archivo reemplazaría a otro que hubiera aparecido mientras tanto. Si se puede crear, no lo hay.
+        let claimed = !folder && !inside;
+        if claimed {
+            File::create_new(&real)?;
+        }
+        fs::rename(&tmp, &real).map(|_| n).inspect_err(|_| drop(claimed.then(|| fs::remove_file(&real))))
+    });
     if done.is_err() {
-        let _ = if tmp.is_dir() { fs::remove_dir_all(&tmp) } else { fs::remove_file(&tmp) };
+        // Lo creó esta copia y nadie más: se puede borrar entero.
+        let _ = if folder { fs::remove_dir_all(&tmp) } else { fs::remove_file(&tmp) };
     }
     let n = done.map_err(fail)?;
     Ok(if n == 1 { "1 archivo".into() } else { format!("{n} archivos") })
+}
+
+/// Crea dónde copiar mientras tanto, con un nombre que no tenga nadie: ni otra copia a la vez, ni los restos de una que
+/// se cortó, ni algo tuyo que se llame parecido.
+fn reserve(parent: &Path, name: &str, folder: bool) -> io::Result<PathBuf> {
+    let mut n = 1;
+    loop {
+        let tmp = parent.join(format!(".{name}.maestro-parcial-{n}"));
+        match if folder { fs::create_dir(&tmp) } else { File::create_new(&tmp).map(drop) } {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
+            done => return done.map(|_| tmp),
+        }
+    }
 }
 
 /// Si alguien escribe en el original mientras se copia, se repite: media escritura no sirve.
@@ -452,7 +495,7 @@ pub(super) fn responds(ready: &str, limit: Duration) -> bool {
 fn rellena_solo_los_marcadores() {
     let v = Vars {
         map: [("datos", "C:\\d d"), ("puerto.web", "5173")].map(|(k, v)| (k.into(), v.into())).into(),
-        secrets: vec!["clave-larga".into(), "ab".into()],
+        secrets: vec!["clave-larga".into(), "9z".into()],
     };
     assert_eq!(v.fill("{datos}/x --port={puerto.web}").unwrap(), "C:\\d d/x --port=5173");
     // Nada de esto es un marcador, y lo que lleva dentro un valor tampoco se vuelve a leer.
@@ -462,7 +505,17 @@ fn rellena_solo_los_marcadores() {
     assert_eq!(v.fill("awk '{{print}}'").unwrap(), "awk '{print}'");
     assert!(v.fill("{pueto.web}").is_err());
     assert_eq!(names("{a}{{b}}{c.d}").unwrap(), ["a", "c.d"]);
-    assert_eq!(v.hide("x clave-larga ab"), "x ••• ab");
+    assert_eq!(v.fill(&literal("C:/{datos}/{{x}}")).unwrap(), "C:/{datos}/{{x}}");
+    assert_eq!(v.hide("x clave-larga 9z 9"), "x ••• ••• 9");
+    // Uno dentro de otro, dos que se pisan, uno que se repite y uno igual que lo que lo tapa: no asoma ningún trozo.
+    let hide = |secrets: &[&str], text: &str| {
+        Vars { secrets: secrets.iter().map(|s| s.to_string()).collect(), ..Vars::default() }.hide(text)
+    };
+    assert_eq!(hide(&["ñ", "", " "], "año y dueño"), "a•••o y due•••o");
+    assert_eq!(hide(&["abc", "abcdef", "efg"], "-abcdefg-"), "-•••-");
+    assert_eq!(hide(&["aa"], "aaa b"), "••• b");
+    assert_eq!(hide(&["•"], "a•b"), "a•••b");
+    assert_eq!(hide(&["uno\ndos"], "dos y uno"), "••• y •••");
     let pasted = Vars { secrets: vec![" pegada-con-espacio \n".into()], ..Vars::default() };
     assert_eq!(pasted.hide("clave=pegada-con-espacio"), "clave=•••");
     assert_eq!(clean_line("\x1b[32mlisto\x1b[0m\r"), "listo");
@@ -503,7 +556,57 @@ fn copia_sin_reemplazar_nada_ajeno() {
     fs::set_permissions(from.join("b.txt"), locked).unwrap();
     let halted = AtomicBool::new(true);
     assert_eq!(copy(&from, &dir.join("nueva"), &[&own], Some(&halted)).unwrap_err(), STOPPED);
-    assert!(!dir.join("nueva").exists() && !dir.join(".nueva.maestro-parcial").exists());
+    assert!(!dir.join("nueva").exists());
+    let partial = || {
+        let names = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
+        names.filter(|n| n.contains("parcial")).collect::<Vec<_>>()
+    };
+    assert_eq!(partial(), [""; 0]);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn una_copia_solo_toca_su_propio_temporal() {
+    let dir = env::temp_dir().join(format!("maestro-parcial-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let from = dir.join("original");
+    fs::create_dir_all(&from).unwrap();
+    fs::write(from.join("hoy.txt"), "nuevo").unwrap();
+    // Los restos de una copia que se cortó, y archivos con el nombre que se usaría.
+    let old = [".copia.maestro-parcial", ".copia.maestro-parcial-1"].map(|n| dir.join(n));
+    for o in &old {
+        fs::create_dir(o).unwrap();
+        fs::write(o.join("ayer.txt"), "antiguo").unwrap();
+    }
+    fs::write(dir.join(".hoy.txt.maestro-parcial-1"), "mío").unwrap();
+    let intact = || {
+        old.iter().all(|o| fs::read_to_string(o.join("ayer.txt")).unwrap() == "antiguo" && !o.join("hoy.txt").exists())
+            && fs::read_to_string(dir.join(".hoy.txt.maestro-parcial-1")).unwrap() == "mío"
+            // Ni quedan los suyos.
+            && fs::read_dir(&dir).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains("parcial")).count() == 3
+    };
+    let halted = AtomicBool::new(true);
+    assert_eq!(copy(&from, &dir.join("copia"), &[], Some(&halted)).unwrap_err(), STOPPED);
+    assert!(intact());
+    assert_eq!(copy(&from, &dir.join("copia"), &[], None).unwrap(), "1 archivo");
+    assert!(dir.join("copia/hoy.txt").exists() && !dir.join("copia/ayer.txt").exists());
+    copy(&from.join("hoy.txt"), &dir.join("hoy.txt"), &[], None).unwrap();
+    assert!(intact());
+    // Muchas a la vez al mismo sitio: gana una, entera, y las demás lo dicen.
+    let won: usize = thread::scope(|s| {
+        let all: Vec<_> = (0..8)
+            .map(|n| {
+                let source = dir.join(format!("de-{n}.txt"));
+                fs::write(&source, format!("{n}").repeat(50_000)).unwrap();
+                let to = dir.join("una.txt");
+                s.spawn(move || copy(&source, &to, &[], None).is_ok())
+            })
+            .collect();
+        all.into_iter().map(|t| usize::from(t.join().unwrap())).sum()
+    });
+    let text = fs::read_to_string(dir.join("una.txt")).unwrap();
+    assert!(won == 1 && text.len() == 50_000 && text.chars().all(|c| text.starts_with(c)), "{won} {}", text.len());
+    assert!(intact());
     fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -13,6 +13,8 @@ use std::{
 
 /// Los que se guardan sin usar de cada rutina: lo justo para ir y venir entre dos versiones.
 const KEPT: usize = 2;
+const PENDING: &str =
+    "dejó algo por recoger en su copia de trabajo. Ábrela en «Anteriores» y recógelo o descártalo antes.";
 const ROOT_FILE: &str = "rutinas/memoria/entornos.txt";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -31,6 +33,9 @@ pub struct Env {
     pub(super) external: bool,
     #[serde(skip_deserializing)]
     pub busy: bool,
+    /// Una ejecución dejó aquí algo por recoger. Hasta entonces no se le da a otra ni se borra.
+    #[serde(skip_deserializing)]
+    pub held: bool,
 }
 
 /// Los que usa una ejecución en este momento.
@@ -80,7 +85,11 @@ pub fn set_root(path: Option<&Path>) -> Result<(), String> {
     if !super::active().is_empty() || !busy().is_empty() {
         return Err("Hay rutinas en marcha. Detenlas antes de cambiar la carpeta.".into());
     }
-    for e in envs() {
+    let list = envs();
+    if let Some(e) = list.iter().find(|e| e.held) {
+        return Err(format!("Una ejecución de «{}» {PENDING}", e.routine));
+    }
+    for e in list {
         drop_env(&e.name)?;
     }
     let stores = root().join("git");
@@ -108,14 +117,20 @@ pub fn envs() -> Vec<Env> {
 
 fn list(used: &[String]) -> Vec<Env> {
     let files = fs::read_dir(root()).into_iter().flatten().flatten().map(|e| e.path());
+    let held = run::held();
     let read = |p: PathBuf| {
         let name = file_name(&p).strip_suffix(".json")?.to_string();
         let e: Env = serde_json::from_str(&fs::read_to_string(&p).ok()?).ok()?;
-        (e.name == name).then(|| Env { busy: used.contains(&name), ..e })
+        (e.name == name).then(|| Env { busy: used.contains(&name), held: held.contains(&dir(&name)), ..e })
     };
     let mut list: Vec<Env> = files.filter_map(read).collect();
     list.sort_by(|a, b| b.used.cmp(&a.used).then_with(|| a.name.cmp(&b.name)));
     list
+}
+
+/// El entorno que está en esa carpeta.
+pub(super) fn at(path: &Path) -> Option<Env> {
+    envs().into_iter().find(|e| dir(&e.name) == path)
 }
 
 /// Lo que ocupa un entorno. Recorre sus archivos, así que se pide aparte.
@@ -133,7 +148,7 @@ pub(super) fn save(e: &Env) -> Result<(), String> {
 }
 
 /// Aparta un entorno para `sha`: el que ya la tiene, el que ya tiene sus dependencias, uno nuevo o el que
-/// lleva más tiempo sin usarse. Nunca uno que esté en marcha.
+/// lleva más tiempo sin usarse. Nunca uno que esté en marcha o donde quede algo por recoger.
 ///
 /// El código de fuera tiene los suyos, uno por commit: pudo cambiar lo instalado, y ni tú ni el siguiente
 /// deben heredarlo. Al revés tampoco: en los tuyos puede quedar algo personal.
@@ -147,7 +162,7 @@ pub(super) fn take(
     let mut used = busy();
     let all = list(&used);
     let fits = |e: &&Env| e.external == external && (!external || e.sha == sha);
-    let mine = all.iter().rev().filter(|e| !e.busy && e.routine == routine && e.mirror == mirror);
+    let mine = all.iter().rev().filter(|e| !e.busy && !e.held && e.routine == routine && e.mirror == mirror);
     let idle: Vec<&Env> = mine.filter(fits).collect();
     let same = idle.iter().find(|e| e.sha == sha);
     let ready = || idle.iter().rev().find(|e| !wanted.is_empty() && wanted.values().all(|v| e.stamps.contains(v)));
@@ -173,7 +188,7 @@ pub(super) fn release(e: &Env) {
 
 /// Borra los que sobran de una rutina. Puede tardar, así que se hace cuando ya nadie espera.
 pub(super) fn trim(routine: &str) {
-    let idle = envs().into_iter().filter(|x| x.routine == routine && !x.busy);
+    let idle = envs().into_iter().filter(|x| x.routine == routine && !x.busy && !x.held);
     for old in idle.skip(KEPT) {
         let _ = drop_env(&old.name);
     }
@@ -189,6 +204,9 @@ pub fn drop_env(name: &str) -> Result<(), String> {
         let e = list(&used).into_iter().find(|e| e.name == name).ok_or("Ese entorno ya no existe.")?;
         if e.busy {
             return Err("Ese entorno está en uso. Detén antes la rutina.".into());
+        }
+        if e.held {
+            return Err(format!("Una ejecución {PENDING}"));
         }
         // Borrar tarda: apartado, ninguna ejecución lo elige mientras tanto.
         used.push(name.into());

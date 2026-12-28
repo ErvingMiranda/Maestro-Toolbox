@@ -126,7 +126,7 @@
         "inputs": {
           "type": "array",
           "items": { "$ref": "#/definitions/dentro" },
-          "description": "Con `repo`: si estos archivos no cambiaron, el paso se salta. Necesita `outputs`."
+          "description": "Con `repo`, en un paso `run` de `steps`: si no cambiaron estos archivos, la orden ni los datos que usa, el paso se salta. Necesita `outputs`."
         },
         "outputs": {
           "type": "array",

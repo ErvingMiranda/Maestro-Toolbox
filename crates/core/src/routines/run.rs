@@ -423,6 +423,15 @@ fn leftover(run: &str) -> Option<Leftover> {
     serde_json::from_str(&fs::read_to_string(past(run).join("pendiente.json")).ok()?).ok()
 }
 
+/// Dónde trabajaron las ejecuciones que dejaron algo por recoger. Sus pasos finales necesitan encontrar esa carpeta
+/// como estaba. Se lee del disco, así que vale también para las que se cortaron.
+pub(super) fn held() -> Vec<PathBuf> {
+    let dirs = fs::read_dir(past("")).into_iter().flatten().flatten();
+    let ids = dirs.filter_map(|e| e.file_name().into_string().ok());
+    // Una que ya no se puede leer tampoco se puede recoger ni descartar: no debe bloquear nada.
+    ids.filter_map(|id| leftover(&id).filter(|_| stored(&id).is_some())).map(|l| l.dir).collect()
+}
+
 /// La ruta sale de un archivo: solo se borra si es sin duda la carpeta desechable de esa ejecución.
 fn disposable(data: &Path, run: &str) -> bool {
     data.ends_with(Path::new("datos").join(run))
@@ -494,6 +503,15 @@ fn collect(run: &str, stop: Stop) -> Result<(), String> {
         left.vars.extend(now.values(&left.vars));
         (left.routine.controls, left.routine.finally) = (now.controls, now.finally);
     }
+    // Mientras quede algo por recoger, nadie toca esa copia. Si aun así tiene otra versión, no es la suya.
+    let env = envs::at(&left.dir);
+    if let (Some(e), Some(v)) = (&env, &view.version)
+        && left.began
+        && !left.routine.finally.is_empty()
+        && e.sha != v.sha
+    {
+        return Err("La copia donde trabajó ya tiene otra versión, y sus pasos finales no deben hacerse ahí.".into());
+    }
     let mut vars = Vars { map: left.vars, secrets: Vec::new() };
     for id in left.routine.secret_ids().into_iter().filter(|_| !left.external) {
         let value = vault::get(&view.routine, &id).unwrap_or_default();
@@ -516,7 +534,7 @@ fn collect(run: &str, stop: Stop) -> Result<(), String> {
         vars,
         dir: left.dir,
         data: left.data,
-        env: None,
+        env,
         external: left.external,
         began: left.began,
         wanted: BTreeMap::new(),
@@ -654,6 +672,11 @@ fn vars(r: &Routine, run: &str, setup: &Setup, ports: &BTreeMap<String, u16>) ->
     Ok(v)
 }
 
+/// Con qué nombre recibe un programa cada marcador.
+fn variable(name: &str) -> String {
+    format!("MAESTRO_{}", name.replace('.', "_").to_uppercase())
+}
+
 fn code(status: ExitStatus) -> String {
     status.code().map_or("una señal del sistema".into(), |c| format!("el código {c}"))
 }
@@ -706,6 +729,8 @@ impl Job {
         // Lo que se muestra también se guarda en el historial: ahí no va ningún secreto.
         let done = match work(self) {
             Ok((mark, detail)) => Ok((mark, self.vars.hide(&detail))),
+            // Es una señal, no un texto: con un secreto de una letra dejaría de reconocerse.
+            Err(e) if e == STOPPED => Err(e),
             Err(e) => Err(self.vars.hide(&e)),
         };
         self.live.edit(|v| {
@@ -748,7 +773,7 @@ impl Job {
             if stopped(stop) {
                 return Err(STOPPED.into());
             }
-            self.watch().transpose()?;
+            self.watch(false).transpose()?;
             let at = first + n;
             if !self.applies(step) {
                 self.skip(at, "No hace falta con estas opciones");
@@ -771,6 +796,8 @@ impl Job {
                 Err(e) => return Err(format!("«{}»: {e}", step.label)),
             }
         }
+        // Copiar o abrir no los vigila: alguno pudo cerrarse durante el último paso.
+        self.watch(false).transpose()?;
         if self.services.is_empty() {
             return Ok(());
         }
@@ -788,7 +815,7 @@ impl Job {
             if stopped(stop) {
                 return Err(STOPPED.into());
             }
-            if let Some(end) = self.watch() {
+            if let Some(end) = self.watch(true) {
                 return end;
             }
             thread::sleep(Duration::from_millis(200));
@@ -820,6 +847,14 @@ impl Job {
         self.external
             && matches!(s.kind, Kind::Copy | Kind::Open)
             && s.texts().iter().any(|t| steps::names(t).unwrap_or_default().iter().any(personal))
+    }
+
+    /// Los marcadores que se pueden anotar y dar a cualquier programa: todos menos los secretos. Se mira cuál es y no
+    /// cuánto vale, porque uno corto puede coincidir con otra opción.
+    fn known(&self) -> BTreeMap<String, String> {
+        let secret = self.routine.secret_ids();
+        let known = |(k, v): &(String, String)| v.is_empty() || !(k.starts_with("azar.") || secret.contains(k));
+        self.vars.map.clone().into_iter().filter(known).collect()
     }
 
     fn skip(&self, at: usize, why: &str) {
@@ -908,11 +943,14 @@ impl Job {
         if version.external {
             self.outside(&version, stop)?;
         }
+        let mut set = |k: &str, v: &str| self.vars.map.insert(k.into(), v.into());
+        set("rama", &version.label);
+        set("commit", &version.sha);
         let wanted = self.stamps(&repo, &version.sha);
         let mut env = envs::take(&self.routine.id, &repo.mirror, &version.sha, version.external, &wanted)?;
         // Lo que se instaló para otra versión no sirve para esta: se vuelve a preparar desde cero.
         env.stamps.retain(|e| wanted.values().any(|v| v == e));
-        let keep = self.routine.steps.iter().enumerate();
+        let keep = self.routine.steps.iter().enumerate().filter(|(_, s)| s.kind == Kind::Run);
         let keep = keep.filter(|(n, _)| wanted.get(n).is_none_or(|v| env.stamps.contains(v)));
         let keep: Vec<String> = keep.flat_map(|(_, s)| s.outputs.clone()).collect();
         (env.sha, env.label) = (version.sha.clone(), version.label.clone());
@@ -921,10 +959,7 @@ impl Job {
         self.save_env();
         repo.place(&self.dir, &version.sha, &keep, stop)?;
         self.wanted = wanted;
-        let mut set = |k: &str, v: String| self.vars.map.insert(k.into(), v);
-        set("rama", version.label.clone());
-        set("commit", version.sha.clone());
-        set("carpeta", self.dir.to_string_lossy().into_owned());
+        self.vars.map.insert("carpeta".into(), self.dir.to_string_lossy().into_owned());
         Ok((Mark::Done, format!("{} · {}", version.label, &version.sha[..7.min(version.sha.len())])))
     }
 
@@ -980,7 +1015,8 @@ impl Job {
         Ok(())
     }
 
-    /// De cada paso con `inputs`, un resumen de lo que lo haría salir distinto.
+    /// De cada paso que se puede saltar, un resumen de lo que lo haría salir distinto. Solo los que terminan: un
+    /// servicio tiene que estar en marcha, aunque arrastre los archivos de cuando era otro tipo de paso.
     fn stamps(&self, repo: &Repo, sha: &str) -> BTreeMap<usize, String> {
         let one = |s: &Step| {
             let mut h = Sha256::new();
@@ -990,13 +1026,16 @@ impl Job {
             };
             add(&s.script);
             s.env.keys().for_each(|k| add(k));
-            for t in s.texts() {
-                add(t);
-                for c in steps::names(t).unwrap_or_default() {
-                    // Las opciones cuentan; lo que cambia en cada ejecución, no.
-                    if self.routine.controls.iter().any(|x| x.id == c) {
-                        add(self.vars.map.get(c).map_or("", |v| v));
-                    }
+            let texts = s.texts();
+            texts.iter().for_each(|t| add(t));
+            // Cuenta cuánto vale cada dato que usa, sea como marcador o como variable. La carpeta no: el resumen es de
+            // una copia, y siempre está en el mismo sitio.
+            for (k, v) in self.vars.map.iter().filter(|(k, _)| *k != "carpeta") {
+                let var = variable(k);
+                let marked = |t: &&String| steps::names(t).is_ok_and(|n| n.contains(&k.as_str())) || t.contains(&var);
+                if s.script.contains(&var) || texts.iter().any(marked) {
+                    add(k);
+                    add(v);
                 }
             }
             for p in &s.inputs {
@@ -1005,7 +1044,8 @@ impl Job {
             }
             h.finalize().iter().map(|b| format!("{b:02x}")).collect()
         };
-        let list = self.routine.steps.iter().enumerate().filter(|(_, s)| !s.inputs.is_empty());
+        let list = self.routine.steps.iter().enumerate();
+        let list = list.filter(|(_, s)| s.kind == Kind::Run && !s.inputs.is_empty());
         list.map(|(n, s)| (n, one(s))).collect()
     }
 
@@ -1046,15 +1086,15 @@ impl Job {
             None => None,
         };
         let mut c = steps::command(&cmd, script.as_deref(), &dir, self.external)?;
-        for (k, v) in self.vars.map.iter().filter(|(_, v)| v.is_empty() || !self.vars.secrets.contains(v)) {
-            c.env(format!("MAESTRO_{}", k.replace('.', "_").to_uppercase()), v);
+        for (k, v) in self.known() {
+            c.env(variable(&k), v);
         }
         for (k, v) in &s.env {
             c.env(k, self.vars.fill(v)?);
         }
         let mut log = Log::new(past(&self.live.id).join(format!("{at}.txt")));
         log.line(&self.vars.hide(&format!("> {}", cmd.join(" "))));
-        log.line(&format!("  en {}\n", dir.display()));
+        log.line(&self.vars.hide(&format!("  en {}\n", dir.display())));
         let (from, to) = io::pipe().map_err(fail)?;
         c.stdout(to.try_clone().map_err(fail)?).stderr(to);
         let tree = Tree::spawn(&mut c).map_err(fail)?;
@@ -1119,7 +1159,7 @@ impl Job {
                         }
                         Ok(None) => {}
                     }
-                    if let Some(Err(e)) = self.watch() {
+                    if let Some(Err(e)) = self.watch(false) {
                         self.fallen = Some(e);
                         break Err(STOPPED.into());
                     }
@@ -1165,7 +1205,7 @@ impl Job {
                         break Ok((Mark::Ready, if ready.is_empty() { "Abierto".into() } else { ready }));
                     }
                     // Si se cayó aquello de lo que depende, esperar más no sirve.
-                    if let Some(Err(e)) = self.watch() {
+                    if let Some(Err(e)) = self.watch(false) {
                         self.fallen = Some(e);
                         break Err(STOPPED.into());
                     }
@@ -1194,17 +1234,22 @@ impl Job {
         format!("{e} Lo último que dijo: {}", last.trim().chars().take(240).collect::<String>())
     }
 
-    /// Mira si se cerró algún servicio. Uno que se despide sin errores es alguien cerrando su ventana.
-    fn watch(&mut self) -> Option<Result<(), String>> {
+    /// Mira si se cerró algún servicio. Con todo listo (`up`), uno que se despide sin errores es alguien cerrando su
+    /// ventana. Antes, a los pasos que quedan les falta algo con lo que contaban.
+    fn watch(&mut self, up: bool) -> Option<Result<(), String>> {
         let closed = |s: &mut Process| !matches!(s.tree.child.try_wait(), Ok(None));
         let i = self.services.iter_mut().position(closed)?;
         let mut s = self.services.remove(i);
         let status = s.tree.child.try_wait().ok().flatten();
-        let fine = status.is_some_and(|s| s.success());
+        let clean = status.is_some_and(|s| s.success());
+        let fine = clean && up;
         let (at, label, again) = (s.at, s.label.clone(), s.again);
         let early = s.since.elapsed() < SETTLED;
         s.end();
-        let why = status.map_or("un error".into(), code);
+        let why = match status {
+            Some(_) if clean => "sin errores, pero antes de que todo estuviera listo".into(),
+            s => format!("con {}", s.map_or("un error".into(), code)),
+        };
         let step = self.routine.steps[at - self.first()].clone();
         // Sin una dirección donde preguntar, se dio por abierto antes de saber si arrancaba.
         if !fine
@@ -1214,16 +1259,16 @@ impl Job {
             && let Ok(p) = self.launch(at, &step)
         {
             let n = again + 1;
-            let e = self.explain(at, format!("se cerró con {why}."));
+            let e = self.explain(at, format!("se cerró {why}."));
             self.live.note(format!("«{label}» no llegó a arrancar y lo abro otra vez ({n} de {}): {e}", step.retries));
             self.services.push(Process { again: n, ..p });
             return None;
         }
-        let end = if fine { Ok(()) } else { Err(self.explain(at, format!("«{label}» se cerró con {why}."))) };
+        let end = if fine { Ok(()) } else { Err(self.explain(at, format!("«{label}» se cerró {why}."))) };
         self.live.edit(|v| {
             let s = &mut v.steps[at];
             (s.state, s.ended) = (if fine { Mark::Done } else { Mark::Failed }, Some(now()));
-            s.detail = if fine { "Se cerró".into() } else { format!("Se cerró con {why}") };
+            s.detail = if fine { "Se cerró".into() } else { format!("Se cerró {why}") };
         });
         if step.optional {
             if let Err(e) = end {
@@ -1248,6 +1293,7 @@ impl Job {
         if let Err(e) = self.tidy(None) {
             self.live.note(e);
         }
+        // Después de recoger: si algo quedó pendiente ya está anotado, y la copia sigue apartada.
         if let Some(e) = self.env.take() {
             envs::release(&e);
         }
@@ -1270,10 +1316,9 @@ impl Job {
     }
 
     fn jot_as(&self, tried: bool) {
-        let secret = |v: &String| !v.is_empty() && self.vars.secrets.contains(v);
         let left = Leftover {
             routine: self.routine.clone(),
-            vars: self.vars.map.iter().filter(|(_, v)| !secret(v)).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            vars: self.known(),
             dir: self.dir.clone(),
             data: self.data.clone(),
             external: self.external,

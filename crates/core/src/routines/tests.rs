@@ -44,6 +44,8 @@ fn ayudante() {
             std::process::exit(3);
         }
         "esperar" => thread::sleep(Duration::from_secs(60)),
+        // Los segundos que se le digan, y termina sin errores.
+        "durar" => thread::sleep(Duration::from_millis(var("MS").parse().unwrap())),
         "caer" => {
             println!("me quedé sin memoria");
             thread::sleep(Duration::from_millis(2500));
@@ -168,12 +170,14 @@ fn se_guarda_se_recuerda_y_explica_lo_que_falta() {
     assert!(bad(&|r| r.steps.clear()).contains("al menos un paso"));
     assert!(bad(&|r| r.steps[0].target.clear()).contains("En el paso 1, «Abrir»"));
     assert!(bad(&|r| r.steps[0].target = "{musca}".into()).contains("no conozco {musca}"));
-    assert!(bad(&|r| r.steps[0].inputs = vec!["../fuera".into()]).contains("dentro del proyecto"));
+    let run = Step { label: "Instalar".into(), cmd: vec!["x".into()], ..Step::default() };
+    let input = |p: &str| Step { inputs: vec![p.into()], ..run.clone() };
+    assert!(bad(&|r| r.steps[0] = input("../fuera")).contains("dentro del proyecto"));
     assert!(bad(&|r| r.controls.push(switch("musica", false))).contains("dos opciones"));
     assert!(bad(&|r| r.controls[0].id = "datos".into()).contains("identificador propio"));
-    assert!(bad(&|r| r.steps[0].inputs = vec!["a.lock".into()]).contains("qué deja preparado"));
+    assert!(bad(&|r| r.steps[0] = input("a.lock")).contains("qué deja preparado"));
     // Los restos de otro tipo de paso no cuentan: aquí `cmd` no se usa.
-    let odd = Step { cmd: vec!["{nadie}".into()], ..r.steps[0].clone() };
+    let odd = Step { cmd: vec!["{nadie}".into()], inputs: vec!["../fuera".into()], ..r.steps[0].clone() };
     assert!(Routine { steps: vec![odd], ..r.clone() }.check().is_ok());
     assert!(parse(r#"{"name":"x","pasos":[]}"#).unwrap_err().contains("pasos"));
     // Una rutina que te pasan no puede hacerse pasar por una tuya.
@@ -858,4 +862,307 @@ fn el_codigo_de_fuera_pide_permiso_y_no_recibe_tus_datos() {
     stop(&run);
     assert_eq!(finish(&run).state, State::Stopped);
     assert_eq!(fs::read_to_string(&book).unwrap(), "privado");
+}
+
+#[test]
+fn la_copia_con_algo_por_recoger_no_cambia_de_version() {
+    let (_, repo) = project("pendiente-en-copia");
+    let report = repo.with_file_name("informe.txt");
+    let close = Step {
+        kind: Kind::Copy,
+        label: "Guardar el informe".into(),
+        from: "version.txt".into(),
+        to: report.to_string_lossy().into(),
+        ..Step::default()
+    };
+    let r = Routine { finally: vec![close], ..routine("Con cierre", &repo, &repo.with_file_name("notas.txt")) };
+    let id = save(r).unwrap();
+    let go = |branch: &str| finish(&start(&id, remote(branch)).unwrap());
+    let mine = || envs().into_iter().filter(|e| e.routine == id).collect::<Vec<_>>();
+    // El último paso no puede hacerse todavía: el sitio está ocupado.
+    let leave = || {
+        fs::write(&report, "ocupado").unwrap();
+        let v = go("develop");
+        assert!(v.can_clean && v.state == State::Done, "{v:#?}");
+        fs::remove_file(&report).unwrap();
+        v
+    };
+    let a = leave();
+    let kept = mine().pop().unwrap();
+    assert!(kept.held && !kept.busy && kept.sha == a.version.as_ref().unwrap().sha);
+
+    // Ni otra rama, ni la misma, ni la limpieza de las que sobran, ni borrarla a mano.
+    for branch in ["feat/x", "develop", "feat/x"] {
+        assert_eq!(go(branch).state, State::Done);
+        fs::remove_file(&report).unwrap();
+    }
+    assert_eq!(mine().iter().find(|e| e.name == kept.name).unwrap().sha, kept.sha);
+    assert!(mine().len() == 2, "{:#?}", mine());
+    assert!(drop_env(&kept.name).unwrap_err().contains("por recoger"));
+    clean(&a.id).unwrap();
+    assert_eq!(lines(&report), ["develop"]);
+    assert!(mine().iter().all(|e| !e.held));
+    fs::remove_file(&report).unwrap();
+
+    // Se cortó de golpe: no queda nada en memoria, solo lo anotado. Se recoge en su versión antes de preparar otra.
+    let crash = |v: &RunView| {
+        let past = store::home().join("rutinas/historial").join(&v.id);
+        for (file, from, to) in [
+            ("pendiente.json", "\"tried\":true", "\"tried\":false"),
+            ("ejecucion.json", "\"state\":\"done\",\"started\"", "\"state\":\"running\",\"started\""),
+        ] {
+            let text = fs::read_to_string(past.join(file)).unwrap();
+            assert!(text.contains(from), "{text}");
+            fs::write(past.join(file), text.replacen(from, to, 1)).unwrap();
+        }
+    };
+    let b = leave();
+    crash(&b);
+    assert_eq!(view(&b.id).unwrap().state, State::Interrupted);
+    assert!(mine().iter().any(|e| e.held));
+    // La siguiente recoge aquella, y al terminar encuentra el sitio ocupado por su informe.
+    let c = go("feat/x");
+    assert_eq!((lines(&report), view(&b.id).unwrap().can_clean, c.can_clean), (vec!["develop".into()], false, true));
+    fs::remove_file(&report).unwrap();
+
+    // Si algo de fuera cambió la copia, no se hacen ahí los pasos de otra versión. Descartarla la suelta.
+    let held = mine().into_iter().find(|e| e.held).unwrap();
+    super::envs::save(&Env { sha: b.version.unwrap().sha, ..held.clone() }).unwrap();
+    assert!(clean(&c.id).unwrap_err().contains("otra versión") && !report.exists());
+    forget(&c.id).unwrap();
+    assert!(mine().iter().all(|e| !e.held));
+    drop_env(&held.name).unwrap();
+}
+
+#[test]
+fn un_secreto_corto_no_se_lee_en_ningun_sitio() {
+    let dir = place("secretos-cortos");
+    let secret =
+        |id: &str| Control { id: id.into(), label: "Clave".into(), kind: ControlKind::Secret, ..Control::default() };
+    let mut r = Routine {
+        name: "Secretos cortos".into(),
+        folder: Some(dir.clone()),
+        controls: vec![secret("clave")],
+        steps: vec![
+            step("Decir", "entorno", &[("CLAVE", "{clave}")]),
+            Step {
+                dir: "{clave}".into(),
+                cmd: [&step("", "", &[]).cmd[..], &["{clave}".into()]].concat(),
+                retries: 1,
+                optional: true,
+                ..step("Fallar", "fallar", &[])
+            },
+            Step {
+                kind: Kind::Copy,
+                label: "Copiar".into(),
+                from: "{clave}/nada".into(),
+                to: "{datos}/x".into(),
+                ..Step::default()
+            },
+        ],
+        finally: vec![step("Cerrar", "fallar", &[("X", "{clave}")])],
+        ..Routine::default()
+    };
+    // El nombre de la carpeta es el secreto, para que aparezca también donde se dice dónde se trabaja.
+    fs::create_dir(dir.join("z9v")).unwrap();
+    let id = save(r.clone()).unwrap();
+    set_secret(&id, "clave", Some("z9v")).unwrap();
+    let v = finish(&start(&id, Setup::default()).unwrap());
+    assert_eq!((v.state, v.can_clean), (State::Failed, true), "{v:#?}");
+    assert!(v.problem.as_ref().unwrap().contains("•••"), "{v:#?}");
+    let past = store::home().join("rutinas/historial").join(&v.id);
+    let files: Vec<PathBuf> = fs::read_dir(past).unwrap().map(|e| e.unwrap().path()).collect();
+    assert!(files.len() >= 5, "{files:?}");
+    for f in files {
+        assert!(!fs::read_to_string(&f).unwrap().contains("z9v"), "{}", f.display());
+    }
+    assert!(log(&v.id, 1).contains("clave=•••"));
+    forget(&v.id).unwrap();
+
+    // Uno que es parte de «Detenida.» no impide detenerla, y una opción que vale lo mismo sigue llegando.
+    let same = Control { id: "letra".into(), label: "Letra".into(), kind: ControlKind::Text, ..Control::default() };
+    r.controls.push(Control { default: "e".into(), ..same });
+    r.steps = vec![step("Esperar", "esperar", &[("X", "{clave}")])];
+    r.finally = vec![Step {
+        when: vec![When { control: "letra".into(), is: "e".into() }],
+        ..step("Anotar", "anotar", &[("ARCHIVO", &dir.join("fin.txt").to_string_lossy()), ("TEXTO", "{letra}")])
+    }];
+    let id = save(r).unwrap();
+    set_secret(&id, "clave", Some("e")).unwrap();
+    let run = start(&id, Setup::default()).unwrap();
+    until(&run, "esperar", |v| v.steps[1].state == Mark::Running);
+    stop(&run);
+    let v = finish(&run);
+    assert_eq!((v.state, v.steps[1].state, v.can_clean), (State::Stopped, Mark::Stopped, false), "{v:#?}");
+    assert_eq!(lines(&dir.join("fin.txt")), ["e"]);
+}
+
+#[test]
+fn un_paso_se_repite_si_cambia_algo_de_lo_que_usa() {
+    let (_, repo) = project("huella");
+    git(&repo, &["checkout", "-qb", "feat/y"]);
+    commit(&repo, "version.txt", "feat/y", "Prueba Y");
+    git(&repo, &["push", "-q", "origin", "feat/y"]);
+    git(&repo, &["checkout", "-q", "develop"]);
+    let mut r = routine("Huella", &repo, &repo.with_file_name("notas.txt"));
+    r.controls = vec![switch("demo", false)];
+    let cached = |label: &str, file: &str, text: &str| Step {
+        inputs: vec!["deps.lock".into()],
+        outputs: vec![file.into()],
+        ..step(label, "anotar", &[("ARCHIVO", &format!("{{carpeta}}/{file}")), ("TEXTO", text)])
+    };
+    let mut loose = cached("Variable", "variable", "x");
+    // Un script no lleva marcadores: lee lo mismo de sus variables.
+    loose.cmd.push("MAESTRO_DEMO".into());
+    r.steps = vec![
+        cached("Rama", "rama", "{rama}"),
+        cached("Commit", "commit", "{commit}"),
+        cached("Fijo", "fijo", "x"),
+        cached("Opción", "opcion", "{demo}"),
+        loose,
+        cached("Momento", "momento", "{ejecucion}"),
+    ];
+    let id = save(r).unwrap();
+    let go = |branch: &str, demo: &str| {
+        let values = [("demo".to_string(), demo.to_string())].into();
+        let v = finish(&start(&id, Setup { values, ..remote(branch) }).unwrap());
+        assert_eq!(v.state, State::Done, "{v:#?}");
+        let env = envs().into_iter().filter(|e| e.routine == id).max_by_key(|e| e.used).unwrap();
+        let at = envs_root().join(&env.name);
+        // Lo que hay es siempre de esta versión.
+        let sha = v.version.as_ref().unwrap().sha.clone();
+        let found = [lines(&at.join("rama")), lines(&at.join("commit")), lines(&at.join("opcion"))].concat();
+        assert_eq!(found, [branch.to_string(), sha, demo.to_string()]);
+        ["Rama", "Commit", "Fijo", "Opción", "Variable", "Momento"].map(|s| state(&v, s))
+    };
+    use Mark::{Done, Skipped};
+    go("develop", "false");
+    // Lo que cambia en cada ejecución nunca se da por hecho.
+    assert_eq!(go("develop", "false"), [Skipped, Skipped, Skipped, Skipped, Skipped, Done]);
+    go("feat/x", "false");
+    // La tercera aprovecha la copia de la primera: solo se repite lo que nombra la versión.
+    assert_eq!(go("feat/y", "false"), [Done, Done, Skipped, Skipped, Skipped, Done]);
+    assert_eq!(envs().iter().filter(|e| e.routine == id).count(), 2);
+    assert_eq!(go("feat/y", "true"), [Skipped, Skipped, Skipped, Done, Done, Done]);
+}
+
+#[test]
+fn un_servicio_nunca_se_da_por_hecho() {
+    let (_, repo) = project("servicio-con-restos");
+    let mut r = routine("Con restos", &repo, &repo.with_file_name("notas.txt"));
+    // Era un paso de ejecutar y pasó a ser un servicio: conserva los campos de antes.
+    r.steps.truncate(1);
+    let (inputs, outputs) = (r.steps[0].inputs.clone(), r.steps[0].outputs.clone());
+    r.steps.push(Step { kind: Kind::Serve, inputs, outputs, ..step("Servidor", "esperar", &[]) });
+    let id = save(r).unwrap();
+    for (n, install) in [Mark::Done, Mark::Skipped].into_iter().enumerate() {
+        let run = start(&id, remote("develop")).unwrap();
+        let v = until(&run, "en marcha", |v| v.state == State::Ready || v.state.over());
+        assert_eq!((v.state, state(&v, "Instalar")), (State::Ready, install), "vuelta {n}: {v:#?}");
+        assert_eq!(state(&v, "Servidor"), Mark::Ready);
+        stop(&run);
+        finish(&run);
+    }
+    // Al compartirla no viajan.
+    let shared = parse(&export(&id, true, &[]).unwrap().text).unwrap();
+    assert!(shared.steps[1].inputs.is_empty() && !shared.steps[0].inputs.is_empty());
+}
+
+#[test]
+fn un_servicio_que_se_despide_antes_de_tiempo_no_vale() {
+    let dir = place("despedida");
+    let mark = dir.join("resultado.txt");
+    let serve = Step { kind: Kind::Serve, ..step("Servicio", "durar", &[("MS", "1900")]) };
+    let after = step("Depende de él", "anotar", &[("ARCHIVO", &mark.to_string_lossy()), ("TEXTO", "hecho")]);
+    let r = Routine {
+        name: "Despedida".into(),
+        steps: vec![serve.clone(), step("Espera", "durar", &[("MS", "20000")]), after.clone()],
+        ..Routine::default()
+    };
+    let id = save(r.clone()).unwrap();
+    // Otro servicio que tarda en estar listo tampoco lo disimula.
+    let ready = Step { kind: Kind::Serve, ready: "127.0.0.1:1".into(), ..step("Otro", "esperar", &[]) };
+    let two =
+        save(Routine { name: "Dos".into(), steps: vec![serve.clone(), ready, after.clone()], ..r.clone() }).unwrap();
+    // Uno prescindible sí puede irse.
+    let free = Step { optional: true, ..serve.clone() };
+    let wait = step("Espera", "durar", &[("MS", "2500")]);
+    let easy = save(Routine { name: "Prescindible".into(), steps: vec![free, wait, after], ..r.clone() }).unwrap();
+    // Y con todo listo, irse es cerrar la ventana.
+    let last = save(Routine { name: "Ventana".into(), steps: vec![serve], ..r }).unwrap();
+    let runs = [&id, &two, &last].map(|id| start(id, Setup::default()).unwrap());
+    for run in &runs[..2] {
+        let v = finish(run);
+        assert_eq!(
+            (v.state, v.steps[1].state, v.steps[3].state),
+            (State::Failed, Mark::Failed, Mark::Pending),
+            "{v:#?}"
+        );
+        assert!(v.problem.unwrap().contains("«Servicio» se cerró sin errores, pero antes"));
+    }
+    assert!(!mark.exists());
+    let v = finish(&runs[2]);
+    assert_eq!((v.state, v.steps[1].state), (State::Done, Mark::Done), "{v:#?}");
+    let v = finish(&start(&easy, Setup::default()).unwrap());
+    assert_eq!((v.state, lines(&mark)), (State::Done, vec!["hecho".to_string()]), "{v:#?}");
+    assert!(v.notes.iter().any(|n| n.contains("prescindible")), "{:?}", v.notes);
+}
+
+#[test]
+fn lo_que_esta_dentro_de_un_proyecto_se_propone_en_una_copia() {
+    let (_, repo) = project("dentro");
+    let put = |f: &str, text: &str| {
+        fs::create_dir_all(repo.join(f).parent().unwrap()).unwrap();
+        fs::write(repo.join(f), text).unwrap();
+    };
+    put(".gitignore", "suelto/\n");
+    put("apps/{web}/package.json", r#"{"scripts":{"dev":"vite"}}"#);
+    put("suelto/package.json", r#"{"scripts":{"dev":"vite"}}"#);
+    put("tareas/{rama}/mirar.py", "import os\nprint('en', os.getcwd(), open('dato.txt').read())\n");
+    put("tareas/{rama}/dato.txt", "confirmado");
+    put("apuntes.pdf", "");
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "Partes"]);
+    put("tareas/{rama}/dato.txt", "a medias");
+
+    let r = suggest(&repo.join("apps/{web}")).unwrap();
+    r.check().unwrap();
+    assert_eq!((&r.repo, &r.folder), (&Some(repo.clone()), &None));
+    assert_eq!((r.name.as_str(), r.steps[0].cmd.join(" ").as_str()), ("{web}", "npm install"));
+    // El campo de la carpeta admite marcadores; los de los archivos, no.
+    assert_eq!(r.steps[0].dir, "apps/{{web}}");
+    assert_eq!(
+        (&r.steps[0].inputs[0], &r.steps[0].outputs[0]),
+        (&"apps/{web}/package.json".into(), &"apps/{web}/node_modules".into())
+    );
+    assert_eq!(r.steps[1].dir, "apps/{{web}}");
+    // También desde un worktree, donde `.git` es un archivo.
+    let tree = repo.with_file_name("otra-carpeta");
+    git(&repo, &["worktree", "add", "-q", "--detach", &tree.to_string_lossy()]);
+    assert_eq!(suggest(&tree.join("apps")).unwrap().repo, Some(tree));
+    // Lo que Git ignora no estaría en la copia, y un documento es el tuyo.
+    let loose = suggest(&repo.join("suelto")).unwrap();
+    assert_eq!((loose.repo, loose.folder), (None, Some(repo.join("suelto"))));
+    let doc = suggest(&repo.join("apuntes.pdf")).unwrap();
+    assert_eq!((doc.repo, doc.steps[0].kind), (None, Kind::Open));
+
+    // El script propuesto se ejecuta desde su carpeta, en la versión elegida y no en lo que tienes a medias.
+    let r = suggest(&repo.join("tareas/{rama}/mirar.py")).unwrap();
+    assert_eq!((&r.repo, r.steps[0].kind, &r.folder), (&Some(repo.clone()), Kind::Run, &None));
+    if steps::locate(if cfg!(windows) { "python" } else { "python3" }, None).is_none() {
+        return; // sin Python en el equipo no se puede comprobar más
+    }
+    let id = save(r).unwrap();
+    let here = Setup { source: Some(Source::Local { name: "develop".into(), dirty: false }), ..Setup::default() };
+    let v = finish(&start(&id, here).unwrap());
+    assert_eq!(v.state, State::Done, "{v:#?} {}", log(&v.id, 2));
+    let said = log(&v.id, 2);
+    assert!(said.contains("confirmado") && !said.contains("a medias"), "{said}");
+    // Fuera de un proyecto, la ruta entera, con sus llaves tal cual.
+    let out = place("fuera-{carpeta}").join("{hoy}.py");
+    fs::write(&out, "print('hola {hoy}')").unwrap();
+    let r = suggest(&out).unwrap();
+    assert_eq!((r.steps[0].kind, &r.repo), (Kind::Run, &None));
+    let v = finish(&start(&save(r).unwrap(), Setup::default()).unwrap());
+    assert!(v.state == State::Done && log(&v.id, 1).contains("hola {hoy}"), "{v:#?}");
 }

@@ -1,6 +1,6 @@
 //! Un primer borrador de rutina a partir de lo que hay en el disco. Solo mira: se revisa antes de guardar.
 
-use super::{Kind, Routine, Step, steps};
+use super::{Kind, Routine, Step, git, steps};
 use crate::{file_name, system};
 use serde_json::Value;
 use std::{
@@ -16,27 +16,34 @@ pub fn suggest(path: &Path) -> Result<Routine, String> {
     if path.is_file() {
         let folder = path.parent().map(PathBuf::from);
         let target = path.to_string_lossy().into_owned();
+        let title = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         // Lo que se interpreta o se ejecuta es un paso que corre; lo demás se abre.
         let program = steps::needs(&target).is_some() || ["exe", "cmd", "bat", ""].contains(&&*system::ext(path));
-        let step = if program {
-            Step { label: format!("Ejecutar {name}"), cmd: vec![target], ..Step::default() }
-        } else {
-            Step { label: format!("Abrir {name}"), kind: Kind::Open, target, ..Step::default() }
-        };
-        let title = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        return Ok(Routine { name: title, folder, steps: vec![step], ..Routine::default() });
+        if !program {
+            let target = steps::literal(&target);
+            let step = Step { label: format!("Abrir {name}"), kind: Kind::Open, target, ..Step::default() };
+            return Ok(Routine { name: title, folder, steps: vec![step], ..Routine::default() });
+        }
+        let mut step = Step { label: format!("Ejecutar {name}"), ..Step::default() };
+        let repo = git::root(path);
+        step.cmd = vec![steps::literal(&match &repo {
+            // Con la ruta completa se ejecutaría el original, aunque se eligiera otra versión.
+            Some(root) => {
+                step.dir = steps::literal(&below(root, path.parent().unwrap_or(root)));
+                format!("./{name}")
+            }
+            None => target,
+        })];
+        let folder = folder.filter(|_| repo.is_none());
+        return Ok(Routine { name: title, repo, folder, steps: vec![step], ..Routine::default() });
     }
     if !path.is_dir() {
         return Err(format!("No encuentro {}.", path.display()));
     }
-    let git = path.join(".git").exists();
-    let mut r = Routine {
-        name,
-        repo: git.then(|| path.into()),
-        folder: (!git).then(|| path.into()),
-        steps: Vec::new(),
-        ..Routine::default()
-    };
+    let repo = git::root(path);
+    let sub = repo.as_ref().map(|root| below(root, path)).unwrap_or_default();
+    let folder = repo.is_none().then(|| path.into());
+    let mut r = Routine { name, repo, folder, ..Routine::default() };
     // El proyecto y, si dentro hay varios, como `frontend` y `backend`, cada uno de ellos.
     let mut parts: Vec<String> = fs::read_dir(path)
         .into_iter()
@@ -54,6 +61,13 @@ pub fn suggest(path: &Path) -> Result<Routine, String> {
             rust(&mut r, path, &part);
         }
     }
+    // Se miró desde la carpeta elegida, y en la copia todo cuelga de la raíz del proyecto.
+    for s in &mut r.steps {
+        s.dir = steps::literal(&within(&sub, &s.dir));
+        for p in s.inputs.iter_mut().chain(&mut s.outputs) {
+            *p = within(&sub, p);
+        }
+    }
     let web = r.ports.keys().next().cloned();
     if let Some(port) = web {
         let target = format!("http://localhost:{{puerto.{port}}}/");
@@ -67,7 +81,14 @@ fn words(text: &str) -> Vec<String> {
 }
 
 fn within(part: &str, name: &str) -> String {
-    if part.is_empty() { name.into() } else { format!("{part}/{name}") }
+    let both = if part.is_empty() || name.is_empty() { "" } else { "/" };
+    format!("{part}{both}{name}")
+}
+
+/// El camino desde la raíz del proyecto, con `/` en todos los sistemas.
+fn below(root: &Path, path: &Path) -> String {
+    let parts = path.strip_prefix(root).unwrap_or(Path::new("")).components();
+    parts.map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
 }
 
 fn of(what: &str, part: &str) -> String {

@@ -114,11 +114,13 @@ Espera a que termine. Si acaba con un código distinto de 0, falla y la rutina s
 
 El programa puede ser un nombre que esté en el PATH, una ruta completa o una ruta dentro del proyecto, como `.venv/Scripts/python.exe`. Un archivo `.py`, `.js`, `.mjs`, `.cjs`, `.ps1` o `.sh` se abre con su intérprete, sin que lo indiques.
 
-`inputs` y `outputs` sirven para no instalar dependencias cada vez. Son rutas dentro del proyecto, sin `..`, y `inputs` necesita `outputs`:
+`inputs` y `outputs` sirven para no instalar dependencias cada vez. Solo cuentan en los pasos `run` de `steps`: en los demás no hacen nada. Son rutas dentro del proyecto, sin `..`, y `inputs` necesita `outputs`:
 
 ```json
 { "label": "Instalar", "cmd": ["npm", "ci"], "inputs": ["package-lock.json"], "outputs": ["node_modules"] }
 ```
+
+El paso se repite si cambia uno de esos archivos, la orden o el valor de algo que use: una opción, `{rama}`, `{commit}`, un puerto o su variable `MAESTRO_…`. Con `{datos}`, `{ejecucion}`, `{ahora}` o `{azar…}` se repite siempre. Si un script que está en un archivo lee esas variables, Maestro no lo ve: pásalas en `env` para que cuenten.
 
 ### `serve`: dejar un programa funcionando
 
@@ -132,6 +134,7 @@ Para servidores y aplicaciones con ventana. Tiene los campos de `run`, salvo `in
 - Sin `ready`, se da por abierto si sigue vivo tras un segundo.
 - La rutina queda **en marcha** hasta que la detienes o se cierran todos sus programas.
 - Si uno se cierra con error, la rutina se detiene y dice cuál fue. Con `optional`, sigue con los demás.
+- Mientras quedan pasos por hacer, cerrarse sin errores también es un fallo: los siguientes contaban con él. Con todo listo, es que cerraste su ventana. Para algo que abre otra cosa y termina, usa `run` u `open`.
 
 Maestro cierra al terminar todo lo que abrió, con sus descendientes. No añadas pasos para matar procesos. Un programa que deja algo por su cuenta, como Docker con sus contenedores, sí necesita un [paso final](#pasos-finales) que lo recoja.
 
@@ -197,7 +200,7 @@ Con `script`, el primer texto de `cmd` dice con qué se interpreta: `python`, `p
 }
 ```
 
-Dentro de un script **no se rellenan marcadores**. Los mismos valores llegan como variables de entorno, en mayúsculas y con guion bajo en lugar de punto: `MAESTRO_CARPETA`, `MAESTRO_DATOS`, `MAESTRO_PUERTO_WEB` o `MAESTRO_DEMO`. Los secretos y `{azar…}` no llegan solos. Si el script los necesita, pásalos tú: `"env": { "CLAVE": "{mi_secreto}" }`.
+Dentro de un script **no se rellenan marcadores**. Los mismos valores llegan como variables de entorno, en mayúsculas y con guion bajo en lugar de punto: `MAESTRO_CARPETA`, `MAESTRO_DATOS`, `MAESTRO_PUERTO_WEB` o `MAESTRO_DEMO`. Los secretos y `{azar…}` no llegan solos, y en los registros se tapan. Si el script los necesita, pásalos tú: `"env": { "CLAVE": "{mi_secreto}" }`.
 
 `node` lo ejecuta como módulo (`import`, no `require`). Elige `python` o `node` si quieres que funcione en Windows, macOS y Linux.
 
@@ -211,7 +214,7 @@ Dentro de un script **no se rellenan marcadores**. Los mismos valores llegan com
 
 Sube `limit` si algo va lento de verdad: instalar en un equipo modesto o un servidor que compila antes de contestar.
 
-`retries` repite el paso si falla, con un respiro de dos segundos. En un `serve`, solo cuando no llega a arrancar: se cierra antes de estar listo o, sin `ready`, se cierra con error durante el primer minuto. Úsalo si repetirlo no estropea nada, como una descarga. No lo pongas en un paso que envía o borra algo.
+`retries` repite el paso si falla, con un respiro de dos segundos. En un `serve`, solo cuando no llega a arrancar: se cierra antes de estar listo o, sin `ready`, falla durante el primer minuto. Úsalo si repetirlo no estropea nada, como una descarga. No lo pongas en un paso que envía o borra algo.
 
 ## Huecos: lo que cambia en cada equipo
 

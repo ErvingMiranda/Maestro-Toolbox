@@ -134,9 +134,17 @@ sequenceDiagram
 
 **Lo que tarda no es lo que falla.** Cada paso tiene su tiempo, y repetir es decisión de quien escribe la rutina: Maestro no sabe si hacer algo dos veces es inofensivo. Un servicio sin dirección que consultar se da por abierto enseguida, así que durante su primer minuto un cierre con error cuenta como que no llegó a arrancar.
 
+**Un servicio solo puede despedirse cuando todo está listo.** Que un programa acabe con código 0 no dice por qué. Con la rutina en marcha, es alguien cerrando su ventana. Mientras quedan pasos, a esos pasos les falta algo con lo que contaban, así que es un fallo.
+
 **Las versiones se preparan en un almacén propio.** Usar `git switch` o `git worktree add` en el repositorio de la persona cambiaría su carpeta, chocaría con las ramas abiertas en otro sitio y dejaría restos en su `.git`. Maestro tiene un clon sin carpeta por proyecto y saca de él copias en el commit exacto. En el mismo disco comparte los objetos con enlaces duros y apenas ocupa. Lo que no está confirmado se lee con un índice temporal, sin tocar el de la persona. Quien usa el almacén toma antes un bloqueo de archivo que el sistema suelta si Maestro se corta; con él en la mano se pueden quitar sin riesgo los bloqueos que Git dejó a medias.
 
-**Un paso se salta por su contenido.** Instalar dependencias es lo más lento. De cada paso con archivos de entrada se guarda un resumen de esos archivos y de la orden; si coincide, no se repite. Se conservan dos copias por rutina, lo justo para comparar dos versiones sin instalar en cada cambio.
+**Un paso se salta por su contenido.** Instalar dependencias es lo más lento. De cada paso de ejecutar con archivos de entrada se guarda un resumen de esos archivos, de la orden y de lo que vale cada dato que usa, incluida la versión; si coincide, no se repite. Un servicio no se salta nunca: tiene que estar en marcha. Se conservan dos copias por rutina, lo justo para comparar dos versiones sin instalar en cada cambio.
+
+**Una copia es de una ejecución hasta que no le queda nada por recoger.** Los pasos finales pueden depender de los archivos de esa versión. Qué copias están apartadas se deduce de lo pendiente que hay anotado en el disco, no de una marca aparte que podría quedarse vieja tras un corte.
+
+**Lo temporal tiene dueño.** Copiar escribe antes en un nombre que crea en ese momento y que no tenía nadie. Si falla, solo se borra ese. Unos restos con otro número son de otra copia o de un corte, y no se tocan.
+
+**Lo que eliges vale desde el clic.** La ventana guarda en segundo plano y en fila, una por rutina, y ejecutar se pone en esa misma fila. Así una respuesta lenta no deshace un cambio posterior.
 
 **Detener es cerrar el árbol entero.** En Windows, cada programa entra en un Job Object que el sistema cierra con Maestro, aunque se corte. En macOS y Linux es un grupo de procesos, que se cierra al salir pero no si el sistema mata a Maestro de golpe. Así no hace falta buscar procesos por su nombre, que es como se cierran los ajenos.
 
@@ -153,7 +161,7 @@ Lo que viene de fuera se trata como hostil hasta comprobarlo:
 - **Moodle.** Solo HTTPS y sin seguir redirecciones. Toda escritura sigue el orden plan, confirmación, comprobación. Un plan caduca a los diez minutos o si la tarea cambió, y dos procesos no pueden escribir a la vez.
 - **Rutinas y código de fuera.** Un Pull Request de otro repositorio, o un commit que no está en ninguna rama conocida, se descarga pero no se ejecuta hasta que la persona lo autoriza para ese commit. Mientras no sea suyo, los controles personales se apagan, los secretos no se entregan y su copia de trabajo no se comparte con las versiones propias. Al leer un repositorio, Git va sin hooks, sin monitor de archivos y sin pedir contraseñas.
 - **Una rutina importada.** Es un programa escrito por otra persona, así que importar solo lee: se muestran sus pasos completos, no se conserva ningún permiso ni la identidad que traiga, y al reemplazar una se olvidan sus contraseñas para que la nueva no las herede.
-- **Secretos de una rutina.** Van al almacén de credenciales, llegan al programa como variable de entorno y se tapan en los registros.
+- **Secretos de una rutina.** Van al almacén de credenciales, llegan al programa como variable de entorno y se tapan, midan lo que midan, en los registros, los avisos y el historial.
 - **LaTeX.** Un `.tex` es código. Se compila una copia, solo cuando la persona lo pide, sin escape a la shell y con un minuto como límite.
 
 El resumen de riesgos está en [SECURITY.md](../SECURITY.md).

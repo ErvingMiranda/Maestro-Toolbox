@@ -311,14 +311,16 @@ impl Step {
             let c = r.controls.iter().find(|c| c.id == w.control);
             need(c.is_some(), &format!("depende de «{}», que no es una opción de esta rutina.", w.control))?;
         }
-        for p in self.inputs.iter().chain(&self.outputs) {
+        // Solo se salta lo que termina. En otro tipo de paso son restos.
+        let cached = self.kind == Kind::Run;
+        for p in self.inputs.iter().chain(&self.outputs).filter(|_| cached) {
             let plain = Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(_)));
             need(plain && !p.is_empty(), &format!("«{p}» tiene que ser una ruta dentro del proyecto."))?;
         }
         need(self.retries <= 10, "repetirlo más de 10 veces no lo va a arreglar.")?;
         // Sin saber qué deja, tampoco se sabría si sigue ahí.
         need(
-            self.inputs.is_empty() || !self.outputs.is_empty(),
+            !cached || self.inputs.is_empty() || !self.outputs.is_empty(),
             "para poder saltarlo hace falta decir también qué deja preparado.",
         )?;
         for name in self.env.keys() {
@@ -500,6 +502,9 @@ pub fn memory(id: &str) -> Memory {
 
 /// Cambia lo que se recuerda de una rutina que existe.
 pub fn remember(id: &str, change: impl FnOnce(&mut Memory)) -> Result<Memory, String> {
+    // Se lee, se cambia y se escribe: dos a la vez perderían uno de los cambios.
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     get_file(id)?;
     let mut m = memory(id);
     change(&mut m);

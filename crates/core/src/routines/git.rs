@@ -11,6 +11,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
+    env,
     fs::{self, File, TryLockError},
     io,
     path::{Path, PathBuf},
@@ -195,6 +196,25 @@ fn git(dir: &Path) -> Result<Command, String> {
         c.env_remove(name);
     }
     Ok(c)
+}
+
+/// La raíz del proyecto al que pertenece un archivo o una carpeta, esté lo dentro que esté.
+pub(super) fn root(path: &Path) -> Option<PathBuf> {
+    let from = if path.is_dir() { path } else { path.parent()? };
+    let root = from.ancestors().find(|a| a.join(".git").exists())?;
+    if root != path {
+        // Hay quien guarda sus ajustes en un Git que abarca toda su carpeta personal: lo que hay dentro no es ese proyecto.
+        let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+        if home.is_some_and(|h| h.starts_with(root)) {
+            return None;
+        }
+        // Lo que Git ignora no está en ninguna versión, así que tampoco estaría en la copia.
+        let inside = path.strip_prefix(root).ok()?;
+        if git(root).and_then(|mut c| ask(c.args(["check-ignore", "-q", "--"]).arg(inside), LOCAL, None)).is_ok() {
+            return None;
+        }
+    }
+    Some(root.into())
 }
 
 fn ask(cmd: &mut Command, limit: Duration, stop: Stop) -> Result<String, String> {

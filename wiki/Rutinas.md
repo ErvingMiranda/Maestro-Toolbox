@@ -6,7 +6,7 @@ Una rutina es una lista de pasos que se ejecuta con un botón: preparar un proye
 
 En **Rutinas**, pulsa **Nueva rutina** y elige por dónde empezar:
 
-- **De un proyecto o un script.** Eliges una carpeta y Maestro propone los pasos según lo que encuentre: Node, Python, Rust o un script suelto. Tú los revisas antes de guardar.
+- **De un proyecto o un script.** Eliges una carpeta y Maestro propone los pasos según lo que encuentre: Node, Python, Rust o un script suelto. Tú los revisas antes de guardar. Si lo que eliges está dentro de un proyecto de Git, la rutina trabaja en una copia del proyecto entero y ejecuta ahí esa parte.
 - **Abrir varias cosas a la vez.** Aplicaciones, documentos y enlaces.
 - **Copia de seguridad.** Copia una carpeta a otro sitio con la fecha en el nombre.
 - **Desde cero.** Un formulario en blanco, o [una rutina que ya existe](#importar-una-rutina).
@@ -20,7 +20,7 @@ Hay cuatro tipos de paso:
 | **Copiar un archivo o una carpeta** | El original no se toca y nunca se sobrescribe lo que ya exista |
 | **Abrir algo** | Un enlace, un documento, una carpeta o una aplicación |
 
-En cada paso puedes indicar cuándo se hace, si la rutina sigue aunque falle y cuánto puede tardar. Los pasos de **Al terminar, pase lo que pase** se hacen también si algo falla o la detienes. Si un programa que se quedó funcionando se cierra solo, la rutina se detiene y te dice cuál fue, salvo que marcaras **Seguir aunque falle**.
+En cada paso puedes indicar cuándo se hace, si la rutina sigue aunque falle y cuánto puede tardar. Los pasos de **Al terminar, pase lo que pase** se hacen también si algo falla o la detienes. Si un programa que se quedó funcionando falla, o se cierra cuando todavía quedan pasos, la rutina se detiene y te dice cuál fue, salvo que marcaras **Seguir aunque falle**.
 
 ### Si algo arranca despacio
 
@@ -52,7 +52,7 @@ En los pasos puedes escribir nombres entre llaves y Maestro pone su valor:
 | `{azar.clave}` | Un texto al azar, el mismo durante toda la ejecución |
 | `{demo}` | El valor de tu opción `demo` |
 
-Los scripts reciben lo mismo como variables de entorno: `MAESTRO_CARPETA`, `MAESTRO_DATOS`, `MAESTRO_PUERTO_WEB` o `MAESTRO_DEMO`. Las contraseñas, no: solo llegan a donde escribas `{su_nombre}`.
+Los scripts reciben lo mismo como variables de entorno: `MAESTRO_CARPETA`, `MAESTRO_DATOS`, `MAESTRO_PUERTO_WEB` o `MAESTRO_DEMO`. Las contraseñas, no: solo llegan a donde escribas `{su_nombre}`. En los registros se tapan con •••; si es muy corta, tapará también otras palabras que la contengan.
 
 ## Mientras se ejecuta
 
@@ -84,7 +84,9 @@ Si la rutina usa un repositorio de Git, antes de ejecutar eliges qué versión.
 
 Maestro no cambia de rama en tu proyecto. Prepara la versión en una **copia de trabajo** propia, así que puedes ejecutar una rama que tienes abierta en otro sitio, o dos versiones a la vez para compararlas. Tus ramas, tus cambios sin confirmar y tu stash quedan como estaban.
 
-Guarda las dos últimas copias de cada rutina con sus dependencias, y solo vuelve a instalar si cambian los archivos que indicaste. En **Copias de trabajo** ves cuánto ocupan, las borras o las llevas a otro disco.
+Guarda las dos últimas copias de cada rutina con sus dependencias, y solo vuelve a instalar si cambian los archivos que indicaste o algo que use ese paso. En **Copias de trabajo** ves cuánto ocupan, las borras o las llevas a otro disco.
+
+Si a una ejecución le quedó algo por recoger, su copia se aparta con esa misma versión hasta que lo recojas o lo descartes en **Anteriores**. Mientras tanto, las demás usan otra.
 
 ### Código de otras personas
 
@@ -157,6 +159,7 @@ En **Importar** tienes un ejemplo para guardar y cambiar, la explicación del fo
 - **El botón dice «Adaptar».** Le falta una carpeta o un programa de tu equipo. Púlsalo y elígelos.
 - **«No conozco el campo…»** al importar. Está mal escrito o es de una versión más nueva de Maestro. Mira [[el formato|Formato-de-rutinas]].
 - **Queda algo de Git a medias tras un corte.** No hace falta que hagas nada: Maestro lo repara en sus copias la próxima vez.
+- **Hay un archivo o carpeta que acaba en `.maestro-parcial-1`.** Es una copia que se cortó a mitad, por ejemplo al apagarse el equipo. Puedes borrarlo.
 - **Dos ventanas de Maestro.** Solo una ejecuta rutinas. En la otra puedes verlas.
 - **El servidor pide identificarte.** Haz `git fetch` una vez en tu proyecto, en una terminal, para que Git recuerde tus credenciales.
 - **Los Pull Requests no aparecen.** La lista funciona con proyectos de GitHub. Para ver los de uno privado, instala [GitHub CLI](https://cli.github.com) y ejecuta `gh auth login`.
