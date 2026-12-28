@@ -133,6 +133,14 @@ patterns! {
     CURL = r#"(?i)\bcurl\b(?:[\\`]\r?\n|[^\n])*?\s(?:-u\s*|--user[\s=]+)(?:"[^\s:"/]+:([^"\n]+)|'[^\s:'/]+:([^'\n]+)|[^\s:"'/]+:([^\s"']+))"#;
     // `mysql -pclave` la lleva pegada; `sshpass -p clave`, no hace falta.
     SHORT = r#"(?:\b(?i:mysql|mariadb|7z)[\w-]*\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p|\b(?i:sshpass|docker\s+login|podman\s+login)\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p\s*)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
+    // Lo mismo en una lista: `['mysql', '-pclave']`, `['curl', '-u', 'ana:clave']`.
+    LISTED = concat!(
+        r#"\b(?i:mysql|mariadb|7z)[\w-]*(?:\.exe)?["'][^;|&]{0,300}?["']-p([^\s"',]+)["']"#,
+        r#"|\b(?i:sshpass|(?:docker|podman)["']\s*,\s*["']login)["'][^;|&]{0,300}?["']-p["']\s*,\s*["']([^"'\n]+)["']"#,
+        r#"|\bcurl(?:\.exe)?["'][^;|&]{0,300}?["'](?:-u|--user)["']\s*,\s*["'][^\s:"']+:([^"'\n]+)["']"#
+    );
+    // `sqlcmd -P clave`, `redis-cli -a clave` y `plink -pw clave`.
+    OTHERS = r#"\b(?:(?i:sqlcmd|bcp|unzip)\b[^\n;|&]*?\s-P\s*|(?i:redis-cli)\b[^\n;|&]*?\s-a\s+|(?i:plink|pscp|psftp)\b[^\n;|&]*?\s-pw\s+)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
     SECURE = r#"(?i)\bConvertTo-SecureString\s+(?:-String\s+)?(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"'$(-][^\s"')]*))"#;
     AUTH_PAIR = r#"(?i)\bauth\s*=\s*\(\s*[^,()]+,\s*["']([^"'\n]+)["']"#;
     // Un argumento entero: `--clave=valor` o `CLAVE=valor`.
@@ -346,7 +354,8 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
         let closed = outer.is_some_and(|q| rest.starts_with(q));
         let within = outer.filter(|_| !closed);
         let flag = before.ends_with('-')
-            && !(before[..before.len() - 1].ends_with(char::is_whitespace) && stuck(&format!("-{name}")));
+            && !(before[..before.len() - 1].ends_with(|c: char| c.is_whitespace() || "'\"".contains(c))
+                && stuck(&format!("-{name}")));
         // Un `.env` o un YAML dentro de un script, en un texto que empezó en otra línea.
         let inside = here
             || written.iter().any(|r| r.contains(&m.start()))
@@ -490,7 +499,10 @@ fn link<'a>(all: &'a str, word: &'a str) -> &'a str {
 /// `-pclave`: va pegada, así que eso no es el nombre de una opción como `-password`.
 fn stuck(arg: &str) -> bool {
     const LONG: [&str; 9] = ["ass", "wd", "at", "in", "sk", "g", "rivate", "roxy", "ublic"];
-    arg.strip_prefix("-p").is_some_and(|v| !v.is_empty() && !LONG.iter().any(|l| v.starts_with(l)))
+    // `-pfxPassword` termina diciendo lo que es: es una opción.
+    static ENDS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!("(?i)(?:{SECRET_WORDS}|pass|pwd)$")).expect("regex fija"));
+    arg.strip_prefix("-p").is_some_and(|v| !v.is_empty() && !LONG.iter().any(|l| v.starts_with(l)) && !ENDS.is_match(v))
 }
 
 /// Lo que un script de consola escribe tal cual: `<<EOF … EOF`.
@@ -739,6 +751,8 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
         group(&CURL, Some("contraseña"));
         group(&AUTH_PAIR, Some("contraseña"));
         group(&SHORT, Some("contraseña"));
+        group(&LISTED, Some("contraseña"));
+        group(&OTHERS, Some("contraseña"));
         group(&SECURE, Some("contraseña"));
     }
     for at in paths(text, spot) {
@@ -980,6 +994,8 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                         earlier.map(|a| last(&word(a)).to_lowercase()).any(|a| names.iter().any(|p| a.starts_with(p)))
                     };
                     let (curl, mysql) = (after(&["curl"]), after(&["mysql", "mariadb", "7z"]));
+                    let upper = after(&["sqlcmd", "bcp", "unzip"]);
+                    let flag = flag && !(upper && before.len() > 2 && before.starts_with("-P"));
                     let port = this.contains(':')
                         && this
                             .strip_prefix("-p")
@@ -995,6 +1011,10 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                         _ if curl && (this.starts_with("--user=") || this.starts_with("-u")) => CURL_USER,
                         _ if glued && !port && (mysql || short) => GLUED,
                         "p" if flag && short => "password",
+                        _ if upper && this.len() > 2 && this.starts_with("-P") => GLUED,
+                        "P" if flag && upper => "password",
+                        "a" if flag && after(&["redis-cli"]) => "password",
+                        "pw" if after(&["plink", "pscp", "psftp"]) => "password",
                         n if flag || variable => n,
                         _ => "",
                     };
@@ -1234,7 +1254,14 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
             };
             let n = *index.entry(key).or_insert_with(|| {
                 // Un nombre sale de lo que hay alrededor. Pase lo que pase, nunca puede llevar una contraseña ya quitada.
-                let leaks = |w: &str| if w.chars().count() < 3 { name == *w } else { name.contains(w) };
+                let leaks = |w: &str| {
+                    if w.chars().count() < 3 {
+                        name == *w
+                    } else {
+                        // También si es solo un trozo, con la letra de su opción pegada o sin ella.
+                        name.contains(w) || w.contains(name.trim_start_matches(['p', 'P']))
+                    }
+                };
                 let name = if kind == Gap::Secret && (leaks(was) || private.iter().any(|(_, w)| leaks(w))) {
                     "contraseña".to_string()
                 } else {
@@ -2295,6 +2322,12 @@ fn la_contrasena_de_un_argumento_corto_tambien_sale() {
         r#"["sshpass","-p","zeta9","ssh"]"#,
         r#"["docker","login","-u","ana","-p","zeta9"]"#,
         r#"["7z","a","-pzeta9","x.7z"]"#,
+        r#"["x","-pfxPassword","zeta9","y"]"#,
+        r#"["x","-personal-access-token","zeta9","y"]"#,
+        r#"["sqlcmd","-S","h","-P","zeta9"]"#,
+        r#"["unzip","-Pzeta9","x.zip"]"#,
+        r#"["redis-cli","-a","zeta9","ping"]"#,
+        r#"["plink","-pw","zeta9","h"]"#,
         r#"["docker","exec","bd","mysql","-uroot","-pzeta9"]"#,
         r#"["cmd","/c","curl","-u","ana:zeta9","x"]"#,
         r#"["prog","Server=h;User=sa;Password=ab|c zeta9;"]"#,
@@ -2327,7 +2360,7 @@ fn la_contrasena_de_un_argumento_corto_tambien_sale() {
         }
     }
     // Una contraseña que se llama como una contraseña.
-    for value in ["MiClave2024", "CLAVE2024", "password1", "ptoken-9"] {
+    for value in ["MiClave2024", "CLAVE2024", "password1", "ptoken-9", "zeta9"] {
         for step in [
             r#""cmd":["mysqldump","-uroot","-pVALOR","sigue"]"#,
             r#""cmd":["sshpass","-pVALOR","sigue"]"#,
@@ -2340,6 +2373,7 @@ fn la_contrasena_de_un_argumento_corto_tambien_sale() {
             r#""cmd":["bash"],"script":"tool --password VALOR sigue""#,
             r#""cmd":["python"],"script":"os.system('mysqldump -uroot -pVALOR sigue')""#,
             r#""cmd":["powershell"],"script":"Conectar -Password:VALOR sigue""#,
+            r#""cmd":["python"],"script":"run(['mysqldump', '-uroot', '-pVALOR', 'sigue'])""#,
         ] {
             let label = if step.contains("label") { "" } else { r#""label":"a","# };
             let r = format!(r#"{{"name":"x","steps":[{{{label}{}}}]}}"#, step.replace("VALOR", value));
@@ -2425,6 +2459,10 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         (sh, "setx DB_PASSWORD demo", "setx DB_PASSWORD █"),
         (sh, "T=\"${API_TOKEN:-${OTRA:-demo}}\"", "T=\"${API_TOKEN:-${OTRA:-█}}\""),
         (sh, "x \"Server=h;User=sa;Password=ab&de mo;Db=1\"", "x \"Server=h;User=sa;Password=█;Db=1\""),
+        (sh, "Firmar -pfxPassword zeta9", "Firmar -pfxPassword █"),
+        (py, "run(['curl', '-u', 'ana:zeta9', 'h'])", "run(['curl', '-u', 'ana:█', 'h'])"),
+        (py, "run(['docker', 'login', '-p', 'zeta9'])", "run(['docker', 'login', '-p', '█'])"),
+        (js, "spawn('mysqldump', ['-uroot', '-pzeta9', 'bd'])", "spawn('mysqldump', ['-uroot', '-p█', 'bd'])"),
         (arg, "jdbc:sqlserver://h;user=sa;password=ab&demo;", "jdbc:sqlserver://h;user=sa;password=█;"),
         (arg, "Server=h;User=a;Password=ab(demo;", "Server=h;User=a;Password=█;"),
         (other, "$p = ConvertTo-SecureString \"demo\" -AsPlainText", "$p = ConvertTo-SecureString \"█\" -AsPlainText"),
@@ -2504,6 +2542,7 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         (py, "user, clave = os.getenv('U'), cfg['clave']\nfor x in ('user', 'password', 'email'): pass"),
         (sh, "ssh h \"TOKEN=$T docker run -e A=b img\"\nssh h <<EOF\nexport TOKEN=$T && run\nEOF"),
         (sh, "mysql -h db -P3306 bd"),
+        (py, "run(['mkdir', '-p', 'carpeta']); run(['curl', '-u', usuario])"),
         (sh, "ssh h \"X=1; TOKEN=$T docker run -e A=b img\""),
         (arg, "A=1; DB_PASSWORD=$P run && otro"),
         (js, "exec(`TOKEN=${t} run --a=b`)"),

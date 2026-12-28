@@ -428,8 +428,8 @@ test('una plantilla con avisos no dice que no encontró nada tuyo', () => {
       .run('(taken, notes) => packed({ taken, notes, text: "" }, false, () => {})')(taken, notes)
       .map(texts)
       .join(' ');
-  assert.match(said([], []), /No encontré/);
-  assert.doesNotMatch(said([], ['Todavía dice «ana»']), /No encontré/);
+  assert.match(said([], []), /No reconocí/);
+  assert.doesNotMatch(said([], ['Todavía dice «ana»']), /No reconocí/);
   const kept = {
     kind: 'texto',
     was: 'Ana',

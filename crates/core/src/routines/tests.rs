@@ -162,7 +162,9 @@ fn until(run: &str, what: &str, ok: impl Fn(&RunView) -> bool) -> RunView {
 }
 
 fn finish(run: &str) -> RunView {
-    until(run, "terminar", |v| v.state.over() && !active().iter().any(|a| a.id == run))
+    until(run, "terminar", |v| v.state.over() && !active().iter().any(|a| a.id == run));
+    // La vista de antes pudo tomarse mientras aún se cerraba.
+    view(run).unwrap()
 }
 
 fn lines(p: &Path) -> Vec<String> {

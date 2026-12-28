@@ -140,7 +140,7 @@ function packed({ taken, notes, text }, backup, setKeep) {
       el(
         'p',
         'muted',
-        backup ? 'No encontré contraseñas escritas en ella.' : 'No encontré carpetas ni datos tuyos en ella.',
+        backup ? 'No reconocí contraseñas escritas en ella.' : 'No reconocí carpetas ni datos tuyos en ella.',
       ),
     );
   out.push(...notes.map(n => el('p', 'notice', n)));
@@ -157,7 +157,7 @@ function packed({ taken, notes, text }, backup, setKeep) {
       el(
         'p',
         'muted',
-        'Maestro busca carpetas, correos y contraseñas. Lo que escribiste con tus palabras, repásalo tú.',
+        'Maestro busca carpetas, correos y contraseñas, pero no puede reconocerlo todo. Antes de compartirla, repasa sus órdenes, sus scripts y lo que escribiste con tus palabras.',
       ),
     );
   const file = el('details');
