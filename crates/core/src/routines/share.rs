@@ -132,12 +132,14 @@ patterns! {
     ONLY_BEARER = r#"(?i)["'`]Bearer\s+([^"'`]+)["'`]"#;
     CURL = r#"(?i)\bcurl\b(?:[\\`]\r?\n|[^\n])*?\s(?:-u\s*|--user[\s=]+)(?:"[^\s:"/]+:([^"\n]+)|'[^\s:'/]+:([^'\n]+)|[^\s:"'/]+:([^\s"']+))"#;
     // `mysql -pclave` la lleva pegada; `sshpass -p clave`, no hace falta.
-    SHORT = r#"(?:\b(?i:mysql|mariadb|7z)[\w-]*\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p|\b(?i:sshpass|docker\s+login|podman\s+login)\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p\s*)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
+    SHORT = r#"(?:\b(?i:mysql|mariadb|7z)[\w-]*\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p|\bsshpass\s+-p\s*|\b(?i:docker|podman)\s+login\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p\s*)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
     // Lo mismo en una lista: `['mysql', '-pclave']`, `['curl', '-u', 'ana:clave']`.
+    // Sin salir de esa lista, y con `-p` justo detrás de `sshpass`: el de `ssh` es el puerto.
     LISTED = concat!(
-        r#"\b(?i:mysql|mariadb|7z)[\w-]*(?:\.exe)?["'][^;|&]{0,300}?["']-p([^\s"',]+)["']"#,
-        r#"|\b(?i:sshpass|(?:docker|podman)["']\s*,\s*["']login)["'][^;|&]{0,300}?["']-p["']\s*,\s*["']([^"'\n]+)["']"#,
-        r#"|\bcurl(?:\.exe)?["'][^;|&]{0,300}?["'](?:-u|--user)["']\s*,\s*["'][^\s:"']+:([^"'\n]+)["']"#
+        r#"\b(?i:mysql|mariadb|7z)[\w-]*(?:\.exe)?["'](?:\s*,\s*\[)?(?:[^;|&\[\]]|[a-z]\[[^\[\]]*\]){0,200}?["']-p([^\s"',]+)["']"#,
+        r#"|\bsshpass["']\s*,\s*\[?\s*["']-p(?:["']\s*,\s*["'])?([^"'\n]+)["']"#,
+        r#"|\b(?i:docker|podman)["']\s*,\s*\[?\s*["']login["'][^;|&\[\]]{0,200}?["']-p["']\s*,\s*["']([^"'\n]+)["']"#,
+        r#"|\bcurl(?:\.exe)?["'](?:\s*,\s*\[)?(?:[^;|&\[\]]|[a-z]\[[^\[\]]*\]){0,200}?["'](?:-u|--user=|(?:-u|--user)["']\s*,\s*["'])[^\s:"']+:([^"'\n]+)["']"#
     );
     // `sqlcmd -P clave`, `redis-cli -a clave` y `plink -pw clave`.
     OTHERS = r#"\b(?:(?i:sqlcmd|bcp|unzip)\b[^\n;|&]*?\s-P\s*|(?i:redis-cli)\b[^\n;|&]*?\s-a\s+|(?i:plink|pscp|psftp)\b[^\n;|&]*?\s-pw\s+)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
@@ -314,7 +316,13 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
         let mut found = |at: usize, value: &str, from: From| {
             if sensitive(name, value) {
                 let from = if from == From::Shell && whole == Lang::Other { From::Power } else { from };
-                let part = |r: Range<usize>| (name.to_string(), end + at + r.start..end + at + r.end);
+                // En `f('ana', 'MiClave', 'bd')` y en `-hpMiClave x` lo que parece el nombre puede ser la contraseña misma.
+                let next = rest.trim_start_matches(['"', '\'', '`', ' ', '\t']);
+                let named = next.starts_with([':', '=', '!', '|', '?', '-', ')', ']'])
+                    || before.ends_with("--")
+                    || (before.ends_with('-') || SETX.is_match(before)) && EXACT.is_match(name);
+                let shown = if named { name } else { "contraseña" };
+                let part = |r: Range<usize>| (shown.to_string(), end + at + r.start..end + at + r.end);
                 let parts: Vec<_> = typed(value, from).into_iter().map(part).collect();
                 covered.extend(parts.iter().map(|p| p.1.clone()));
                 out.extend(parts);
@@ -354,7 +362,7 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
         let closed = outer.is_some_and(|q| rest.starts_with(q));
         let within = outer.filter(|_| !closed);
         let flag = before.ends_with('-')
-            && !(before[..before.len() - 1].ends_with(|c: char| c.is_whitespace() || "'\"".contains(c))
+            && !(before[..before.len() - 1].ends_with(|c: char| c.is_whitespace() || "'\"`".contains(c))
                 && stuck(&format!("-{name}")));
         // Un `.env` o un YAML dentro de un script, en un texto que empezó en otra línea.
         let inside = here
@@ -495,6 +503,10 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
 fn link<'a>(all: &'a str, word: &'a str) -> &'a str {
     if all.starts_with(['$', '%', '{', '`', '\\']) { word } else { all.split(';').next().unwrap_or(all) }
 }
+
+/// `-Password`, `-token`: el nombre de una opción que no puede ser a la vez la contraseña de nadie.
+static EXACT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("(?i)^(?:{SECRET_WORDS}|pass|pwd|pin)$")).expect("regex fija"));
 
 /// `-pclave`: va pegada, así que eso no es el nombre de una opción como `-password`.
 fn stuck(arg: &str) -> bool {
@@ -1002,7 +1014,8 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                             .is_some_and(|p| !p.contains(|c: char| !c.is_ascii_digit() && c != ':'));
                     let login = ["docker", "podman"].iter().any(|p| program.starts_with(p))
                         && step["cmd"].as_array().is_some_and(|l| l.iter().any(|a| *a == "login"));
-                    let short = program.starts_with("sshpass") || login;
+                    // Más allá, `-p` ya es de `ssh`: el puerto.
+                    let short = program.starts_with("sshpass") && n <= 2 || login;
                     let glued = this.len() > 2 && this.starts_with("-p");
                     let name = match before.trim_start_matches('-') {
                         // Lo que sigue es un programa entero.
@@ -1015,6 +1028,10 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                         "P" if flag && upper => "password",
                         "a" if flag && after(&["redis-cli"]) => "password",
                         "pw" if after(&["plink", "pscp", "psftp"]) => "password",
+                        // `-hpMiClave x`: solo es un nombre si es justo una de esas palabras.
+                        n if flag && !before.starts_with("--") && sensitive(n, &this) && !EXACT.is_match(n) => {
+                            "contraseña"
+                        }
                         n if flag || variable => n,
                         _ => "",
                     };
@@ -2342,6 +2359,7 @@ fn la_contrasena_de_un_argumento_corto_tambien_sale() {
     for cmd in [
         r#"["docker","run","-p","8080:80","img"]"#,
         r#"["gh","auth","login","-p","ssh"]"#,
+        r#"["sshpass","-e","ssh","-p","2222","h"]"#,
         r#"["mysql",":","€:","-p",""]"#,
         r#"["docker","run","--name","mysql","-p3306:3306","img"]"#,
     ] {
@@ -2383,6 +2401,17 @@ fn la_contrasena_de_un_argumento_corto_tambien_sale() {
                 assert!(all.contains("sigue") && !all.contains(&value.to_lowercase()), "{all}");
             }
         }
+    }
+    // Lo que no se reconoce sigue en su sitio, pero no se repite como nombre de otra cosa.
+    for step in [
+        r#""cmd":["python"],"script":"connect('h', 'root', 'mypassword', 'bd')""#,
+        r#""cmd":["node"],"script":"spawn('x', [`-hpmypassword`, `bd`])""#,
+        r#""cmd":["rar","a","-hpmypassword","x.rar"]"#,
+    ] {
+        let r = format!(r#"{{"name":"x","steps":[{{"label":"a",{step}}}]}}"#);
+        let e = pack(parse(&r).unwrap(), None, &[]).unwrap();
+        assert_eq!(e.text.matches("mypassword").count(), 1, "{}", e.text);
+        assert!(!format!("{:?} {:?}", e.taken, e.notes).contains("mypassword"), "{:?} {:?}", e.taken, e.notes);
     }
     // Una orden entera en un argumento avisa igual que un script.
     for shell in [r#""bash","-c""#, r#""cmd","/c""#, r#""ssh","equipo""#] {
@@ -2462,6 +2491,8 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         (sh, "Firmar -pfxPassword zeta9", "Firmar -pfxPassword █"),
         (py, "run(['curl', '-u', 'ana:zeta9', 'h'])", "run(['curl', '-u', 'ana:█', 'h'])"),
         (py, "run(['docker', 'login', '-p', 'zeta9'])", "run(['docker', 'login', '-p', '█'])"),
+        (js, "spawn('docker', ['login', '-p', 'zeta9'])", "spawn('docker', ['login', '-p', '█'])"),
+        (sh, "sshpass -p zeta9 ssh -p 2222 h", "sshpass -p █ ssh -p 2222 h"),
         (js, "spawn('mysqldump', ['-uroot', '-pzeta9', 'bd'])", "spawn('mysqldump', ['-uroot', '-p█', 'bd'])"),
         (arg, "jdbc:sqlserver://h;user=sa;password=ab&demo;", "jdbc:sqlserver://h;user=sa;password=█;"),
         (arg, "Server=h;User=a;Password=ab(demo;", "Server=h;User=a;Password=█;"),
@@ -2542,6 +2573,9 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         (py, "user, clave = os.getenv('U'), cfg['clave']\nfor x in ('user', 'password', 'email'): pass"),
         (sh, "ssh h \"TOKEN=$T docker run -e A=b img\"\nssh h <<EOF\nexport TOKEN=$T && run\nEOF"),
         (sh, "mysql -h db -P3306 bd"),
+        (sh, "sshpass -e ssh -p 2222 h"),
+        (py, "run(['mysqldump', 'bd'])\nrun(['docker', 'run', '-p8080:80', 'web'])"),
+        (py, "run(['sshpass', '-e', 'ssh', '-p', '2222', 'h'])"),
         (py, "run(['mkdir', '-p', 'carpeta']); run(['curl', '-u', usuario])"),
         (sh, "ssh h \"X=1; TOKEN=$T docker run -e A=b img\""),
         (arg, "A=1; DB_PASSWORD=$P run && otro"),
