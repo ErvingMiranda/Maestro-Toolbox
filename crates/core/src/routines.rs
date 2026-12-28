@@ -317,6 +317,10 @@ impl Step {
             let plain = Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(_)));
             need(plain && !p.is_empty(), &format!("«{p}» tiene que ser una ruta dentro del proyecto."))?;
         }
+        need(
+            self.kind != Kind::Serve || steps::says(&self.ready).is_none_or(|t| !t.is_empty()),
+            "falta el texto que escribe cuando está listo, después de «dice:».",
+        )?;
         need(self.retries <= 10, "repetirlo más de 10 veces no lo va a arreglar.")?;
         // Sin saber qué deja, tampoco se sabría si sigue ahí.
         need(
@@ -432,23 +436,29 @@ pub fn text(r: &Routine) -> String {
 pub fn save(mut r: Routine) -> Result<String, String> {
     r.name = r.name.trim().into();
     r.check()?;
-    let new = r.id.is_empty();
-    if new {
+    if r.id.is_empty() {
         let base = slug(&r.name);
         let taken = |id: &str| store::home().join(file(id)).exists();
         r.id = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|i| !taken(i)).unwrap();
     } else {
-        get_file(&r.id)?;
-        let kept = r.secret_ids();
-        for gone in secrets(&r.id).iter().filter(|c| !kept.contains(c)) {
-            vault::set(&r.id, gone, None)?;
-        }
+        let path = get_file(&r.id)?;
+        let (old, kept) = (fs::read_to_string(path).unwrap_or_default(), r.secret_ids());
+        let mut gone = secrets(&r.id);
+        gone.retain(|c| !kept.contains(c));
+        // Primero se guarda: si no se puede, sus contraseñas siguen donde estaban.
+        store::write(&file(&r.id), &text(&r))?;
+        take_secrets(&r.id, &gone).inspect_err(|_| {
+            let _ = store::write(&file(&r.id), &old);
+        })?;
+        return Ok(r.id);
     }
+    // Si alguien borró a mano otra que se llamaba así, tampoco hereda sus contraseñas.
+    for c in r.secret_ids().iter().filter(|c| vault::get(&r.id, c).is_some()) {
+        vault::set(&r.id, c, None)?;
+    }
+    // Ni sus permisos.
+    let _ = fs::remove_file(store::home().join(memory_file(&r.id)));
     store::write(&file(&r.id), &text(&r))?;
-    if new {
-        // Si alguien borró a mano otra que se llamaba así, no hereda sus permisos.
-        let _ = fs::remove_file(store::home().join(memory_file(&r.id)));
-    }
     Ok(r.id)
 }
 
@@ -564,6 +574,25 @@ pub fn secrets(id: &str) -> Vec<String> {
     let mut ids = get(id).map(|r| r.secret_ids()).unwrap_or_default();
     ids.retain(|c| vault::get(id, c).is_some());
     ids
+}
+
+/// Quita del almacén esas contraseñas y las devuelve, por si hay que deshacerlo. O todas, o ninguna.
+fn take_secrets(id: &str, controls: &[String]) -> Result<Vec<(String, String)>, String> {
+    let mut taken = Vec::new();
+    for c in controls {
+        let value = vault::get(id, c);
+        if let Err(e) = vault::set(id, c, None) {
+            return Err(if give_secrets(id, &taken) { e } else { format!("{e} {LOST}") });
+        }
+        taken.extend(value.map(|v| (c.clone(), v)));
+    }
+    Ok(taken)
+}
+const LOST: &str = "Alguna de sus contraseñas se perdió: escríbelas otra vez.";
+
+/// Las pone donde estaban. Intenta todas aunque falle alguna.
+fn give_secrets(id: &str, taken: &[(String, String)]) -> bool {
+    taken.iter().filter(|(c, v)| vault::set(id, c, Some(v)).is_err()).count() == 0
 }
 
 #[cfg(not(test))]

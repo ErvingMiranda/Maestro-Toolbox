@@ -24,6 +24,7 @@ const saved = id => shelf.list.find(s => s.id === id);
 const queues = new Map(); // rutina → lo que todavía se está guardando de ella
 const touched = new Map(); // rutina → cuándo la cambiaste aquí por última vez, contando cambios
 let touches = 0;
+const unsaved = new Map(); // rutina → contraseñas que no se pudieron guardar: opción → { value, at, why }
 let readings = 0; // lecturas pedidas, y cuál es la que se ve
 let reading = 0;
 
@@ -35,6 +36,18 @@ function inLine(id, work) {
     turn.catch(() => {}),
   );
   return turn;
+}
+
+// Guarda una contraseña, o la quita con `null`. Si no se puede, queda apuntada: nada se ejecuta con la de antes sin que lo sepas.
+async function storeSecret(id, control, value) {
+  try {
+    await invoke('routine_secret', { id, control, value });
+    unsaved.get(id)?.delete(control);
+  } catch (e) {
+    if (!unsaved.has(id)) unsaved.set(id, new Map());
+    unsaved.get(id).set(control, { value, at: ++touches, why: e });
+    throw e;
+  }
 }
 
 async function readShelf() {
@@ -132,24 +145,40 @@ function optionField(id, c, value, set) {
   if (c.kind === 'secret') {
     const line = el('div', 'path'),
       drop = button('Quitar', () => keep(null)),
+      waiting = () => unsaved.get(id)?.get(c.id),
       show = has => {
-        i.placeholder = has ? 'Guardado en tu sistema' : 'Sin guardar';
-        drop.hidden = !has;
+        const w = waiting();
+        i.placeholder = w
+          ? w.value === null
+            ? 'No se pudo quitar. Lo intento al ejecutar'
+            : 'No se guardó. Lo intento al ejecutar'
+          : has
+            ? 'Guardado en tu sistema'
+            : 'Sin guardar';
+        drop.hidden = !has && !w;
       };
+    const look = () => invoke('routine_secrets', { id }).then(l => show(l.includes(c.id)));
     const keep = async value => {
       try {
         // En fila: si ejecutas nada más escribirla, primero se guarda.
-        await inLine(id, () => invoke('routine_secret', { id, control: c.id, value }));
-        i.value = '';
+        await inLine(id, () => storeSecret(id, c.id, value));
+        // Pudiste escribir otra mientras tanto.
+        if (value === null || i.value === value) i.value = '';
         show(value);
       } catch (e) {
+        show(true);
         problem(e);
       }
     };
     i.type = 'password';
     show(false);
-    invoke('routine_secrets', { id }).then(l => show(l.includes(c.id)));
-    i.onchange = () => i.value && keep(i.value);
+    look();
+    // Vaciar el campo es arrepentirse: vuelve a valer lo que hay guardado.
+    i.onchange = () => {
+      if (i.value) return keep(i.value);
+      unsaved.get(id)?.delete(c.id);
+      return look();
+    };
     drop.setAttribute('aria-label', `Quitar el secreto guardado: ${c.label}`);
     line.append(i, drop);
     box.append(line);
@@ -211,12 +240,29 @@ async function start(id, setup) {
   if (clock() - (launched[id] ?? 0) < 1.5) return;
   if (saved(id)?.routine && hasGap(saved(id).routine)) return void adaptRoutine(id);
   launched[id] = clock();
+  const pressed = touches;
+  let run;
   try {
     // Detrás de lo que se esté guardando, que si no llegaría después y taparía lo que se ejecutó.
-    const run = await inLine(id, () => invoke('routine_start', { id, setup }));
+    run = await inLine(id, async () => {
+      const ours = saved(id)?.routine?.controls ?? [];
+      for (const [control, { value, at, why }] of [...(unsaved.get(id) ?? [])]) {
+        // La quitaste al editarla.
+        if (!ours.some(c => c.id === control && c.kind === 'secret')) {
+          unsaved.get(id).delete(control);
+          continue;
+        }
+        // Falló después de pulsar: esta ejecución contaba con ella.
+        if (at > pressed)
+          throw `No la ejecuté, porque una contraseña no se pudo guardar. ${why} Vuelve a ejecutarla para intentarlo otra vez, o vacía el campo para usar lo que ya tenías.`;
+        await storeSecret(id, control, value);
+      }
+      return invoke('routine_start', { id, setup });
+    });
     await beat();
     return run;
   } catch (e) {
+    if (!run) launched[id] = 0; // no llegó a empezar, así que puedes repetirlo enseguida
     problem(e);
   }
 }
@@ -513,6 +559,7 @@ async function removeRoutine(id, name) {
   if (!sure) return;
   try {
     await invoke('routine_delete', { id });
+    unsaved.delete(id);
   } catch (e) {
     return problem(e);
   }

@@ -5,14 +5,14 @@
 //! Recibir solo lee: no ejecuta nada, no pregunta a otros equipos y no trae permisos.
 
 use super::{
-    BUILT_IN, ControlKind, Kind, Memory, Routine, Step, active, all, file, get, get_file, history, memory, memory_file,
-    parse, run, save, slug, steps, text, vault,
+    BUILT_IN, ControlKind, Kind, Memory, Routine, Step, active, all, file, get, get_file, give_secrets, history,
+    memory, memory_file, parse, run, save, slug, steps, take_secrets, text,
 };
 use crate::{plain, store};
-use regex::{Captures, Regex};
+use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, env, ops::Range, path::Path, sync::LazyLock};
+use std::{collections::BTreeMap, env, fs, ops::Range, path::Path, sync::LazyLock};
 
 /// Se sube solo si una rutina de hoy dejara de entenderse. Un campo nuevo no lo necesita.
 const FORMAT: u64 = 1;
@@ -69,6 +69,8 @@ enum What {
         name: String,
     },
     Mail,
+    /// El valor de una opción que la persona marcó como suya.
+    Own,
 }
 
 #[derive(Debug)]
@@ -78,6 +80,9 @@ struct Hit {
 }
 
 const SECRET_WORDS: &str = r"password|passwd|passphrase|contrase(?:ñ|n)a|clave|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?key|credential|credencial";
+
+/// Los argumentos que van delante de una variable para otro programa, como `docker run -e CLAVE=valor`.
+const PASSES: [&str; 5] = ["e", "env", "build-arg", "set", "var"];
 
 macro_rules! patterns {
     ($($name:ident = $re:expr;)*) => {
@@ -94,13 +99,18 @@ patterns! {
         r"|\bxox[abprs]-[\w-]{10,}|\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]*|\b\d{8,10}:AA[\w-]{30,}"
     );
     IN_URL = r"://[^/\s:@'{}]*:([^/\s@'{}]+)@";
-    IN_QUERY = r"(?i)[?&](token|key|api_?key|access_token|sig|signature|password|secret|auth)=([^&\s'{}]{4,})";
+    IN_QUERY = r#"(?i)[?&]((?:[\w-]*(?:token|api[_-]?key|access[_-]?key|signature|password|secret|clave))|key|sig|auth|pass|pwd)=([^&\s"'`#]+)"#;
     BEARER = r"(?i)\b(Bearer|Basic)\s+([A-Za-z0-9._~+/-]{12,}=*)";
-    NAMED = format!(r#"(?i)([\w.-]*(?:{SECRET_WORDS})[\w-]*)["']?\s*(?:=|:)\s*["']?([^\s"'&;,{{}}$<>]{{4,}})"#);
+    HEADER = r#"(?i)\bauthorization["']?\s*[:=]\s*["']?(?:(?:Bearer|Basic|Token)\s+)?([^\s"']+)"#;
+    // `--clave=valor`, un argumento entero, y `CLAVE=valor` detrás de un `-e` que se la pasa a otro programa.
+    FLAG = r"(?s)^--?([\w.-]+)=(.+)$";
+    VARIABLE = r"(?s)^(\w+)=(.+)$";
+    NAMED = format!(r#"(?i)([\w.-]*(?:{SECRET_WORDS})[\w-]*)["']?\s*(?:=|:)\s*(?:"([^"]+)"|'([^']+)'|([^\s"'&;,<>]+))"#);
     // En un script, `token = leer()` no es una credencial: tiene que ser un texto entre comillas o una variable de entorno.
-    QUOTED = format!(r#"(?i)([\w.-]*(?:{SECRET_WORDS})[\w-]*)["']?\]?\s*(?:=>?|:|,)\s*["']([^"'\s{{}}$]{{4,}})["']"#);
-    ASSIGNED = format!(r#"(?m)^\s*(?:export\s+|set\s+|-\s+)?([A-Z][A-Z0-9_]*(?:{})[A-Z0-9_]*)\s*[=:]\s*([^\s"'`{{}}$<>,;()]{{4,}})"#, "PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CLAVE|CONTRASENA|CREDENTIAL");
-    SECRET_NAME = format!(r"(?i){SECRET_WORDS}|(?:^|[_-])(?:pass|pwd|pat)$");
+    EQUALS = format!(r#"(?i)([\w.-]*(?:{SECRET_WORDS})[\w-]*)["']?\]?\s*=>?\s*(?:"([^"\n]+)"|'([^'\n]+)')"#);
+    QUOTED = format!(r#"(?i)([\w.-]*(?:{SECRET_WORDS})[\w-]*)["']?\]?\s*(?::|,)\s*["']([^"'\s]*[^\W_][^"'\s]*)["']"#);
+    ASSIGNED = format!(r#"(?m)^\s*(?:export\s+|set\s+|-\s+)?([A-Z][A-Z0-9_]*(?:{})[A-Z0-9_]*)\s*[=:]\s*([^\s"'`{{}}$<>,;()][^\s"'`{{}}<>,;()]*)"#, "PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CLAVE|CONTRASENA|CREDENTIAL");
+    SECRET_NAME = format!(r"(?i){SECRET_WORDS}|(?:^|[_.-])(?:pass|pwd|pat|pin|jwt|psk|auth)(?:$|[_.-])|^(?:pg|db|mysql|redis)(?:pass|pwd)$");
     DRIVE = r"(?:^|[^A-Za-z0-9])([A-Za-z]:(?:\\+|/))";
     NETWORK = r#"(?:^|[\s"'`=(,;])(\\{2,4}[\w.$-]{3,}\\{1,2}[\w$.-]{2,})"#;
     UNIX = r#"(?:^|[\s"'`=:;,(\[]|file://)(/(?:home|Users|root|mnt|media|Volumes|[a-zA-Z]/Users)/)"#;
@@ -108,40 +118,42 @@ patterns! {
     LOCAL_NET = r"\b(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b";
 }
 
-/// Lo que se escribe en ejemplos y pruebas en lugar de una contraseña.
-fn dummy(v: &str) -> bool {
-    const FAKE: [&str; 22] = [
-        "ficticio",
-        "ficticia",
-        "ejemplo",
-        "prueba",
-        "demo",
-        "local",
-        "example",
-        "test",
-        "testing",
-        "fake",
-        "dummy",
-        "changeme",
-        "change_me",
-        "placeholder",
-        "postgres",
-        "password",
-        "secret",
-        "true",
-        "false",
-        "null",
-        "none",
-        "undefined",
-    ];
-    let low = v.trim().to_lowercase();
-    let first = low.chars().next();
-    low.is_empty()
-        || FAKE.contains(&&*low)
-        || low.starts_with(['$', '%', '<'])
-        || low.contains('{')
-        || low.chars().all(|c| Some(c) == first)
-        || (low.len() < 6 && low.bytes().all(|b| b.is_ascii_digit()))
+/// En una orden o un script, lo que toma su valor de otro sitio o no es ninguno.
+fn reference(v: &str) -> bool {
+    static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\\?(?:\$(?:env:)?\w+|\$\{\{?\w+(?::?\?[^}]*|:?-)?\}?\}|%\w+%|\$\(.*)$").expect("regex fija")
+    });
+    let v = v.trim();
+    v.is_empty() || ["true", "false", "null", "none", "undefined"].contains(&&*v.to_lowercase()) || VARIABLE.is_match(v)
+}
+
+/// ¿Ese nombre es el de una contraseña? `TOKEN_FILE=/run/token` dice dónde está, no cuál es.
+fn sensitive(name: &str, value: &str) -> bool {
+    static WHERE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)[_-](?:file|path|dir|url|uri)$").expect("regex fija"));
+    SECRET_NAME.is_match(name)
+        && !name.to_lowercase().ends_with("stdin")
+        && !(WHERE.is_match(name) && value.contains(['/', '\\']))
+}
+
+/// Lo escrito a mano en el valor de una contraseña. Lo que viene de una opción se queda: `Bearer {clave}` no dice nada.
+/// Aquí no se mira cómo es el valor: corto, con barras o de ejemplo, quien le puso ese nombre dijo que era secreto.
+fn typed(value: &str, spot: Spot) -> Vec<Range<usize>> {
+    static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{|\}\}|\{[^{}]*\}").expect("regex fija"));
+    let marks: &Regex = if spot == Spot::Marks { &MARK } else { &GAP };
+    let marks: Vec<_> = marks.find_iter(value).filter(|m| !["{{", "}}"].contains(&m.as_str())).collect();
+    let starts = [0].into_iter().chain(marks.iter().map(|m| m.end()));
+    let ends = marks.iter().map(|m| m.start()).chain([value.len()]);
+    starts
+        .zip(ends)
+        .filter_map(|(from, to)| {
+            let part = value[from..to].trim();
+            let word = part.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+            let link = !marks.is_empty() && ["", "bearer", "basic", "token"].contains(&&*word);
+            let at = from + value[from..to].find(part)?;
+            (!part.is_empty() && !link).then(|| at..at + part.len())
+        })
+        .collect()
 }
 
 /// Todo lo que hay en un texto, en orden y sin solaparse. `name` es cómo se llama ese valor: su variable o su argumento.
@@ -156,34 +168,58 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
         let kind = Gap::ALL.iter().find(|(_, w)| *w == &c[1]).map_or(Gap::Text, |(g, _)| *g);
         add(c.get(0).unwrap().range(), What::Gap(kind, c[2].trim().into()));
     }
+    // Primero lo que se llama como una contraseña, entero: un trozo reconocido por su forma no debe dejar el resto.
+    let mut field = |name: &str, value: Range<usize>| {
+        for part in typed(&text[value.clone()], spot) {
+            let at = value.start + part.start..value.start + part.end;
+            let sure = KNOWN.is_match(&text[at.clone()]);
+            add(at, What::Secret { sure, name: name.into() });
+        }
+    };
+    if sensitive(name, text) {
+        field(name, 0..text.len());
+    } else if spot == Spot::Marks
+        && let Some(c) = FLAG.captures(text).or_else(|| VARIABLE.captures(text).filter(|_| PASSES.contains(&name)))
+        && sensitive(&c[1], &c[2])
+    {
+        // Es el argumento entero, así que tampoco hay una consola que le dé otro sentido a `$` o a un espacio.
+        field(&c[1], c.get(2).unwrap().range());
+    }
     let secret = |sure, name: &str| What::Secret { sure, name: name.into() };
     for m in KNOWN.find_iter(text) {
         add(m.range(), secret(true, if name.is_empty() { "token" } else { name }));
     }
-    let mut group = |re: &Regex, what: &dyn Fn(&Captures) -> String| {
+    // Con `what`, lo que hay antes ya dice que es una credencial. Sin él se mira su nombre.
+    let mut group = |re: &Regex, what: Option<&str>| {
         for c in re.captures_iter(text) {
-            let m = c.get(c.len() - 1).unwrap();
-            if !dummy(m.as_str()) {
-                add(m.range(), secret(false, &what(&c)));
+            let Some(m) = c.iter().skip(1).flatten().last() else { continue };
+            let start = c.get(0).unwrap().start();
+            // En `http://token:80` eso es un equipo y su puerto.
+            let host = what.is_none() && (text[..start].ends_with("//") || text[..start].ends_with('@'));
+            let value = m.as_str().strip_suffix("}}").unwrap_or(m.as_str());
+            if host || reference(value) || (what.is_none() && !sensitive(&c[1], value)) {
+                continue;
+            }
+            for part in typed(value, spot) {
+                add(
+                    m.start() + part.start..m.start() + part.end,
+                    secret(false, what.filter(|w| !w.is_empty()).unwrap_or(c[1].trim_start_matches('-'))),
+                );
             }
         }
     };
-    group(&IN_URL, &|_| "contraseña".into());
-    group(&IN_QUERY, &|c| c[1].into());
-    group(&BEARER, &|_| "token".into());
+    group(&IN_URL, Some("contraseña"));
+    group(&IN_QUERY, Some(""));
+    group(&BEARER, Some("token"));
+    group(&HEADER, Some("token"));
     match spot {
-        Spot::Marks | Spot::Value | Spot::Disk => group(&NAMED, &|c| c[1].into()),
+        Spot::Marks | Spot::Value | Spot::Disk => group(&NAMED, None),
         Spot::Script => {
-            group(&QUOTED, &|c| c[1].into());
-            group(&ASSIGNED, &|c| c[1].into());
+            group(&EQUALS, None);
+            group(&QUOTED, None);
+            group(&ASSIGNED, None);
         }
         Spot::Prose => {}
-    }
-    // Un valor entero que por su nombre es una contraseña. Una ruta o una dirección dicen dónde está, no cuál es.
-    let whole = text.trim();
-    if !name.is_empty() && SECRET_NAME.is_match(name) && !dummy(whole) && !whole.contains(['/', '\\']) {
-        let from = text.find(whole).unwrap_or(0);
-        add(from..from + whole.len(), secret(false, name));
     }
     for at in paths(text, spot) {
         add(at, What::Path);
@@ -313,6 +349,10 @@ struct Place {
     name: String,
     /// La carpeta o el archivo que se elige en una opción, con su identificador.
     choice: Option<(String, Gap)>,
+    /// La opción de texto que lo tiene de valor.
+    typed_in: Option<String>,
+    /// La opción dice que esto es de quien la usa, y cómo se llama.
+    own: Option<String>,
     folder: bool,
     /// Lo crea el propio paso: es normal que aún no exista.
     made: bool,
@@ -344,6 +384,16 @@ fn each(v: &mut Value, path: &mut Vec<String>, visit: &mut dyn FnMut(&[String], 
     }
 }
 
+/// Una opción donde se escribe. Las demás guardan un sí, una de su lista o una ruta: por su nombre no son un secreto.
+fn is_text(control: &Value) -> bool {
+    !["switch", "choice", "file", "folder"].contains(&control["kind"].as_str().unwrap_or_default())
+}
+
+/// De los dos nombres de una opción, el que diga que es una contraseña.
+fn called<'a>(id: &'a str, label: &'a str) -> &'a str {
+    if SECRET_NAME.is_match(id) { id } else { label }
+}
+
 fn place(doc: &Value, path: &[String]) -> Option<Place> {
     let keys: Vec<&str> = path.iter().map(|p| p.as_str()).collect();
     let word = |v: &Value| v.as_str().unwrap_or_default().to_string();
@@ -352,6 +402,8 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
         said: said.into(),
         name: name.into(),
         choice: None,
+        typed_in: None,
+        own: None,
         folder: false,
         made: false,
     };
@@ -376,8 +428,12 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                 _ if choice.is_some() => Spot::Disk,
                 _ => Spot::Value,
             };
-            let name = if *rest == ["default"] { if SECRET_NAME.is_match(&id) { &id } else { &label } } else { "" };
-            Place { choice, ..new(spot, &format!("Opción «{label}»"), name) }
+            let initial = *rest == ["default"];
+            let text = initial && is_text(c);
+            let own = (initial && c["personal"] == true && (text || choice.is_some())).then(|| label.clone());
+            let name = if text { called(&id, &label) } else { "" };
+            let typed_in = text.then(|| id.clone());
+            Place { choice, typed_in, own, ..new(spot, &format!("Opción «{label}»"), name) }
         }
         [group @ ("steps" | "finally"), i, field, ref rest @ ..] => {
             let i = i.parse::<usize>().ok()?;
@@ -403,7 +459,14 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
         ["memory", .., "values", id] => {
             let control = doc["controls"].as_array().and_then(|l| l.iter().find(|c| c["id"] == *id));
             let disk = control.is_some_and(|c| c["kind"] == "file" || c["kind"] == "folder");
-            new(if disk { Spot::Disk } else { Spot::Value }, "Tus configuraciones guardadas", id)
+            let label = control.map(|c| word(&c["label"])).unwrap_or_default();
+            let text = control.is_none_or(is_text);
+            let name = if text { called(id, &label) } else { "" };
+            let spot = if disk { Spot::Disk } else { Spot::Value };
+            Place {
+                typed_in: control.filter(|_| text).map(|_| id.to_string()),
+                ..new(spot, "Tus configuraciones guardadas", name)
+            }
         }
         ["memory", ..] => new(Spot::Prose, "Tus configuraciones guardadas", ""),
         _ => new(Spot::Value, "Otro dato", ""),
@@ -547,6 +610,8 @@ pub struct Taken {
     /// Cómo lo verá quien la reciba.
     pub name: String,
     pub places: Vec<String>,
+    /// Una contraseña dentro de un script no se puede pedir: quien la reciba tendrá que editarlo.
+    pub by_hand: bool,
     /// Puede dejarse si no era lo que parecía.
     pub can_keep: bool,
     pub kept: bool,
@@ -572,19 +637,30 @@ pub fn export(id: &str, backup: bool, keep: &[usize]) -> Result<Export, String> 
 fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, String> {
     let backup = memory.is_some();
     let secret: Vec<String> = r.secret_ids();
+    let ids: Vec<String> = r.controls.iter().map(|c| c.id.clone()).collect();
     let r = lean(r);
     let memory = memory.map(|mut m| {
         m.trusted.clear();
         for v in m.presets.iter_mut().map(|p| &mut p.setup.values).chain([&mut m.last.values]) {
-            v.retain(|k, _| !secret.contains(k));
+            v.retain(|k, _| ids.contains(k) && !secret.contains(k));
         }
         m
     });
     let mut doc = document(&r, memory.as_ref());
     let mut taken: Vec<Taken> = Vec::new();
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
+    // Lo que había de verdad en lo que no se enseña, para ver si se repite en otro sitio. Y las opciones de texto que
+    // resultaron ser una contraseña.
+    let (mut private, mut hidden) = (Vec::<(usize, String)>::new(), Vec::<String>::new());
+    let mut stays: Vec<String> = Vec::new();
     walk(&mut doc, &mut |at, text| {
-        let hits = scan(text, at.spot, &at.name);
+        let mut hits = scan(text, at.spot, &at.name);
+        let of = |f: fn(&What) -> bool| hits.iter().any(|h| f(&h.what));
+        let known =
+            of(|w| matches!(w, What::Gap(..) | What::Secret { .. })) || (at.choice.is_some() && !hits.is_empty());
+        if at.own.is_some() && !backup && !known {
+            hits = vec![Hit { at: 0..text.len(), what: What::Own }];
+        }
         let mut cleared = false;
         let new = rewrite(text, &hits, |h, was| {
             let (key, kind, name, can_keep) = match &h.what {
@@ -601,7 +677,12 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
                     (norm(was), kind, if own { format!("{word} personal") } else { name }, true)
                 }
                 What::Mail => (was.to_lowercase(), Gap::Text, "correo".into(), true),
-                What::Secret { sure, name } => (was.into(), Gap::Secret, name.clone(), !sure),
+                What::Own => {
+                    let kind = at.choice.as_ref().map_or(Gap::Text, |c| c.1);
+                    (format!("de {}", at.said), kind, at.own.clone().unwrap_or_default(), true)
+                }
+                // Con su propia clave: el mismo texto puede ser también una ruta.
+                What::Secret { sure, name } => (format!("secreto {was}"), Gap::Secret, name.clone(), !sure),
             };
             let n = *index.entry(key).or_insert_with(|| {
                 let mut name: String = name.chars().filter(|c| !"{}\n\r".contains(*c)).take(60).collect();
@@ -622,19 +703,30 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
                     was,
                     name,
                     places: Vec::new(),
+                    by_hand: false,
                     can_keep,
                     kept: can_keep && keep.contains(&taken.len()),
                 });
                 taken.len() - 1
             });
             let t = &mut taken[n];
+            t.by_hand |= t.kind == Gap::Secret && at.spot == Spot::Script;
             if !t.places.contains(&at.said) {
                 t.places.push(at.said.clone());
             }
             if t.kept {
+                stays.extend(at.own.clone());
                 return None;
             }
-            cleared |= at.choice.is_some();
+            if matches!(h.what, What::Secret { .. } | What::Own) && !private.iter().any(|(i, w)| *i == n && w == was) {
+                private.push((n, was.into()));
+            }
+            // Un hueco en una opción de texto solo se podría rellenar escribiéndolo en el archivo.
+            if let (What::Secret { .. }, Some(id)) = (&h.what, &at.typed_in) {
+                hidden.push(id.clone());
+                cleared = true;
+            }
+            cleared |= at.choice.is_some() || h.what == What::Own;
             Some(t.kind.write(&t.name))
         });
         // Una opción sin valor ya se pide al ejecutar: no hace falta un hueco.
@@ -652,9 +744,44 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
             }
             None
         });
+        for name in &stays {
+            notes.push(format!("«{name}» está marcada como dato tuyo y su valor se queda en el archivo."));
+        }
+        for c in r.controls.iter().filter(|c| c.personal && c.kind == ControlKind::Choice) {
+            notes.push(format!(
+                "«{}» está marcada como dato tuyo, y lo que se puede elegir en ella se queda en el archivo. Repásalo.",
+                c.label
+            ));
+        }
         notes.dedup();
     }
-    let (r, memory) = read(doc)?;
+    for c in r.controls.iter().filter(|c| c.kind == ControlKind::Choice) {
+        if SECRET_NAME.is_match(&c.id) || SECRET_NAME.is_match(&c.label) {
+            notes.push(format!("«{}» se llama como una contraseña, y lo que se puede elegir en ella se queda en el archivo. Si lo es, cámbiala a contraseña.", c.label));
+        }
+    }
+    for (i, was) in private.iter().filter(|(_, was)| was.chars().count() > 3) {
+        let mut places: Vec<String> = Vec::new();
+        walk(&mut doc, &mut |at, text| {
+            if text.contains(was) && !places.contains(&at.said) {
+                places.push(at.said.clone());
+            }
+            None
+        });
+        if !places.is_empty() {
+            let (name, places) = (&taken[*i].name, places.join("; "));
+            notes.push(format!("Quité «{name}», pero lo mismo sigue escrito en otro sitio: {places}. Repásalo."));
+        }
+    }
+    let (mut r, mut memory) = read(doc)?;
+    for c in r.controls.iter_mut().filter(|c| hidden.contains(&c.id)) {
+        (c.kind, c.default) = (ControlKind::Secret, String::new());
+    }
+    if let Some(m) = &mut memory {
+        for v in m.presets.iter_mut().map(|p| &mut p.setup.values).chain([&mut m.last.values]) {
+            v.retain(|k, _| !hidden.contains(k));
+        }
+    }
     let r = vaulted(r)?;
     r.check()?;
     let mut head = Map::new();
@@ -680,7 +807,13 @@ fn lean(mut r: Routine) -> Routine {
         if c.kind != ControlKind::Choice {
             c.options.clear();
         }
-        if c.kind == ControlKind::Secret {
+        let fits = match c.kind {
+            ControlKind::Secret => false,
+            ControlKind::Switch => ["true", "false"].contains(&&*c.default),
+            ControlKind::Choice => c.options.iter().any(|o| o.value == c.default),
+            _ => true,
+        };
+        if !fits {
             c.default.clear();
         }
     }
@@ -870,6 +1003,7 @@ fn needs(r: &Routine, memory: Option<&Memory>) -> Vec<Need> {
         let kind = match c.kind {
             ControlKind::File => Gap::File,
             ControlKind::Folder => Gap::Folder,
+            ControlKind::Text if c.personal => Gap::Text,
             _ => continue,
         };
         add(format!("@{}", c.id), kind, c.label.clone(), "", false, &format!("Opción «{}»", c.label));
@@ -989,10 +1123,16 @@ pub fn receive(
     r.id.clear();
     let memory = memory.map(|m| Memory { trusted: Vec::new(), ..m });
     r.check()?;
-    let (id, kept) = match replace {
+    let as_text = |m: &Memory| serde_json::to_string_pretty(m).map_err(|e| e.to_string());
+    match replace {
         None => {
             r.name = free(&r.name, &all().into_iter().filter_map(|s| s.routine).collect::<Vec<_>>());
-            (save(r)?, memory.unwrap_or_default())
+            let id = save(r)?;
+            store::write(&memory_file(&id), &as_text(&memory.unwrap_or_default())?).inspect_err(|_| {
+                // A medias no: al volver a intentarlo habría dos.
+                let _ = fs::remove_file(store::home().join(file(&id)));
+            })?;
+            Ok(id)
         }
         Some(id) => {
             let path = get_file(id)?;
@@ -1005,21 +1145,73 @@ pub fn receive(
             if history().iter().any(|v| v.routine == id && v.can_clean) {
                 return Err("La que quieres reemplazar dejó algo por recoger. Ábrela, recógelo o descártalo, y vuelve a intentarlo.".into());
             }
-            // Sus contraseñas eran para lo que hacía la anterior.
-            for c in super::secrets(id) {
-                vault::set(id, &c, None)?;
-            }
-            let old = Memory { trusted: Vec::new(), ..super::memory(id) };
-            trash::delete(&path)
-                .map_err(|e| format!("No pude enviar la anterior a la Papelera y la dejé como estaba. Si usa contraseñas, escríbelas otra vez: {e}"))?;
             r.name = r.name.trim().into();
-            store::write(&file(id), &text(&r))?;
-            (id.to_string(), memory.unwrap_or(old))
+            let new = as_text(&memory.unwrap_or(Memory { trusted: Vec::new(), ..super::memory(id) }))?;
+            swap(id, &path, &r, &new)?;
+            Ok(id.into())
+        }
+    }
+}
+
+/// Pone `r` en el lugar de otra y manda la anterior a la Papelera. O cambia todo, o la de antes se queda como estaba,
+/// con su memoria y sus contraseñas. En ningún momento la nueva convive con los permisos o las contraseñas de la otra.
+fn swap(id: &str, path: &Path, r: &Routine, new: &str) -> Result<(), String> {
+    let (name, remembered) = (file(id), memory_file(id));
+    let aside = |what: &str| format!("{name}.{what}");
+    let clear = || {
+        for what in ["nueva", "previa"] {
+            let _ = fs::remove_file(store::home().join(aside(what)));
         }
     };
-    let text = serde_json::to_string_pretty(&kept).map_err(|e| e.to_string())?;
-    store::write(&memory_file(&id), &text)?;
-    Ok(id)
+    // Las dos quedan ya en el disco: después basta con cambiarles el nombre, que no falla por falta de sitio.
+    let old = fs::read_to_string(path).map_err(|e| format!("No pude leer la que quieres reemplazar: {e}"))?;
+    store::write(&aside("previa"), &old)
+        .and_then(|()| store::write(&aside("nueva"), &text(r)))
+        .inspect_err(|_| clear())?;
+    let memory = store::read(&remembered);
+    // También las que quedaran con el nombre de una opción de la nueva.
+    let mut ids: Vec<String> = get(id).map(|r| r.secret_ids()).unwrap_or_default();
+    ids.extend(r.secret_ids());
+    ids.sort();
+    ids.dedup();
+    if let Err(e) = trash::delete(path) {
+        clear();
+        return Err(format!("No pude enviar la anterior a la Papelera, así que no cambié nada: {e}"));
+    }
+    let put = |what: &str| fs::rename(store::home().join(aside(what)), path).map_err(|e| e.to_string());
+    let mut taken = Vec::new();
+    let done = store::write(&remembered, new).and_then(|()| take_secrets(id, &ids)).and_then(|secrets| {
+        taken = secrets;
+        put("nueva")
+    });
+    let Err(e) = done else {
+        clear();
+        return Ok(());
+    };
+    let mut lost: Vec<&str> = Vec::new();
+    if put("previa").is_err() {
+        lost.push("la rutina, que está en la Papelera");
+    }
+    let back = if store::read(&remembered) == memory {
+        Ok(())
+    } else if memory.is_empty() {
+        let _ = fs::remove_file(store::home().join(&remembered));
+        Ok(())
+    } else {
+        store::write(&remembered, &memory)
+    };
+    if back.is_err() {
+        lost.push("lo que recordaba de ella");
+    }
+    if !give_secrets(id, &taken) {
+        lost.push("alguna de sus contraseñas, que tendrás que escribir otra vez");
+    }
+    // La previa solo sigue ahí si no pudo volver a su sitio: esa no se borra.
+    let _ = fs::remove_file(store::home().join(aside("nueva")));
+    Err(match lost[..] {
+        [] => format!("No pude reemplazarla y dejé la anterior como estaba. {e}"),
+        _ => format!("No pude reemplazarla. {e} Tampoco pude devolver {}.", lost.join(", ni ")),
+    })
 }
 
 // --- Ayuda para escribirlas ---
@@ -1126,6 +1318,7 @@ fn una_plantilla_no_cuenta_nada_tuyo_y_vuelve_a_servir() {
         "s3cr3ta99",
         "p4ssW0rd",
         "k3Yf9",
+        "ficticio",
         "abcd1234efgh",
         "ghp_",
         "Mis datos\\",
@@ -1134,7 +1327,6 @@ fn una_plantilla_no_cuenta_nada_tuyo_y_vuelve_a_servir() {
         assert!(!e.text.contains(leak), "se escapa «{leak}»:\n{}", e.text);
     }
     for stays in [
-        "ficticio",
         "{modo}",
         "Program Files",
         "token = leer()",
@@ -1375,4 +1567,120 @@ fn la_referencia_y_el_esquema_dicen_lo_mismo_que_el_programa() {
         assert_eq!(a.problem, None, "{b}");
     }
     assert!(for_ai().contains("## Pasos") && !for_ai().contains("[["));
+}
+
+#[test]
+fn lo_que_se_llama_como_una_contrasena_sale_sea_como_sea() {
+    let r = parse(
+        r#"{"name":"Datos inventados","controls":[
+            {"id":"usuario","label":"Usuario","kind":"text","default":"ana"},
+            {"id":"c1","label":"Contraseña vieja","kind":"text","default":"7741"},
+            {"id":"antes","label":"Antes era un texto","default":"resto-7743"},
+            {"id":"usar_token","label":"Usar token","kind":"switch","default":"true"},
+            {"id":"clave","label":"Clave","kind":"secret"}],
+        "steps":[{"label":"Prueba","cmd":["programa","--password","9x","--token=a/b c$d","-e","DB_PASS=q w","--pin=0000",
+            "login --clave='u v' --secret=\"$OTRA\" --api-key=zz",
+            "https://ana:demo@example.com/?api_key=r","Authorization: Basic YTpi","{clave}"],
+        "env":{"DB_PASSWORD":"8153","API_TOKEN":"a/bC17q","PGPASSWORD":"test","JWT":"C:\\x\\y","MIXTA_CLAVE":"{usuario}-m3",
+            "AUTH_TOKEN":"Bearer {clave}","SOLA_CLAVE":"{clave}","TOKEN_FILE":"/run/token","CON_LLAVES_CLAVE":"h{{i"}}]}"#,
+    )
+    .unwrap();
+    let mut m = Memory::default();
+    m.last.values = BTreeMap::from([
+        ("c1".into(), "7742".into()),
+        ("usuario".into(), "ana".into()),
+        ("quitada".into(), "7744".into()),
+    ]);
+    for memory in [None, Some(m)] {
+        let backup = memory.is_some();
+        let e = pack(r.clone(), memory, &[]).unwrap();
+        for gone in [
+            "8153",
+            "a/bC17q",
+            "\"test\"",
+            "x\\\\y",
+            "-m3",
+            "h{{i",
+            "\"9x\"",
+            "a/b",
+            "c$d",
+            "q w",
+            "0000",
+            "u v",
+            "=zz",
+            ":demo@",
+            "api_key=r",
+            "YTpi",
+            "7741",
+            "7742",
+            "7743",
+            "7744",
+        ] {
+            assert!(!e.text.contains(gone), "respaldo {backup}: se escapa «{gone}»:\n{}", e.text);
+            assert!(!e.taken.iter().any(|t| t.was.contains(gone)), "{:#?}", e.taken);
+        }
+        for stays in [
+            r#""AUTH_TOKEN": "Bearer {clave}""#,
+            r#""SOLA_CLAVE": "{clave}""#,
+            r#""MIXTA_CLAVE": "{usuario}{"#,
+            "$OTRA",
+            "/run/token",
+            r#""default": "true""#,
+            "\"ana\"",
+        ] {
+            assert!(e.text.contains(stays), "respaldo {backup}: falta «{stays}»:\n{}", e.text);
+        }
+        // Al volver, cada una se pide como contraseña y no queda ningún hueco que obligue a escribirla en el archivo.
+        let a = arrive(&e.text).unwrap();
+        assert!(a.problem.is_none() && gap(&a.routine).is_none(), "{:?}", a.problem);
+        let secret = |id: &str| a.routine.controls.iter().any(|c| c.id == id && c.kind == ControlKind::Secret);
+        assert!(secret("db_password") && secret("api_token") && secret("c1"), "{:#?}", a.routine.controls);
+        assert_eq!(a.routine.steps[0].env["DB_PASSWORD"], "{db_password}");
+    }
+}
+
+#[test]
+fn en_un_script_tampoco_vale_que_sea_corta_o_de_ejemplo() {
+    let script = "clave = '81'\ntoken = \"una frase larga\"\nexport DB_PASSWORD=demo\nexport API_TOKEN=$OTRO\npedir(\"https://example.com/?key=k4&sig=s5&page=p6\")\nMI_TOKEN: \"${OTRO:-}\"\nB_TOKEN: \"${OTRO:-zeta}\"\n\
+                  conectar({'password': 'x9'})\nsecret = None\ntoken = leer()\nprint('clave:', 'hola')\n";
+    let step = json!({"label": "a", "cmd": ["python"], "script": script});
+    let r = parse(&json!({"name": "x", "steps": [step]}).to_string()).unwrap();
+    let e = pack(r, None, &[]).unwrap();
+    assert!(e.taken.iter().all(|t| t.by_hand), "{:#?}", e.taken);
+    for gone in ["'81'", "una frase", "=demo", "x9", "zeta", "k4", "s5"] {
+        assert!(!e.text.contains(gone), "se escapa «{gone}»:\n{}", e.text);
+    }
+    for stays in ["page=p6\\\")", "API_TOKEN=$OTRO", "${OTRO:-}", "secret = None", "token = leer()"] {
+        assert!(e.text.contains(stays), "falta «{stays}»:\n{}", e.text);
+    }
+}
+
+#[test]
+fn lo_personal_se_vuelve_a_pedir_en_una_plantilla() {
+    let r = parse(
+        r#"{"name":"Personal","controls":[
+            {"id":"cliente","label":"Cliente","kind":"text","default":"UsuarioInventado42","personal":true},
+            {"id":"archivo","label":"Archivo","kind":"file","default":"mios/x.db","personal":true},
+            {"id":"modo","label":"Modo","kind":"text","default":"rápido"}],
+        "steps":[{"label":"Paso","cmd":["programa","{cliente}"]}]}"#,
+    )
+    .unwrap();
+    let e = pack(r.clone(), None, &[]).unwrap();
+    assert!(!e.text.contains("UsuarioInventado42") && !e.text.contains("mios/x.db"), "{}", e.text);
+    assert!(e.text.contains("rápido") && e.taken.len() == 2 && e.notes.is_empty(), "{e:#?}");
+    let a = arrive(&e.text).unwrap();
+    let n = a.needs.iter().find(|n| n.key == "@cliente").expect("se pide al importar");
+    assert_eq!((n.kind, n.required), (Gap::Text, false));
+    let (back, _) = settle(a.routine, None, &BTreeMap::from([("@cliente".into(), "Otra".into())])).unwrap();
+    assert_eq!(back.controls[0].default, "Otra");
+
+    // Dejarlo se puede, pero avisando. Y si se repite en otro sitio, también se dice.
+    let e = pack(r.clone(), None, &[0]).unwrap();
+    assert!(e.text.contains("UsuarioInventado42") && e.notes.iter().any(|n| n.contains("Cliente")), "{e:#?}");
+    let twice = Routine { about: "Para UsuarioInventado42".into(), ..r.clone() };
+    let e = pack(twice, None, &[]).unwrap();
+    assert!(e.notes.iter().any(|n| n.contains("sigue escrito") && n.contains("La descripción")), "{:?}", e.notes);
+    // Un respaldo es para uno mismo.
+    let e = pack(r, Some(Memory::default()), &[]).unwrap();
+    assert!(e.text.contains("UsuarioInventado42") && e.taken.is_empty(), "{e:#?}");
 }

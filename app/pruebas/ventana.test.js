@@ -119,7 +119,7 @@ function shelf(disk) {
     steps: [{ kind: 'open', label: 'Abrir' }],
     finally: [],
   };
-  routine.controls = ['demo', 'otro'].map(control);
+  routine.controls = [...['demo', 'otro'].map(control), { ...control('clave'), kind: 'secret' }];
   const memory = { favorite: false, stars: [], presets: [], trusted: [], last: structuredClone(disk.last) };
   return { list: [{ id: 'web', routine, error: null, memory }], history: [] };
 }
@@ -267,4 +267,93 @@ test('un Pull Request de la lista se encuentra por número, #número o enlace', 
 
 test('una ruta con llaves se escribe tal cual en un campo con marcadores', () => {
   assert.equal(page({}).run("literal('C:/{hoy}/x')"), 'C:/{{hoy}}/x');
+});
+
+test('si una contraseña no se pudo guardar o quitar, no se ejecuta con la de antes', async () => {
+  for (const value of ['nueva', null]) {
+    const p = await open();
+    p.run(
+      "field = optionField('web', { kind: 'secret', id: 'clave', label: 'Clave' }, '', () => {}); field.children[1].children",
+    );
+    const [input, drop] = p.run('field.children[1].children');
+    // Ya había una guardada.
+    p.of('routine_secrets')[0].ok(['clave']);
+    await settle();
+    const change = () => {
+      if (value === null) return drop.onclick();
+      input.value = value;
+      input.onchange();
+    };
+    const fail = async () => {
+      const call = p.of('routine_secret').at(-1);
+      call.done = true;
+      call.fail('El almacén no contesta');
+      await settle();
+    };
+    change();
+    p.run("$('ru-go').onclick()");
+    await settle();
+    await fail();
+    // La ejecución que contaba con ella no sale, y se explica.
+    assert.equal(p.of('routine_start').length, 0);
+    assert.match(texts(p.ids.get('answer')), /No la ejecuté.*contraseña.*El almacén no contesta/);
+    assert.match(input.placeholder, value ? /No se guardó/ : /No se pudo quitar/);
+    assert.equal(drop.hidden, false);
+    if (value) assert.equal(input.value, value);
+
+    // Volver a pulsar lo intenta otra vez. Mientras siga fallando, tampoco.
+    p.run("$('ru-go').onclick()");
+    await settle();
+    await fail();
+    assert.deepEqual([p.of('routine_secret').length, p.of('routine_start').length], [2, 0]);
+    p.run("$('ru-go').onclick()");
+    await settle();
+    assert.deepEqual(await p.all(), ['routine_secret', 'routine_start']);
+    assert.deepEqual(
+      p.of('routine_secret').map(c => c.args.value),
+      [value, value, value],
+    );
+  }
+});
+
+test('arrepentirse de una contraseña que no se guardó deja usar la anterior', async () => {
+  const p = await open();
+  p.run("field = optionField('web', { kind: 'secret', id: 'clave', label: 'Clave' }, '', () => {})");
+  const [input] = p.run('field.children[1].children');
+  input.value = 'nueva';
+  input.onchange();
+  await settle();
+  const call = p.of('routine_secret')[0];
+  call.done = true;
+  call.fail('no');
+  await settle();
+  input.value = '';
+  input.onchange();
+  p.run("$('ru-go').onclick()");
+  await settle();
+  assert.deepEqual(await p.all(), ['routine_start']);
+  // Y otra escrita después reemplaza a la que falló.
+  input.value = 'buena';
+  input.onchange();
+  await settle();
+  assert.equal(p.of('routine_secret').at(-1).args.value, 'buena');
+});
+
+test('una plantilla con avisos no dice que no encontró nada tuyo', () => {
+  const said = (taken, notes) =>
+    page({})
+      .run('(taken, notes) => packed({ taken, notes, text: "" }, false, () => {})')(taken, notes)
+      .map(texts)
+      .join(' ');
+  assert.match(said([], []), /No encontré/);
+  assert.doesNotMatch(said([], ['Todavía dice «ana»']), /No encontré/);
+  const kept = {
+    kind: 'texto',
+    was: 'Ana',
+    name: 'Cliente',
+    places: ['Opción'],
+    can_keep: false,
+    kept: true,
+  };
+  assert.match(said([kept], []), /Se queda en el archivo/);
 });

@@ -67,7 +67,7 @@ Cada elemento de `controls` es algo que se elige junto al botón de ejecutar.
 | `kind` | texto | Uno de los de abajo. Si falta, `switch` |
 | `default` | texto | Con qué empieza. **Siempre entre comillas**: `"true"`, no `true` |
 | `options` | lista | Lo que ofrece una `choice`: `{ "value": "es", "label": "Español" }` |
-| `personal` | sí o no | Da acceso a datos de quien la ejecuta. Con código de otras personas se apaga sola |
+| `personal` | sí o no | Da acceso a datos de quien la ejecuta. Con código de otras personas se apaga sola, y al compartir se quita el `default` de un texto, un archivo o una carpeta |
 
 | `kind` | Qué muestra | Qué vale |
 | --- | --- | --- |
@@ -128,9 +128,10 @@ Para servidores y aplicaciones con ventana. Tiene los campos de `run`, salvo `in
 
 | Campo | Tipo | Qué es |
 | --- | --- | --- |
-| `ready` | texto | Qué responde cuando está listo: una dirección web o `equipo:puerto` |
+| `ready` | texto | Cómo se sabe que está listo: una dirección web, `equipo:puerto` o `dice:` y un texto que escribe |
 
 - Con `ready`, la rutina espera a que conteste. Una dirección web vale con cualquier respuesta por debajo de 500, y `localhost:5432`, con que acepte la conexión. Si ya había algo respondiendo ahí, el paso falla sin tocarlo.
+- Con `dice:Servidor listo`, espera a que escriba una línea con ese texto. Sirve para lo que no tiene una dirección fija. Mayúsculas y tildes cuentan. En Python, usa `print("…", flush=True)`: si no, el texto puede quedarse guardado y no llegar.
 - Sin `ready`, se da por abierto si sigue vivo tras un segundo.
 - La rutina queda **en marcha** hasta que la detienes o se cierran todos sus programas.
 - Si uno se cierra con error, la rutina se detiene y dice cuál fue. Con `optional`, sigue con los demás.
@@ -210,11 +211,12 @@ Dentro de un script **no se rellenan marcadores**. Los mismos valores llegan com
 | --- | --- | --- |
 | `run` | 1800, media hora | Se cierra el programa y el paso falla |
 | `serve` con `ready` | 300, cinco minutos para estar listo. Después no hay límite | Igual |
+| `serve` sin `ready` | 300. No se cierra: es hasta cuándo fallar cuenta como no haber arrancado | Sigue funcionando |
 | En `finally` | 60 | Igual, y podrás repetirlo |
 
 Sube `limit` si algo va lento de verdad: instalar en un equipo modesto o un servidor que compila antes de contestar.
 
-`retries` repite el paso si falla, con un respiro de dos segundos. En un `serve`, solo cuando no llega a arrancar: se cierra antes de estar listo o, sin `ready`, falla durante el primer minuto. Úsalo si repetirlo no estropea nada, como una descarga. No lo pongas en un paso que envía o borra algo.
+`retries` repite el paso si falla, con un respiro de dos segundos. Es el total del paso: con `"retries": 1` arranca como mucho dos veces. En un `serve`, solo cuando no llega a arrancar: se cierra antes de estar listo o, sin `ready`, falla antes de que pase su `limit`. Si el programa se rinde solo a los 90 segundos, su `limit` tiene que ser mayor. Con `ready`, lo que falle después de estar listo no se repite. Úsalo si repetirlo no estropea nada, como una descarga. No lo pongas en un paso que envía o borra algo.
 
 ## Huecos: lo que cambia en cada equipo
 

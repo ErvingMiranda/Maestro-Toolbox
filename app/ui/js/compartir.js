@@ -103,7 +103,11 @@ function packed({ taken, notes, text }, backup, setKeep) {
   taken.forEach((t, i) => {
     const line = el('div', 'one'),
       words = el('div'),
-      left = t.kind === 'secret' ? 'pasará a pedirse como contraseña' : `se pedirá «${t.name}»`;
+      left = t.by_hand
+        ? 'habrá que completarla a mano al editar ese script'
+        : t.kind === 'secret'
+          ? 'pasará a pedirse como contraseña'
+          : `se pedirá «${t.name}»`;
     words.append(
       el('b', '', t.kind === 'secret' ? `${GAP.secret}: ${t.name}` : t.was),
       el('small', '', `${t.places.join('. ')}. ${t.kept ? 'Se queda en el archivo' : `Se quita y ${left}`}.`),
@@ -124,11 +128,14 @@ function packed({ taken, notes, text }, backup, setKeep) {
         '',
         backup
           ? 'No se guardan las contraseñas'
-          : `Se ${taken.length === 1 ? 'quita' : 'quitan'} del archivo`,
+          : taken.every(t => t.kept)
+            ? 'Se queda en el archivo'
+            : `Se ${taken.length === 1 ? 'quita' : 'quitan'} del archivo`,
       ),
       list,
     );
-  else
+  // Con algún aviso, decir que no hay nada sería mentira.
+  else if (!notes.length)
     out.push(
       el(
         'p',
@@ -418,6 +425,7 @@ $('rv-save').onclick = async () => {
     let { id } = rv;
     if (id) await invoke('routine_adapted', { id, answers: rv.answers });
     else id = await invoke('routine_receive', { reviewed: reviewed(rv), replace: rv.replace });
+    unsaved.delete(rv.replace); // era para lo que hacía la anterior
     versions.delete(id);
     await readShelf();
     reviewing = null;

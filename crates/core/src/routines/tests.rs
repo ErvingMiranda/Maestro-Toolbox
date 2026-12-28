@@ -14,11 +14,16 @@ use std::{
 pub(super) mod vault {
     use std::{collections::BTreeMap, sync::Mutex};
     static ALL: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+    /// Las que el almacén se niega a borrar.
+    pub static STUCK: Mutex<Vec<String>> = Mutex::new(Vec::new());
     pub fn get(id: &str, control: &str) -> Option<String> {
         ALL.lock().unwrap().get(&format!("{id}/{control}")).cloned()
     }
     pub fn set(id: &str, control: &str, value: Option<&str>) -> Result<(), String> {
         let key = format!("{id}/{control}");
+        if value.is_none() && STUCK.lock().unwrap().contains(&key) {
+            return Err("El almacén no contesta.".into());
+        }
         match value {
             Some(v) => ALL.lock().unwrap().insert(key, v.into()),
             None => ALL.lock().unwrap().remove(&key),
@@ -44,6 +49,21 @@ fn ayudante() {
             std::process::exit(3);
         }
         "esperar" => thread::sleep(Duration::from_secs(60)),
+        // Cada vez que arranca lo anota, y sigue el guion: `duerme 500|di listo|falla`, uno por arranque.
+        "guion" => {
+            let times = lines(Path::new(&var("ARCHIVO"))).len();
+            writeln!(fs::File::options().create(true).append(true).open(var("ARCHIVO")).unwrap(), "x").unwrap();
+            let script = var("GUION");
+            let turn = script.split(';').nth(times).or(script.split(';').next_back()).unwrap().to_string();
+            for act in turn.split('|') {
+                match act.split_once(' ').unwrap_or((act, "")) {
+                    ("duerme", ms) => thread::sleep(Duration::from_millis(ms.parse().unwrap())),
+                    ("di", what) => println!("{what}"),
+                    ("falla", _) => std::process::exit(1),
+                    _ => {}
+                }
+            }
+        }
         // Los segundos que se le digan, y termina sin errores.
         "durar" => thread::sleep(Duration::from_millis(var("MS").parse().unwrap())),
         "caer" => {
@@ -1165,4 +1185,196 @@ fn lo_que_esta_dentro_de_un_proyecto_se_propone_en_una_copia() {
     assert_eq!((r.steps[0].kind, &r.repo), (Kind::Run, &None));
     let v = finish(&start(&save(r).unwrap(), Setup::default()).unwrap());
     assert!(v.state == State::Done && log(&v.id, 1).contains("hola {hoy}"), "{v:#?}");
+}
+
+/// Un servicio que sigue ese guion, cómo acabó o quedó, y las veces que arrancó.
+fn scripted(name: &str, script: &str, more: Step) -> (String, PathBuf) {
+    let file = place(name).join("arranques");
+    let env = [("ARCHIVO", &*file.to_string_lossy()), ("GUION", script)];
+    let base = step("Servicio", "guion", &env);
+    let s = Step { kind: Kind::Serve, cmd: base.cmd, env: base.env, label: base.label, ..more };
+    let id = save(Routine { name: name.into(), steps: vec![s], ..Routine::default() }).unwrap();
+    (start(&id, Setup::default()).unwrap(), file)
+}
+
+#[test]
+fn los_reintentos_se_cuentan_por_paso_en_todas_sus_fases() {
+    // Falla nada más empezar, y la segunda vez cuando ya se había dado por abierto.
+    let (one, a) = scripted("Fases", "falla;duerme 2000|falla", Step { retries: 1, ..Step::default() });
+    let (three, b) =
+        scripted("Fases largas", "falla;duerme 1700|falla;falla;falla", Step { retries: 3, ..Step::default() });
+    let v = finish(&one);
+    assert_eq!((v.state, lines(&a).len()), (State::Failed, 2), "{:?}", v.notes);
+    let v = finish(&three);
+    assert_eq!((v.state, lines(&b).len()), (State::Failed, 4), "{:?}", v.notes);
+    for n in 1..=3 {
+        assert_eq!(v.notes.iter().filter(|t| t.contains(&format!("({n} de 3)"))).count(), 1, "{:?}", v.notes);
+    }
+}
+
+#[test]
+fn detener_cancela_el_reintento_pendiente() {
+    let (run, file) = scripted("Cancelado", "falla", Step { retries: 5, ..Step::default() });
+    until(&run, "anotar el primer fallo", |v| !v.notes.is_empty());
+    stop(&run);
+    assert_eq!(finish(&run).state, State::Stopped);
+    let times = lines(&file).len();
+    thread::sleep(Duration::from_millis(2500));
+    assert_eq!((times, lines(&file).len()), (1, 1));
+}
+
+#[test]
+fn sin_aviso_su_paciencia_dice_hasta_cuando_no_habia_arrancado() {
+    let late = |limit| Step { retries: 1, limit, ..Step::default() };
+    let (inside, a) = scripted("Dentro del plazo", "duerme 2500|falla", late(8));
+    let (outside, b) = scripted("Fuera del plazo", "duerme 3500|falla", late(1));
+    assert_eq!((finish(&inside).state, lines(&a).len()), (State::Failed, 2));
+    let v = finish(&outside);
+    assert_eq!((v.state, lines(&b).len()), (State::Failed, 1), "{:?}", v.notes);
+}
+
+#[test]
+fn un_servicio_puede_decir_que_esta_listo() {
+    let sign = |retries, limit| Step { ready: "dice:ya puedes entrar".into(), retries, limit, ..Step::default() };
+    // Se rinde sin haber avisado, más tarde que cualquier segundo de cortesía, y a la segunda arranca.
+    let (slow, a) = scripted("Avisa tarde", "duerme 2500|falla;di Bien, ya puedes entrar.|duerme 60000", sign(1, 30));
+    // Avisó: lo que pase después es de quien lo usa.
+    let (used, b) = scripted("Falla en uso", "di ya puedes entrar|duerme 1500|falla", sign(3, 30));
+    let (closed, c) = scripted("Se cierra", "di ya puedes entrar|duerme 1500", sign(3, 30));
+    let (mute, d) = scripted("No avisa", "di hola|duerme 60000", sign(1, 1));
+
+    until(&slow, "avisar a la segunda", |v| v.state == State::Ready);
+    assert_eq!(lines(&a).len(), 2);
+    let v = finish(&used);
+    assert_eq!((v.state, lines(&b).len()), (State::Failed, 1), "{v:#?}");
+    assert_eq!((finish(&closed).state, lines(&c).len()), (State::Done, 1));
+    let v = finish(&mute);
+    assert_eq!((v.state, lines(&d).len()), (State::Failed, 2), "{v:#?}");
+    assert!(v.problem.as_ref().is_some_and(|p| p.contains("no dijo «ya puedes entrar»")), "{v:#?}");
+    stop(&slow);
+    assert_eq!(finish(&slow).state, State::Stopped);
+
+    // Lo que quedó de cuando el paso era un servicio no estorba.
+    let old = Step { ready: "dice:{puerto.nada}".into(), ..step("x", "durar", &[("MS", "1")]) };
+    let id = save(Routine { name: "Restos".into(), steps: vec![old], ..Routine::default() }).unwrap();
+    assert_eq!(finish(&start(&id, Setup::default()).unwrap()).state, State::Done);
+    let empty = Step { ready: "dice: ".into(), kind: Kind::Serve, ..step("x", "esperar", &[]) };
+    assert!(save(Routine { name: "Sin texto".into(), steps: vec![empty], ..Routine::default() }).is_err());
+}
+
+/// Una rutina con dos contraseñas y un permiso, y otra que quiere ocupar su sitio.
+fn rivals(name: &str) -> (String, Routine) {
+    let secret =
+        |id: &str| Control { id: id.into(), label: id.into(), kind: ControlKind::Secret, ..Control::default() };
+    let open =
+        Step { kind: Kind::Open, label: "Abrir".into(), target: "https://example.org".into(), ..Step::default() };
+    let r = Routine {
+        name: name.into(),
+        controls: vec![secret("a"), secret("b")],
+        steps: vec![open],
+        ..Routine::default()
+    };
+    let id = save(r.clone()).unwrap();
+    set_secret(&id, "a", Some("inventada-1")).unwrap();
+    set_secret(&id, "b", Some("inventada-2")).unwrap();
+    remember(&id, |m| (m.trusted, m.favorite) = (vec!["abc".into()], true)).unwrap();
+    (id, Routine { about: "la nueva".into(), ..r })
+}
+fn intact(id: &str, why: &str) {
+    let m = memory(id);
+    assert_eq!((get(id).unwrap().about.as_str(), m.trusted.len(), m.favorite), ("", 1, true), "{why}");
+    let kept = ["a", "b"].map(|c| vault::get(id, c));
+    assert_eq!(kept, [Some("inventada-1".to_string()), Some("inventada-2".to_string())], "{why}");
+    let left = fs::read_dir(store::home().join(DIR)).unwrap().flatten().map(|e| e.file_name().into_string().unwrap());
+    let left: Vec<_> =
+        left.filter(|n| n.starts_with(id) && *n != format!("{id}.json") && !n.ends_with(".tmp")).collect();
+    assert!(left.is_empty(), "{why}: {left:?}");
+}
+
+#[test]
+fn un_reemplazo_que_falla_no_pierde_nada() {
+    place("reemplazos");
+    let (id, new) = rivals("Reemplazo que falla");
+    let swap = || super::share::receive(new.clone(), None, &BTreeMap::new(), Some(&id));
+    // Con una carpeta en el sitio del archivo temporal, escribir falla en los tres sistemas.
+    let blocked = |name: String| store::home().join(format!("{name}.{}.tmp", std::process::id()));
+    for (what, at) in [
+        ("preparar la nueva", blocked(format!("{}.nueva", file(&id)))),
+        ("preparar la previa", blocked(format!("{}.previa", file(&id)))),
+    ] {
+        fs::create_dir(&at).unwrap();
+        assert!(swap().is_err(), "{what}");
+        fs::remove_dir(&at).unwrap();
+        intact(&id, what);
+    }
+    // Borrar la segunda contraseña falla cuando la primera ya no está.
+    vault::STUCK.lock().unwrap().push(format!("{id}/b"));
+    let e = swap().unwrap_err();
+    assert!(e.contains("dejé la anterior como estaba"), "{e}");
+    vault::STUCK.lock().unwrap().clear();
+    intact(&id, "borrar una contraseña");
+
+    // Y si no falla nada, la nueva empieza sin permisos ni contraseñas.
+    assert_eq!(swap().unwrap(), id);
+    let m = memory(&id);
+    assert_eq!((get(&id).unwrap().about.as_str(), m.trusted.len(), m.favorite), ("la nueva", 0, true));
+    assert!(secrets(&id).is_empty());
+}
+
+#[test]
+fn si_no_se_puede_escribir_la_memoria_el_reemplazo_se_deshace() {
+    place("reemplazo-memoria");
+    let (id, new) = rivals("Reemplazo sin memoria");
+    let at = store::home().join(format!("{}.{}.tmp", memory_file(&id), std::process::id()));
+    fs::create_dir(&at).unwrap();
+    let e = super::share::receive(new.clone(), None, &BTreeMap::new(), Some(&id)).unwrap_err();
+    assert!(e.contains("dejé la anterior como estaba"), "{e}");
+    // Una que llega aparte tampoco se queda a medias.
+    let before = all().len();
+    let free = store::home().join(format!("{}.{}.tmp", memory_file(&format!("{id}-2")), std::process::id()));
+    fs::create_dir(&free).unwrap();
+    assert!(super::share::receive(new, None, &BTreeMap::new(), None).is_err());
+    fs::remove_dir(&at).unwrap();
+    fs::remove_dir(&free).unwrap();
+    assert!(!store::home().join(file(&format!("{id}-2"))).exists(), "{before}");
+    let kept = ["a", "b"].map(|c| vault::get(&id, c).is_some());
+    assert_eq!((get(&id).unwrap().about.as_str(), kept), ("", [true, true]));
+}
+
+#[cfg(windows)]
+#[test]
+fn si_la_papelera_la_rechaza_la_rutina_sigue_entera() {
+    use std::os::windows::fs::OpenOptionsExt;
+    place("reemplazo-papelera");
+    let (id, new) = rivals("Reemplazo en uso");
+    let hold = fs::OpenOptions::new().read(true).share_mode(1).open(get_file(&id).unwrap()).unwrap();
+    let e = super::share::receive(new, None, &BTreeMap::new(), Some(&id)).unwrap_err();
+    drop(hold);
+    assert!(e.contains("no cambié nada"), "{e}");
+    intact(&id, "la Papelera");
+}
+
+#[test]
+fn guardar_no_olvida_ni_hereda_contrasenas() {
+    place("guardar-secretos");
+    let (id, new) = rivals("Guardado");
+    // Quitar una opción secreta cuando no se puede escribir.
+    let mut less = Routine { id: id.clone(), ..new };
+    less.controls.pop();
+    let at = store::home().join(format!("{}.{}.tmp", file(&id), std::process::id()));
+    fs::create_dir(&at).unwrap();
+    assert!(save(less.clone()).is_err());
+    fs::remove_dir(&at).unwrap();
+    intact(&id, "guardar");
+    // Quitar las dos, y que la segunda no se deje borrar: tampoco se pierde la primera.
+    vault::STUCK.lock().unwrap().push(format!("{id}/b"));
+    assert!(save(Routine { controls: Vec::new(), ..less.clone() }).is_err());
+    vault::STUCK.lock().unwrap().clear();
+    intact(&id, "borrar la segunda");
+    save(less.clone()).unwrap();
+    assert_eq!((vault::get(&id, "a").is_some(), vault::get(&id, "b")), (true, None));
+    // Alguien borra el archivo a mano, y otra ocupa su nombre.
+    fs::remove_file(get_file(&id).unwrap()).unwrap();
+    assert_eq!(save(Routine { id: String::new(), ..less }).unwrap(), id);
+    assert!(secrets(&id).is_empty() && memory(&id).trusted.is_empty());
 }

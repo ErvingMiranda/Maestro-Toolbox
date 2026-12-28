@@ -130,9 +130,9 @@ sequenceDiagram
 
 **Una rutina es datos, no código.** Se guarda en un JSON que se puede leer, compartir y editar en la ventana. Hay cuatro tipos de paso y lo demás lo hacen los programas de cada persona, así que Maestro no necesita saber qué es un proyecto web o un cuaderno. Lo que se recuerda al usarla va en otro archivo, para que al compartirla no viaje nada personal.
 
-**Una rutina compartida es la misma rutina con huecos.** No hay un formato de exportación aparte: en el lugar de cada dato propio queda `{falta:carpeta:Nombre}`, y al importar se pregunta por él. Una rutina con huecos se puede guardar y editar, pero `start` no la ejecuta. Lo privado se busca en el texto de todos los campos, no en una lista de campos «con rutas», porque aparece también en scripts, argumentos y valores iniciales. La versión del formato va en `maestro` y solo sube si las rutinas anteriores dejaran de entenderse.
+**Una rutina compartida es la misma rutina con huecos.** No hay un formato de exportación aparte: en el lugar de cada dato propio queda `{falta:carpeta:Nombre}`, y al importar se pregunta por él. Una rutina con huecos se puede guardar y editar, pero `start` no la ejecuta. Lo privado se busca en el texto de todos los campos, no en una lista de campos «con rutas», porque aparece también en scripts, argumentos y valores iniciales. Una contraseña, en cambio, se reconoce por cómo se llama y no por su aspecto: juzgar el valor dejaba salir las cortas y las que llevan barras. Se prefiere quitar de más, porque se puede deshacer antes de guardar. La versión del formato va en `maestro` y solo sube si las rutinas anteriores dejaran de entenderse.
 
-**Lo que tarda no es lo que falla.** Cada paso tiene su tiempo, y repetir es decisión de quien escribe la rutina: Maestro no sabe si hacer algo dos veces es inofensivo. Un servicio sin dirección que consultar se da por abierto enseguida, así que durante su primer minuto un cierre con error cuenta como que no llegó a arrancar.
+**Lo que tarda no es lo que falla.** Cada paso tiene su tiempo, y repetir es decisión de quien escribe la rutina: Maestro no sabe si hacer algo dos veces es inofensivo. Los reintentos se cuentan por paso, no por fase. Con el reloj no se distingue un programa que no arrancó de uno que se cayó mientras se usaba, así que un servicio puede decir que está listo: contesta en una dirección o escribe un texto. A partir de ahí no se repite. Al que no avisa solo se le puede dar un plazo, y es el mismo que ya tiene el paso: su paciencia.
 
 **Un servicio solo puede despedirse cuando todo está listo.** Que un programa acabe con código 0 no dice por qué. Con la rutina en marcha, es alguien cerrando su ventana. Mientras quedan pasos, a esos pasos les falta algo con lo que contaban, así que es un fallo.
 
@@ -144,7 +144,9 @@ sequenceDiagram
 
 **Lo temporal tiene dueño.** Copiar escribe antes en un nombre que crea en ese momento y que no tenía nadie. Si falla, solo se borra ese. Unos restos con otro número son de otra copia o de un corte, y no se tocan.
 
-**Lo que eliges vale desde el clic.** La ventana guarda en segundo plano y en fila, una por rutina, y ejecutar se pone en esa misma fila. Así una respuesta lenta no deshace un cambio posterior.
+**Lo que eliges vale desde el clic.** La ventana guarda en segundo plano y en fila, una por rutina, y ejecutar se pone en esa misma fila. Así una respuesta lenta no deshace un cambio posterior. Si una contraseña no se pudo guardar, lo que esperaba detrás no se ejecuta: usaría la anterior sin decirlo.
+
+**Reemplazar es todo o nada.** La rutina nueva y una copia de la anterior quedan en el disco antes de tocar nada. Después van la Papelera, la memoria, las contraseñas y, lo último, el cambio de nombre. Si algo falla, se deshace en orden. Si se corta a mitad, la anterior está en la Papelera y la nueva nunca llegó a convivir con sus contraseñas.
 
 **Detener es cerrar el árbol entero.** En Windows, cada programa entra en un Job Object que el sistema cierra con Maestro, aunque se corte. En macOS y Linux es un grupo de procesos, que se cierra al salir pero no si el sistema mata a Maestro de golpe. Así no hace falta buscar procesos por su nombre, que es como se cierran los ajenos.
 

@@ -32,8 +32,6 @@ use std::{
 const RUN: u64 = 30 * 60;
 const READY: u64 = 5 * 60;
 const LAST: u64 = 60;
-/// Lo que aguanta un servicio sin dirección para dar por hecho que arrancó. Antes de eso, caerse es no haber arrancado.
-const SETTLED: Duration = Duration::from_secs(60);
 /// Ejecuciones que se recuerdan de cada rutina.
 const KEPT: usize = 20;
 const MORE: &str = "Si solo va lento, dale más minutos de paciencia al editar el paso.";
@@ -213,8 +211,8 @@ struct Process {
     tree: Tree,
     log: thread::JoinHandle<()>,
     since: Instant,
-    /// Veces que se volvió a abrir.
-    again: u32,
+    /// Ya escribió lo que su paso esperaba.
+    said: Arc<AtomicBool>,
 }
 
 impl Process {
@@ -244,6 +242,8 @@ struct Job {
     /// Los resúmenes de esta versión, para anotar cada paso que salga bien.
     wanted: BTreeMap<usize, String>,
     services: Vec<Process>,
+    /// Los reintentos gastados de cada paso, falle al empezar o cuando ya se había dado por abierto.
+    retried: BTreeMap<usize, u32>,
     /// El servicio que se cayó mientras se daba otro paso, y por qué.
     fallen: Option<String>,
 }
@@ -330,6 +330,7 @@ pub fn start(id: &str, setup: Setup) -> Result<String, String> {
         began: false,
         wanted: BTreeMap::new(),
         services: Vec::new(),
+        retried: BTreeMap::new(),
         fallen: None,
     };
     thread::spawn(move || job.drive());
@@ -539,6 +540,7 @@ fn collect(run: &str, stop: Stop) -> Result<(), String> {
         began: left.began,
         wanted: BTreeMap::new(),
         services: Vec::new(),
+        retried: BTreeMap::new(),
         fallen: None,
     };
     let done = job.tidy(stop);
@@ -773,7 +775,7 @@ impl Job {
             if stopped(stop) {
                 return Err(STOPPED.into());
             }
-            self.watch(false).transpose()?;
+            self.watch(false, stop).transpose()?;
             let at = first + n;
             if !self.applies(step) {
                 self.skip(at, "No hace falta con estas opciones");
@@ -797,7 +799,7 @@ impl Job {
             }
         }
         // Copiar o abrir no los vigila: alguno pudo cerrarse durante el último paso.
-        self.watch(false).transpose()?;
+        self.watch(false, stop).transpose()?;
         if self.services.is_empty() {
             return Ok(());
         }
@@ -815,7 +817,7 @@ impl Job {
             if stopped(stop) {
                 return Err(STOPPED.into());
             }
-            if let Some(end) = self.watch(true) {
+            if let Some(end) = self.watch(true, stop) {
                 return end;
             }
             thread::sleep(Duration::from_millis(200));
@@ -1092,6 +1094,8 @@ impl Job {
         for (k, v) in &s.env {
             c.env(k, self.vars.fill(v)?);
         }
+        // En otro tipo de paso puede quedar escrito de antes, y ya no significa nada.
+        let ready = if s.kind == Kind::Serve { self.vars.fill(&s.ready)? } else { String::new() };
         let mut log = Log::new(past(&self.live.id).join(format!("{at}.txt")));
         log.line(&self.vars.hide(&format!("> {}", cmd.join(" "))));
         log.line(&self.vars.hide(&format!("  en {}\n", dir.display())));
@@ -1101,16 +1105,19 @@ impl Job {
         // `c` guarda el otro extremo: mientras exista, la lectura no terminaría nunca.
         drop(c);
         let (live, vars) = (self.live.clone(), self.vars.clone());
-        let log = thread::spawn(move || listen(from, log, &live, at, &vars));
-        Ok(Process { at, label: s.label.clone(), tree, log, since: Instant::now(), again: 0 })
+        let said = Arc::new(AtomicBool::new(false));
+        let sign = steps::says(&ready).map(|t| (t.to_string(), said.clone()));
+        let log = thread::spawn(move || listen(from, log, &live, at, &vars, sign));
+        Ok(Process { at, label: s.label.clone(), tree, log, since: Instant::now(), said })
     }
 
     /// Da el paso, y lo repite las veces que diga si falla.
     fn step(&mut self, at: usize, s: &Step, stop: Stop, usual: u64) -> Result<(Mark, String), String> {
         let tries = if matches!(s.kind, Kind::Run | Kind::Serve) { s.retries } else { 0 };
-        for n in 1..=tries {
+        loop {
             match self.attempt(at, s, stop, usual) {
-                Err(e) if e != STOPPED => {
+                Err(e) if e != STOPPED && self.retried.get(&at).copied().unwrap_or(0) < tries => {
+                    let n = self.retry(at);
                     self.live.note(self.vars.hide(&format!("«{}» falló y lo repito ({n} de {tries}): {e}", s.label)));
                     let start = Instant::now();
                     // Un respiro: lo que falla por ir justo de tiempo o de red suele salir poco después.
@@ -1124,7 +1131,13 @@ impl Job {
                 return Err(STOPPED.into());
             }
         }
-        self.attempt(at, s, stop, usual)
+    }
+
+    /// Gasta un reintento de ese paso y dice cuál es.
+    fn retry(&mut self, at: usize) -> u32 {
+        let n = self.retried.entry(at).or_default();
+        *n += 1;
+        *n
     }
 
     fn attempt(&mut self, at: usize, s: &Step, stop: Stop, usual: u64) -> Result<(Mark, String), String> {
@@ -1159,7 +1172,7 @@ impl Job {
                         }
                         Ok(None) => {}
                     }
-                    if let Some(Err(e)) = self.watch(false) {
+                    if let Some(Err(e)) = self.watch(false, stop) {
                         self.fallen = Some(e);
                         break Err(STOPPED.into());
                     }
@@ -1171,7 +1184,8 @@ impl Job {
             Kind::Serve => {
                 let ready = self.vars.fill(&s.ready)?;
                 // Si algo ya contesta ahí, no es nuestro y no habría forma de distinguirlo.
-                if !ready.is_empty() && steps::responds(&ready, Duration::from_secs(3)) {
+                let sign = steps::says(&ready).is_some();
+                if !ready.is_empty() && !sign && steps::responds(&ready, Duration::from_secs(3)) {
                     return Err(format!("ya hay otro programa respondiendo en {ready}. No lo toco."));
                 }
                 let wait = match ready.as_str() {
@@ -1192,6 +1206,8 @@ impl Job {
                     // Sin una dirección donde preguntar, basta con que no se cierre enseguida.
                     let up = if ready.is_empty() {
                         start.elapsed().as_secs() >= 1
+                    } else if sign {
+                        p.said.load(Relaxed)
                     } else if let Some(a) = asked.take_if(|a| a.is_finished()) {
                         a.join().unwrap_or(false)
                     } else {
@@ -1202,16 +1218,19 @@ impl Job {
                         false
                     };
                     if up {
-                        break Ok((Mark::Ready, if ready.is_empty() { "Abierto".into() } else { ready }));
+                        break Ok((Mark::Ready, if ready.is_empty() || sign { "Abierto".into() } else { ready }));
                     }
                     // Si se cayó aquello de lo que depende, esperar más no sirve.
-                    if let Some(Err(e)) = self.watch(false) {
+                    if let Some(Err(e)) = self.watch(false, stop) {
                         self.fallen = Some(e);
                         break Err(STOPPED.into());
                     }
                     if start.elapsed() > limit {
                         let time = crate::when::span(limit.as_secs() as i64);
-                        break Err(format!("no respondió en {ready} después de {time}. {MORE}"));
+                        break Err(match steps::says(&ready) {
+                            Some(t) => format!("no dijo «{t}» después de {time}. {MORE}"),
+                            None => format!("no respondió en {ready} después de {time}. {MORE}"),
+                        });
                     }
                     thread::sleep(Duration::from_millis(200));
                 };
@@ -1236,32 +1255,34 @@ impl Job {
 
     /// Mira si se cerró algún servicio. Con todo listo (`up`), uno que se despide sin errores es alguien cerrando su
     /// ventana. Antes, a los pasos que quedan les falta algo con lo que contaban.
-    fn watch(&mut self, up: bool) -> Option<Result<(), String>> {
+    fn watch(&mut self, up: bool, stop: Stop) -> Option<Result<(), String>> {
         let closed = |s: &mut Process| !matches!(s.tree.child.try_wait(), Ok(None));
         let i = self.services.iter_mut().position(closed)?;
         let mut s = self.services.remove(i);
         let status = s.tree.child.try_wait().ok().flatten();
         let clean = status.is_some_and(|s| s.success());
         let fine = clean && up;
-        let (at, label, again) = (s.at, s.label.clone(), s.again);
-        let early = s.since.elapsed() < SETTLED;
+        let (at, label, lasted) = (s.at, s.label.clone(), s.since.elapsed());
         s.end();
         let why = match status {
             Some(_) if clean => "sin errores, pero antes de que todo estuviera listo".into(),
             s => format!("con {}", s.map_or("un error".into(), code)),
         };
         let step = self.routine.steps[at - self.first()].clone();
-        // Sin una dirección donde preguntar, se dio por abierto antes de saber si arrancaba.
+        // Sin nada que diga que está listo, se dio por abierto antes de saber si arrancaba. Hasta que se agota su
+        // paciencia, caerse cuenta como no haber arrancado. Uno que avisó no se repite: se cayó mientras se usaba.
+        let patience = Duration::from_secs(if step.limit > 0 { step.limit } else { READY });
         if !fine
-            && early
+            && lasted <= patience
             && step.ready.is_empty()
-            && again < step.retries
+            && !stopped(stop)
+            && self.retried.get(&at).copied().unwrap_or(0) < step.retries
             && let Ok(p) = self.launch(at, &step)
         {
-            let n = again + 1;
+            let n = self.retry(at);
             let e = self.explain(at, format!("se cerró {why}."));
             self.live.note(format!("«{label}» no llegó a arrancar y lo abro otra vez ({n} de {}): {e}", step.retries));
-            self.services.push(Process { again: n, ..p });
+            self.services.push(p);
             return None;
         }
         let end = if fine { Ok(()) } else { Err(self.explain(at, format!("«{label}» se cerró {why}."))) };
@@ -1397,13 +1418,25 @@ impl Log {
 }
 
 /// Guarda lo que dice un programa, línea a línea, y muestra la última.
-fn listen(mut from: impl Read, mut log: Log, live: &Live, at: usize, vars: &Vars) {
+/// `sign` es el texto con el que un servicio dice que está listo, y dónde se apunta que lo dijo.
+fn listen(
+    mut from: impl Read,
+    mut log: Log,
+    live: &Live,
+    at: usize,
+    vars: &Vars,
+    sign: Option<(String, Arc<AtomicBool>)>,
+) {
     let mut buf = [0u8; 16 << 10];
     let mut line: Vec<u8> = Vec::new();
     let mut returned = false;
     let mut emit = |line: &mut Vec<u8>, keep: bool| {
-        let text = vars.hide(&steps::clean_line(&steps::decode(line)));
+        let text = steps::clean_line(&steps::decode(line));
         line.clear();
+        if let Some((_, said)) = sign.as_ref().filter(|(t, _)| text.contains(t)) {
+            said.store(true, Relaxed);
+        }
+        let text = vars.hide(&text);
         if keep {
             log.line(&text);
         }

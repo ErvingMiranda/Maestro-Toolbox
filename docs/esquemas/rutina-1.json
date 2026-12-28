@@ -72,7 +72,7 @@
             "properties": { "value": { "type": "string" }, "label": { "type": "string" } }
           }
         },
-        "personal": { "type": "boolean", "description": "Da acceso a datos de quien la ejecuta: se apaga con código de fuera." }
+        "personal": { "type": "boolean", "description": "Da acceso a datos de quien la ejecuta: se apaga con código de fuera y su valor inicial no va en las plantillas." }
       },
       "allOf": [
         {
@@ -133,13 +133,13 @@
           "items": { "$ref": "#/definitions/dentro" },
           "description": "Con `repo`: lo que deja preparado y se conserva entre versiones."
         },
-        "ready": { "type": "string", "description": "En `serve`: una dirección web o equipo:puerto que responde cuando está listo." },
+        "ready": { "type": "string", "description": "En `serve`, cómo se sabe que está listo: una dirección web o equipo:puerto que responde, o `dice:` y un texto que escribe." },
         "limit": {
           "type": "integer",
           "minimum": 0,
           "description": "Segundos de paciencia. Con 0, lo normal: 1800 en run, 300 en serve y 60 en los pasos finales."
         },
-        "retries": { "type": "integer", "minimum": 0, "maximum": 10, "description": "Veces que se repite si falla." },
+        "retries": { "type": "integer", "minimum": 0, "maximum": 10, "description": "Veces que se repite si falla, en total. En `serve`, solo si no llegó a arrancar." },
         "from": { "type": "string", "description": "En `copy`: qué se copia." },
         "to": { "type": "string", "description": "En `copy`: a dónde. No puede existir ya." },
         "target": { "type": "string", "description": "En `open`: un enlace, un documento, una carpeta o una aplicación." }

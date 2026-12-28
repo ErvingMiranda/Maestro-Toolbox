@@ -27,9 +27,11 @@ En cada paso puedes indicar cuándo se hace, si la rutina sigue aunque falle y c
 Un equipo cargado puede tardar el doble en abrir lo mismo. En **Más**, dentro de cada paso:
 
 - **Minutos de paciencia** es lo que la rutina espera. Si no lo cambias, media hora para lo que tiene que terminar, cinco minutos para que un servidor conteste y un minuto para los pasos finales.
-- **Si falla, repetirlo** lo intenta otra vez, las veces que digas. Va bien con descargas y con programas que se rinden solos si tardan en abrir. No lo uses en un paso que envía o borra algo.
+- **Si falla, repetirlo** lo intenta otra vez, las veces que digas. Va bien con descargas y con programas que se rinden solos si tardan en abrir. El número es el total de ese paso, falle cuando falle. No lo uses en un paso que envía o borra algo.
 
 Mientras espera, el paso dice hasta cuándo.
+
+Para un programa que se queda funcionando, di también cuándo **está listo**: la dirección donde contesta o, si no tiene una fija, `dice:` y un texto que escribe al estarlo, como `dice:Servidor listo`. Así Maestro sabe si no llegó a arrancar, y lo repite, o si se cerró mientras lo usabas, y no lo reabre. Sin eso solo puede mirar el reloj: si falla dentro de sus minutos de paciencia, cuenta como que no arrancó.
 
 ### Opciones antes de ejecutar
 
@@ -108,11 +110,14 @@ Abre la rutina y pulsa **Compartir**. Hay dos maneras, y las dos dan un archivo 
 | Para quién | Otra persona | Tú, en este equipo o en otro |
 | Tus carpetas y programas | Se quitan, y se le piden a quien la reciba | Se conservan |
 | Tu usuario y correos | Se quitan | Se conservan |
+| El valor inicial de una opción con **Da acceso a datos míos** | Se quita, y se vuelve a pedir | Se conserva |
 | Lo que elegiste, favorita y configuraciones | No van | Se conservan |
 | Contraseñas | No van | No van |
 | Permisos para código de fuera | No van | No van |
 
-Antes de guardar ves una lista con lo que se quitó y de qué paso. Si algo no era privado, apaga su interruptor y se queda. Una contraseña no se puede dejar.
+Antes de guardar ves una lista con lo que se quitó y de qué paso. Si algo no era privado, apaga su interruptor y se queda.
+
+Una contraseña se reconoce por su nombre: el valor de `DB_PASSWORD` o de `--token` se quita aunque sea corto, lleve barras o parezca de ejemplo, y quien reciba la rutina escribirá la suya. Si el nombre engaña, como en `MAX_TOKENS`, apaga su interruptor. En un script no se puede pedir: quedará un hueco que habrá que completar a mano. Las que tienen la forma inconfundible de una credencial, como las de GitHub, no se pueden dejar.
 
 > [!IMPORTANT]
 > Maestro encuentra rutas, correos y contraseñas, también dentro de los scripts. Lo que escribiste con tus palabras, como un nombre propio en una descripción, solo lo reconoces tú: dale un vistazo con **Ver el archivo**.
@@ -128,7 +133,7 @@ Maestro la lee y te la enseña **sin guardarla ni ejecutarla**:
 ![Revisar una rutina que llegó y elegir las carpetas propias](https://raw.githubusercontent.com/ErvingMiranda/Maestro-Toolbox/main/docs/assets/importar.png)
 
 - **Adáptala a tu equipo.** Lo que venía de otro sitio, como la carpeta del proyecto, aparece con un botón para elegir el tuyo. Si dejas algo vacío, la rutina se guarda y su botón dirá **Adaptar** hasta que lo completes.
-- **Si ya la tienes**, te quedas con las dos o reemplazas la tuya. La anterior va a la Papelera.
+- **Si ya la tienes**, te quedas con las dos o reemplazas la tuya. La anterior va a la Papelera, y la nueva empieza sin sus permisos ni sus contraseñas. Si el cambio falla, la tuya se queda como estaba.
 - **Qué hará.** Los pasos uno a uno, con sus órdenes y scripts completos.
 - **Qué falta instalar**, si usa un programa que no está en tu equipo.
 

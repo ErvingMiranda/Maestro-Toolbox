@@ -339,6 +339,7 @@ function stepEditor(s, i, group) {
         labeled(
           'Está listo cuando responde',
           textInput(s.ready, v => (s.ready = v), { hint, mark: true }),
+          'O lo que escribe al estarlo: dice:Servidor listo. Vacío: cuando se abre',
         ),
       );
     }

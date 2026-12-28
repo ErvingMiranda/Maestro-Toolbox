@@ -465,6 +465,11 @@ fn listens(at: &str) -> bool {
     at.to_socket_addrs().is_ok_and(|mut a| a.any(|a| TcpStream::connect_timeout(&a, limit).is_ok()))
 }
 
+/// `dice:Servidor listo`: en lugar de contestar en una dirección, lo escribe. Es para lo que no tiene una fija.
+pub(super) fn says(ready: &str) -> Option<&str> {
+    ready.trim().strip_prefix("dice:").map(str::trim)
+}
+
 /// ¿Ya responde? Una dirección web tiene que contestar algo que no sea un error suyo; `equipo:puerto`, aceptar la conexión.
 pub(super) fn responds(ready: &str, limit: Duration) -> bool {
     if let Some((scheme, rest)) = ready.split_once("://") {
