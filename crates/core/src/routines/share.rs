@@ -132,15 +132,16 @@ patterns! {
     ONLY_BEARER = r#"(?i)["'`]Bearer\s+([^"'`]+)["'`]"#;
     CURL = r#"(?i)\bcurl\b(?:[\\`]\r?\n|[^\n])*?\s(?:-u\s*|--user[\s=]+)(?:"[^\s:"/]+:([^"\n]+)|'[^\s:'/]+:([^'\n]+)|[^\s:"'/]+:([^\s"']+))"#;
     // `mysql -pclave` la lleva pegada; `sshpass -p clave`, no hace falta.
-    SHORT = r#"(?:\b(?i:mysql|mariadb|7z)[\w-]*\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p|\bsshpass\s+-p\s*|\b(?i:docker|podman)\s+login\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p\s*)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
+    SHORT = r#"(?:\b(?i:mysql|mariadb|7z)[\w-]*\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p|\b(?i:sshpass(?:\.exe)?)["')]*(?:\s+-v|\s+-P\s*\S+|\s*[\\`]\r?\n)*\s+-p\s*|\b(?i:docker|podman)\s+login\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p\s*)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
     // Lo mismo en una lista: `['mysql', '-pclave']`, `['curl', '-u', 'ana:clave']`.
-    // Sin salir de esa lista, y con `-p` justo detrás de `sshpass`: el de `ssh` es el puerto.
+    // Puede seguir en otra lista que empiece por una opción (`cmd += ['-pclave']`), no en la de otro programa.
     LISTED = concat!(
-        r#"\b(?i:mysql|mariadb|7z)[\w-]*(?:\.exe)?["'](?:\s*,\s*\[)?(?:[^;|&\[\]]|[a-z]\[[^\[\]]*\]){0,200}?["']-p([^\s"',]+)["']"#,
-        r#"|\bsshpass["']\s*,\s*\[?\s*["']-p(?:["']\s*,\s*["'])?([^"'\n]+)["']"#,
-        r#"|\b(?i:docker|podman)["']\s*,\s*\[?\s*["']login["'][^;|&\[\]]{0,200}?["']-p["']\s*,\s*["']([^"'\n]+)["']"#,
-        r#"|\bcurl(?:\.exe)?["'](?:\s*,\s*\[)?(?:[^;|&\[\]]|[a-z]\[[^\[\]]*\]){0,200}?["'](?:-u|--user=|(?:-u|--user)["']\s*,\s*["'])[^\s:"']+:([^"'\n]+)["']"#
+        r#"\b(?i:mysql|mariadb|7z)[\w-]*(?:\.exe)?["'](?:[^;|&\[]|\[\s*["']-|\[[^\[\]"']*\]|\[["'][^\[\]"',]*["']\]){0,300}?(?:\[\s*)?["']-p([^\s"',]+)["']"#,
+        // Aquí `-p` va antes del programa que lanza: el de `ssh` es el puerto.
+        r#"|\bsshpass(?:\.exe)?["'](?:\s*,\s*\[?\s*["'](?:-v|-P["']\s*,\s*["'][^"'\n]*)["'])*\s*,\s*\[?\s*["']-p(?:["']\s*,\s*["'])?([^"'\n]+)["']"#
     );
+    LISTED_LOGIN = r#"\b(?i:docker|podman)["']\s*,\s*\[?\s*["']login["'](?:[^;|&\[]|\[\s*["']-|\[[^\[\]"']*\]|\[["'][^\[\]"',]*["']\]){0,300}?(?:\[\s*)?["']-p["']\s*,\s*["']([^"'\n]+)["']"#;
+    LISTED_CURL = r#"\bcurl(?:\.exe)?["'](?:[^;|&\[]|\[\s*["']-|\[[^\[\]"']*\]|\[["'][^\[\]"',]*["']\]){0,300}?(?:\[\s*)?["'](?:-u|--user=|(?:-u|--user)["']\s*,\s*["'])[^\s:"']+:([^"'\n]+)["']"#;
     // `sqlcmd -P clave`, `redis-cli -a clave` y `plink -pw clave`.
     OTHERS = r#"\b(?:(?i:sqlcmd|bcp|unzip)\b[^\n;|&]*?\s-P\s*|(?i:redis-cli)\b[^\n;|&]*?\s-a\s+|(?i:plink|pscp|psftp)\b[^\n;|&]*?\s-pw\s+)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
     SECURE = r#"(?i)\bConvertTo-SecureString\s+(?:-String\s+)?(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"'$(-][^\s"')]*))"#;
@@ -318,7 +319,7 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
                 let from = if from == From::Shell && whole == Lang::Other { From::Power } else { from };
                 // En `f('ana', 'MiClave', 'bd')` y en `-hpMiClave x` lo que parece el nombre puede ser la contraseña misma.
                 let next = rest.trim_start_matches(['"', '\'', '`', ' ', '\t']);
-                let named = next.starts_with([':', '=', '!', '|', '?', '-', ')', ']'])
+                let named = next.starts_with([':', '=', '!', '|', '?', '-', ']']) && !before.ends_with(':')
                     || before.ends_with("--")
                     || (before.ends_with('-') || SETX.is_match(before)) && EXACT.is_match(name);
                 let shown = if named { name } else { "contraseña" };
@@ -764,6 +765,8 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
         group(&AUTH_PAIR, Some("contraseña"));
         group(&SHORT, Some("contraseña"));
         group(&LISTED, Some("contraseña"));
+        group(&LISTED_LOGIN, Some("contraseña"));
+        group(&LISTED_CURL, Some("contraseña"));
         group(&OTHERS, Some("contraseña"));
         group(&SECURE, Some("contraseña"));
     }
@@ -1014,8 +1017,9 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                             .is_some_and(|p| !p.contains(|c: char| !c.is_ascii_digit() && c != ':'));
                     let login = ["docker", "podman"].iter().any(|p| program.starts_with(p))
                         && step["cmd"].as_array().is_some_and(|l| l.iter().any(|a| *a == "login"));
-                    // Más allá, `-p` ya es de `ssh`: el puerto.
-                    let short = program.starts_with("sshpass") && n <= 2 || login;
+                    // Detrás del programa que lanza, `-p` ya es de `ssh`: el puerto.
+                    let own = |i: usize| word(&step["cmd"][i]).starts_with('-') || step["cmd"][i - 1] == "-P";
+                    let short = program.starts_with("sshpass") && (1..n).all(own) || login;
                     let glued = this.len() > 2 && this.starts_with("-p");
                     let name = match before.trim_start_matches('-') {
                         // Lo que sigue es un programa entero.
@@ -2339,6 +2343,8 @@ fn la_contrasena_de_un_argumento_corto_tambien_sale() {
         r#"["sshpass","-p","zeta9","ssh"]"#,
         r#"["docker","login","-u","ana","-p","zeta9"]"#,
         r#"["7z","a","-pzeta9","x.7z"]"#,
+        r#"["sshpass","-v","-p","zeta9","ssh","h"]"#,
+        r#"["sshpass","-P","Clave:","-p","zeta9","ssh","-p","2222","h"]"#,
         r#"["x","-pfxPassword","zeta9","y"]"#,
         r#"["x","-personal-access-token","zeta9","y"]"#,
         r#"["sqlcmd","-S","h","-P","zeta9"]"#,
@@ -2402,11 +2408,17 @@ fn la_contrasena_de_un_argumento_corto_tambien_sale() {
             }
         }
     }
+    // Una lista de opciones larga.
+    let long = format!("run(['mysqldump', {}'-pzeta9', 'bd'])", "'--skip-lock-tables', ".repeat(11));
+    let r = format!(r#"{{"name":"x","steps":[{{"label":"a","cmd":["python"],"script":"{long}"}}]}}"#);
+    assert!(!pack(parse(&r).unwrap(), None, &[]).unwrap().text.contains("zeta9"));
     // Lo que no se reconoce sigue en su sitio, pero no se repite como nombre de otra cosa.
     for step in [
         r#""cmd":["python"],"script":"connect('h', 'root', 'mypassword', 'bd')""#,
         r#""cmd":["node"],"script":"spawn('x', [`-hpmypassword`, `bd`])""#,
         r#""cmd":["rar","a","-hpmypassword","x.rar"]"#,
+        r#""cmd":["x","ana:mypassword:1000"]"#,
+        r#""cmd":["python"],"script":"cifrar('mypassword') == 'abcdef'""#,
     ] {
         let r = format!(r#"{{"name":"x","steps":[{{"label":"a",{step}}}]}}"#);
         let e = pack(parse(&r).unwrap(), None, &[]).unwrap();
@@ -2492,6 +2504,13 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         (py, "run(['curl', '-u', 'ana:zeta9', 'h'])", "run(['curl', '-u', 'ana:█', 'h'])"),
         (py, "run(['docker', 'login', '-p', 'zeta9'])", "run(['docker', 'login', '-p', '█'])"),
         (js, "spawn('docker', ['login', '-p', 'zeta9'])", "spawn('docker', ['login', '-p', '█'])"),
+        (
+            py,
+            "cmd = ['mysqldump', '-uroot']\ncmd += ['-pzeta9', 'bd']",
+            "cmd = ['mysqldump', '-uroot']\ncmd += ['-p█', 'bd']",
+        ),
+        (py, "run(['mysqldump', '-h', CFG['h'], '-pzeta9', 'bd'])", "run(['mysqldump', '-h', CFG['h'], '-p█', 'bd'])"),
+        (sh, "sshpass -v -p zeta9 ssh h", "sshpass -v -p █ ssh h"),
         (sh, "sshpass -p zeta9 ssh -p 2222 h", "sshpass -p █ ssh -p 2222 h"),
         (js, "spawn('mysqldump', ['-uroot', '-pzeta9', 'bd'])", "spawn('mysqldump', ['-uroot', '-p█', 'bd'])"),
         (arg, "jdbc:sqlserver://h;user=sa;password=ab&demo;", "jdbc:sqlserver://h;user=sa;password=█;"),
