@@ -18,7 +18,7 @@ async function openRoutine(id, run) {
   $('ru-side').scrollTop = 0;
   beacon(false);
   const { repo } = saved(id).routine;
-  if (!repo) return;
+  if (!repo || hasGap(repo)) return;
   try {
     const v = await invoke('routine_versions', { id, fresh: false });
     versions.set(id, v);
@@ -148,11 +148,16 @@ function paintSetup() {
   );
   $('ru-tools').replaceChildren(
     button('Editar', () => editRoutine(structuredClone(r))),
+    button('Compartir', () => shareRoutine(s)),
     button('Duplicar', () => editRoutine({ ...structuredClone(r), id: '', name: `${r.name} (copia)` })),
     button('Eliminar', () => removeRoutine(s.id, r.name)),
   );
   const parts = [];
-  if (r.repo) parts.push(versionBox(s));
+  if (hasGap(r))
+    parts.push(
+      el('p', 'notice', 'Llegó de otro equipo y le falta algo del tuyo. Adáptala antes de ejecutarla.'),
+    );
+  if (r.repo && !hasGap(r.repo)) parts.push(versionBox(s));
   if (r.controls.length) {
     const box = el('section', 'options');
     for (const c of r.controls)
@@ -174,12 +179,13 @@ function paintGo() {
   const s = saved(shown.id),
     on = runs.filter(r => r.routine === s.id).length,
     one = !s.routine.repo && on > 0;
-  $('ru-go').textContent = on && !one ? 'Ejecutar otra a la vez' : 'Ejecutar';
+  $('ru-go').textContent = hasGap(s.routine) ? 'Adaptar' : on && !one ? 'Ejecutar otra a la vez' : 'Ejecutar';
   $('ru-go').disabled = one;
 }
 $('ru-go').onclick = async () => {
-  const { id } = shown,
-    run = await start(id, saved(id).memory.last);
+  const { id } = shown;
+  if (hasGap(saved(id).routine)) return adaptRoutine(id);
+  const run = await start(id, saved(id).memory.last);
   if (run) openRoutine(id, run);
 };
 

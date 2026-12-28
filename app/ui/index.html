@@ -147,7 +147,7 @@
           <h2 tabindex="-1">Rutinas</h2>
           <input id="ru-q" type="search" aria-label="Buscar entre tus rutinas" placeholder="Buscar" hidden />
           <div class="tools">
-            <button id="ru-copies">Copias de trabajo</button
+            <button id="ru-copies">Copias de trabajo</button><button id="ru-import">Importar</button
             ><button id="ru-new" class="solid">Nueva rutina</button>
           </div>
         </div>
@@ -185,6 +185,15 @@
         <div class="row end">
           <p id="ru-say" role="alert"></p>
           <button id="ru-cancel">Cancelar</button><button id="ru-save" class="solid">Guardar</button>
+        </div>
+      </section>
+      <section id="ru-review" class="view" hidden>
+        <div class="bar"><h2 id="rv-title" tabindex="-1"></h2></div>
+        <div id="rv-body" class="scroll"></div>
+        <div class="row end">
+          <p id="rv-say" role="alert"></p>
+          <button id="rv-cancel">Cancelar</button><button id="rv-edit">Abrir en el editor</button
+          ><button id="rv-save" class="solid">Guardar</button>
         </div>
       </section>
       <section id="equipo" class="view" hidden>
@@ -239,6 +248,7 @@
     <script src="js/rutina.js"></script>
     <script src="js/versiones.js"></script>
     <script src="js/taller.js"></script>
+    <script src="js/compartir.js"></script>
     <script src="js/equipo.js"></script>
     <script src="js/espacio.js"></script>
     <script src="js/ajustes.js"></script>

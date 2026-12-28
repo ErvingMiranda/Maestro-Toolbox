@@ -1,0 +1,43 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ErvingMiranda/Maestro-Toolbox/main/docs/esquemas/rutina-1.json",
+  "maestro": 1,
+  "name": "Mi web",
+  "about": "Prepara la web en la versión que elijas y la abre en el navegador.",
+  "repo": "{falta:carpeta:El proyecto de la web}",
+  "ports": { "web": 5173 },
+  "controls": [
+    {
+      "id": "demo",
+      "label": "Con datos de ejemplo",
+      "help": "Sin esto, empieza vacía",
+      "kind": "switch",
+      "default": "true"
+    }
+  ],
+  "steps": [
+    {
+      "label": "Instalar las dependencias",
+      "cmd": ["npm", "ci"],
+      "inputs": ["package.json", "package-lock.json"],
+      "outputs": ["node_modules"],
+      "retries": 1
+    },
+    {
+      "label": "Cargar los datos de ejemplo",
+      "cmd": ["npm", "run", "datos"],
+      "when": [{ "control": "demo", "is": "true" }]
+    },
+    {
+      "label": "Servidor",
+      "kind": "serve",
+      "cmd": ["npm", "run", "dev", "--", "--port", "{puerto.web}"],
+      "ready": "http://localhost:{puerto.web}/",
+      "limit": 600
+    },
+    {
+      "label": "Abrir en el navegador",
+      "kind": "open",
+      "target": "http://localhost:{puerto.web}/"
+    }
+  ]
+}

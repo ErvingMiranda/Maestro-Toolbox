@@ -32,8 +32,11 @@ use std::{
 const RUN: u64 = 30 * 60;
 const READY: u64 = 5 * 60;
 const LAST: u64 = 60;
+/// Lo que aguanta un servicio sin dirección para dar por hecho que arrancó. Antes de eso, caerse es no haber arrancado.
+const SETTLED: Duration = Duration::from_secs(60);
 /// Ejecuciones que se recuerdan de cada rutina.
 const KEPT: usize = 20;
+const MORE: &str = "Si solo va lento, dale más minutos de paciencia al editar el paso.";
 const LOG_LIMIT: u64 = 2 << 20;
 const LOW: u64 = 5 << 30;
 const FULL: u64 = 1 << 30;
@@ -209,6 +212,9 @@ struct Process {
     label: String,
     tree: Tree,
     log: thread::JoinHandle<()>,
+    since: Instant,
+    /// Veces que se volvió a abrir.
+    again: u32,
 }
 
 impl Process {
@@ -249,6 +255,12 @@ pub fn start(id: &str, setup: Setup) -> Result<String, String> {
         return Err(OTHER.into());
     }
     let routine = get(id)?;
+    if let Some(gap) = super::share::gap(&routine) {
+        return Err(format!(
+            "A «{}» le falta algo de este equipo: {gap}. Ábrela en Rutinas y pulsa «Adaptar».",
+            routine.name
+        ));
+    }
     let git = routine.repo.is_some();
     // Sin versión elegida es la de siempre, aunque la última vez se eligiera otra.
     let source = setup.source.filter(|_| git);
@@ -1050,10 +1062,32 @@ impl Job {
         drop(c);
         let (live, vars) = (self.live.clone(), self.vars.clone());
         let log = thread::spawn(move || listen(from, log, &live, at, &vars));
-        Ok(Process { at, label: s.label.clone(), tree, log })
+        Ok(Process { at, label: s.label.clone(), tree, log, since: Instant::now(), again: 0 })
     }
 
+    /// Da el paso, y lo repite las veces que diga si falla.
     fn step(&mut self, at: usize, s: &Step, stop: Stop, usual: u64) -> Result<(Mark, String), String> {
+        let tries = if matches!(s.kind, Kind::Run | Kind::Serve) { s.retries } else { 0 };
+        for n in 1..=tries {
+            match self.attempt(at, s, stop, usual) {
+                Err(e) if e != STOPPED => {
+                    self.live.note(self.vars.hide(&format!("«{}» falló y lo repito ({n} de {tries}): {e}", s.label)));
+                    let start = Instant::now();
+                    // Un respiro: lo que falla por ir justo de tiempo o de red suele salir poco después.
+                    while start.elapsed() < Duration::from_secs(2) && !stopped(stop) {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                }
+                done => return done,
+            }
+            if stopped(stop) {
+                return Err(STOPPED.into());
+            }
+        }
+        self.attempt(at, s, stop, usual)
+    }
+
+    fn attempt(&mut self, at: usize, s: &Step, stop: Stop, usual: u64) -> Result<(Mark, String), String> {
         let limit = Duration::from_secs(if s.limit > 0 { s.limit } else { usual });
         let start = Instant::now();
         match s.kind {
@@ -1081,7 +1115,7 @@ impl Job {
                         Err(e) => break Err(format!("lo perdí de vista: {e}")),
                         Ok(None) if stopped(stop) => break Err(STOPPED.into()),
                         Ok(None) if start.elapsed() > limit => {
-                            break Err(format!("no terminó en {}.", crate::when::span(limit.as_secs() as i64)));
+                            break Err(format!("no terminó en {}. {MORE}", crate::when::span(limit.as_secs() as i64)));
                         }
                         Ok(None) => {}
                     }
@@ -1097,11 +1131,17 @@ impl Job {
             Kind::Serve => {
                 let ready = self.vars.fill(&s.ready)?;
                 // Si algo ya contesta ahí, no es nuestro y no habría forma de distinguirlo.
-                if !ready.is_empty() && steps::responds(&ready) {
+                if !ready.is_empty() && steps::responds(&ready, Duration::from_secs(3)) {
                     return Err(format!("ya hay otro programa respondiendo en {ready}. No lo toco."));
                 }
-                self.live.edit(|v| v.steps[at].detail = "Esperando a que esté listo".into());
+                let wait = match ready.as_str() {
+                    "" => "Abriendo".into(),
+                    _ => format!("Esperando a que esté listo, hasta {}", crate::when::span(limit.as_secs() as i64)),
+                };
+                self.live.edit(|v| v.steps[at].detail = wait);
                 let mut p = self.launch(at, s)?;
+                // Se pregunta aparte: la primera respuesta puede tardar, y mientras tanto hay que poder detenerlo.
+                let mut asked: Option<thread::JoinHandle<bool>> = None;
                 let end = loop {
                     match p.tree.child.try_wait() {
                         Ok(Some(status)) => break Err(format!("se cerró antes de estar listo, con {}.", code(status))),
@@ -1110,7 +1150,17 @@ impl Job {
                         Ok(None) => {}
                     }
                     // Sin una dirección donde preguntar, basta con que no se cierre enseguida.
-                    let up = if ready.is_empty() { start.elapsed().as_secs() >= 1 } else { steps::responds(&ready) };
+                    let up = if ready.is_empty() {
+                        start.elapsed().as_secs() >= 1
+                    } else if let Some(a) = asked.take_if(|a| a.is_finished()) {
+                        a.join().unwrap_or(false)
+                    } else {
+                        let to = ready.clone();
+                        asked.get_or_insert_with(|| {
+                            thread::spawn(move || steps::responds(&to, Duration::from_secs(30)))
+                        });
+                        false
+                    };
                     if up {
                         break Ok((Mark::Ready, if ready.is_empty() { "Abierto".into() } else { ready }));
                     }
@@ -1121,7 +1171,7 @@ impl Job {
                     }
                     if start.elapsed() > limit {
                         let time = crate::when::span(limit.as_secs() as i64);
-                        break Err(format!("no respondió en {ready} después de {time}."));
+                        break Err(format!("no respondió en {ready} después de {time}. {MORE}"));
                     }
                     thread::sleep(Duration::from_millis(200));
                 };
@@ -1151,16 +1201,31 @@ impl Job {
         let mut s = self.services.remove(i);
         let status = s.tree.child.try_wait().ok().flatten();
         let fine = status.is_some_and(|s| s.success());
-        let (at, label) = (s.at, s.label.clone());
+        let (at, label, again) = (s.at, s.label.clone(), s.again);
+        let early = s.since.elapsed() < SETTLED;
         s.end();
         let why = status.map_or("un error".into(), code);
+        let step = self.routine.steps[at - self.first()].clone();
+        // Sin una dirección donde preguntar, se dio por abierto antes de saber si arrancaba.
+        if !fine
+            && early
+            && step.ready.is_empty()
+            && again < step.retries
+            && let Ok(p) = self.launch(at, &step)
+        {
+            let n = again + 1;
+            let e = self.explain(at, format!("se cerró con {why}."));
+            self.live.note(format!("«{label}» no llegó a arrancar y lo abro otra vez ({n} de {}): {e}", step.retries));
+            self.services.push(Process { again: n, ..p });
+            return None;
+        }
         let end = if fine { Ok(()) } else { Err(self.explain(at, format!("«{label}» se cerró con {why}."))) };
         self.live.edit(|v| {
             let s = &mut v.steps[at];
             (s.state, s.ended) = (if fine { Mark::Done } else { Mark::Failed }, Some(now()));
             s.detail = if fine { "Se cerró".into() } else { format!("Se cerró con {why}") };
         });
-        if self.routine.steps[at - self.first()].optional {
+        if step.optional {
             if let Err(e) = end {
                 self.live.note(format!("Sigo sin un servicio prescindible: {e}"));
             }

@@ -104,6 +104,7 @@ $('compile').onclick = async () => {
   b.textContent = 'Compilar a PDF';
 };
 async function open(path) {
+  if (/\.maestro\.json$/i.test(path)) return importFile(path);
   const mine = ++opening;
   try {
     const v = await invoke('read', { path });

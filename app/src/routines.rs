@@ -1,13 +1,15 @@
 //! Los comandos de Rutinas. La página nombra rutinas y ejecuciones; las rutas y los programas los pone el núcleo.
 
-use maestro_core::routines::{self as core, Overview, Preset, Pull, Routine, RunView, Saved, Setup};
+use maestro_core::routines::{self as core, Arrival, Export, Overview, Preset, Pull, Routine, RunView, Saved, Setup};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering::Relaxed},
     time::Duration,
 };
 use tauri::{Emitter, Manager, UserAttentionType, WebviewWindow, Window, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
 
 #[derive(Serialize)]
 pub struct Shelf {
@@ -91,17 +93,89 @@ pub fn routine_text(routine: Routine) -> String {
 }
 
 #[tauri::command(async)]
-pub fn routine_read(path: PathBuf) -> Result<Routine, String> {
+pub fn routine_suggest(path: PathBuf) -> Result<Routine, String> {
+    core::suggest(&path)
+}
+
+// --- Compartir y recibir ---
+
+#[tauri::command(async)]
+pub fn routine_export(id: String, backup: bool, keep: Vec<usize>) -> Result<Export, String> {
+    core::export(&id, backup, &keep)
+}
+
+/// Pregunta dónde y lo guarda. La página no elige la ruta. Dice cómo se llama el archivo, o nada si se canceló.
+#[tauri::command(async)]
+pub fn routine_export_save(
+    window: WebviewWindow,
+    id: String,
+    backup: bool,
+    keep: Vec<usize>,
+) -> Result<Option<String>, String> {
+    let e = core::export(&id, backup, &keep)?;
+    write(&window, &e.file, &e.text)
+}
+
+/// Una rutina de ejemplo y el esquema del formato, para quien quiera escribir la suya.
+#[tauri::command(async)]
+pub fn routine_sample(window: WebviewWindow, schema: bool) -> Result<Option<String>, String> {
+    match schema {
+        true => write(&window, "rutina-1.schema.json", core::SCHEMA),
+        false => write(&window, "mi-web.maestro.json", core::EXAMPLE),
+    }
+}
+
+fn write(window: &WebviewWindow, name: &str, text: &str) -> Result<Option<String>, String> {
+    let ask = window.dialog().file().set_parent(window).set_file_name(name).add_filter("Rutina de Maestro", &["json"]);
+    let Some(path) = ask.blocking_save_file().and_then(|f| f.into_path().ok()) else { return Ok(None) };
+    std::fs::write(&path, text).map_err(|e| format!("No pude guardar el archivo: {e}"))?;
+    Ok(Some(maestro_core::file_name(&path)))
+}
+
+/// Lo que llegó en un archivo o pegado. Solo se lee.
+#[tauri::command(async)]
+pub fn routine_arrive(path: Option<PathBuf>, text: Option<String>) -> Result<Arrival, String> {
     const LIMIT: u64 = 1 << 20;
+    let Some(path) = path else { return core::arrive(&text.unwrap_or_default()) };
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > LIMIT) {
         return Err("Ese archivo es demasiado grande para ser una rutina.".into());
     }
-    core::parse(&std::fs::read_to_string(&path).map_err(|e| format!("No pude leer el archivo: {e}"))?)
+    core::arrive(&std::fs::read_to_string(&path).map_err(|e| format!("No pude leer el archivo: {e}"))?)
+}
+
+/// Lo que se contestó al revisar una rutina.
+#[derive(Deserialize)]
+pub struct Reviewed {
+    routine: Routine,
+    memory: Option<core::Memory>,
+    answers: BTreeMap<String, String>,
 }
 
 #[tauri::command(async)]
-pub fn routine_suggest(path: PathBuf) -> Result<Routine, String> {
-    core::suggest(&path)
+pub fn routine_receive(reviewed: Reviewed, replace: Option<String>) -> Result<String, String> {
+    core::receive(reviewed.routine, reviewed.memory, &reviewed.answers, replace.as_deref())
+}
+
+/// Con las respuestas puestas, para seguir en el editor.
+#[tauri::command(async)]
+pub fn routine_settle(reviewed: Reviewed) -> Result<Routine, String> {
+    core::settle(reviewed.routine, None, &reviewed.answers).map(|(r, _)| r)
+}
+
+#[tauri::command(async)]
+pub fn routine_adapt(id: String) -> Result<Arrival, String> {
+    core::adapt(&id)
+}
+
+#[tauri::command(async)]
+pub fn routine_adapted(id: String, answers: BTreeMap<String, String>) -> Result<(), String> {
+    core::adapted(&id, &answers)
+}
+
+/// La referencia del formato: para leerla aquí o, con lo que pide una IA, para copiarla.
+#[tauri::command(async)]
+pub fn routine_guide(ai: bool) -> String {
+    if ai { core::for_ai() } else { maestro_core::markdown::to_html(&core::guide(), |_| None) }
 }
 
 /// Un cambio en lo que Maestro recuerda de una rutina.

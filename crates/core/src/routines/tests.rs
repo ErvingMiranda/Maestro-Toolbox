@@ -49,6 +49,33 @@ fn ayudante() {
             thread::sleep(Duration::from_millis(2500));
             std::process::exit(5);
         }
+        // Las primeras veces no arranca, y después tarda: como un equipo con mucho trabajo.
+        "a-la-tercera" => {
+            let times = lines(Path::new(&var("ARCHIVO"))).len();
+            writeln!(fs::File::options().create(true).append(true).open(var("ARCHIVO")).unwrap(), "x").unwrap();
+            if times < 2 {
+                println!("no dio tiempo");
+                if var("QUEDARSE") == "sí" {
+                    // Cuando ya se dio por abierto.
+                    thread::sleep(Duration::from_millis(1800));
+                }
+                std::process::exit(1);
+            }
+            if let Ok(port) = var("PUERTO").parse::<u16>() {
+                thread::sleep(Duration::from_millis(1500));
+                let l = TcpListener::bind(("127.0.0.1", port)).unwrap();
+                for s in l.incoming() {
+                    let mut s = s.unwrap();
+                    let _ = s.read(&mut [0; 1024]);
+                    // La primera página tarda más de lo que se suele esperar.
+                    thread::sleep(Duration::from_millis(3500));
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+                }
+            }
+            if var("QUEDARSE") == "sí" {
+                thread::sleep(Duration::from_secs(60));
+            }
+        }
         "servir" => {
             // Un descendiente que solo muere si se cierra el árbol entero.
             #[expect(clippy::zombie_processes)]
@@ -394,6 +421,44 @@ fn un_servicio_caido_se_nombra_y_uno_prescindible_no_estorba() {
     assert!(why.contains("«Base de datos» se cerró con el código 5") && !why.contains("Migrar"), "{why}");
     assert_eq!(why.matches("sin memoria").count(), 1, "{why}");
     assert_eq!((v.state, state(&v, "Migrar")), (State::Failed, Mark::Stopped));
+}
+
+#[test]
+fn repite_lo_que_falla_y_espera_a_lo_que_va_lento() {
+    let dir = place("lento");
+    let file = |n: &str| dir.join(n).to_string_lossy().into_owned();
+    let run = |s: Step, name: &str| {
+        let ports = BTreeMap::from([("web".to_string(), 0)]);
+        let id = save(Routine { name: name.into(), ports, steps: vec![s], ..Routine::default() }).unwrap();
+        start(&id, Setup::default()).unwrap()
+    };
+    let late = |n: &str, more: &[(&str, &str)]| {
+        let env: Vec<_> = [("ARCHIVO", n)].into_iter().chain(more.iter().copied()).collect();
+        step("Paso", "a-la-tercera", &env)
+    };
+    let (a, b, c, d, e) = (file("a"), file("b"), file("c"), file("d"), file("e"));
+    let done = run(Step { retries: 2, ..late(&a, &[]) }, "Insiste");
+    let short = run(Step { retries: 1, ..late(&b, &[]) }, "No insiste bastante");
+    let serve = Step { kind: Kind::Serve, retries: 2, ..late(&c, &[("PUERTO", "{puerto.web}")]) };
+    let web = run(Step { ready: "http://127.0.0.1:{puerto.web}/".into(), ..serve }, "Web lenta");
+    let silent = run(Step { kind: Kind::Serve, retries: 2, ..late(&d, &[("QUEDARSE", "sí")]) }, "Sin dirección");
+    let slow = run(Step { limit: 1, ..step("Paso", "esperar", &[("X", &e)]) }, "Sin paciencia");
+
+    let v = finish(&done);
+    assert_eq!((v.state, lines(Path::new(&a)).len()), (State::Done, 3), "{v:#?}");
+    assert!(v.notes.iter().any(|n| n.contains("lo repito (2 de 2)") && n.contains("no dio tiempo")), "{:?}", v.notes);
+    let v = finish(&short);
+    assert_eq!((v.state, lines(Path::new(&b)).len()), (State::Failed, 2), "{v:#?}");
+    let v = finish(&slow);
+    assert!(v.problem.as_ref().is_some_and(|p| p.contains("minutos de paciencia")), "{v:#?}");
+    until(&web, "responder", |v| v.state == State::Ready);
+    until(&silent, "abrirse a la tercera", |_| lines(Path::new(&d)).len() == 3);
+    let v = view(&silent).unwrap();
+    assert!(!v.state.over() && v.notes.iter().any(|n| n.contains("lo abro otra vez (2 de 2)")), "{v:#?}");
+    for r in [&web, &silent] {
+        stop(r);
+        assert_eq!(finish(r).state, State::Stopped);
+    }
 }
 
 #[test]

@@ -34,7 +34,7 @@ pub const GUIDE: [Entry; 13] = [
     ),
     entry(
         "Una rutina",
-        "Varios pasos con un solo botón: preparar y abrir un proyecto en la rama que elijas, ejecutar tus scripts o hacer una copia de seguridad. Créalas en Rutinas y ejecútalas también por su nombre.",
+        "Varios pasos con un solo botón: preparar y abrir un proyecto en la rama que elijas, ejecutar tus scripts o hacer una copia de seguridad. Créalas en Rutinas y ejecútalas también por su nombre. Un archivo .maestro.json que sueltes aquí se abre para revisarlo: importarlo no ejecuta nada.",
         &["rutinas"],
     ),
     entry("Un color", "En hexadecimal, con # o sin él. Te da su valor RGB y una muestra.", &["#7d9f88", "#fa0"]),

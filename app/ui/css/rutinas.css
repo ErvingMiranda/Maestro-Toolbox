@@ -7,7 +7,8 @@
 }
 #rutinas,
 #rutina,
-#ru-editor {
+#ru-editor,
+#ru-review {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -16,7 +17,8 @@
 }
 #rutinas .bar,
 #rutina .bar,
-#ru-editor .bar {
+#ru-editor .bar,
+#ru-review .bar {
   align-items: center;
 }
 .tools {
@@ -49,7 +51,7 @@
   padding: 8px 14px;
   font: inherit;
 }
-:is(#ru-form, #ru-side, #versions, #ask) ::placeholder,
+:is(#ru-form, #ru-side, #rv-body, #copies, #versions, #ask) ::placeholder,
 #ru-q::placeholder,
 #versions > input::placeholder {
   color: var(--soft);
@@ -817,6 +819,119 @@ li[data-mark='failed'] .step span,
   border: 1px solid var(--line);
   min-height: 36px;
   padding: 4px 14px;
+}
+
+/* Compartir e importar. */
+.modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.modes .version.big {
+  align-content: start;
+  text-align: left;
+  border: 1px solid transparent;
+}
+.modes .version.big b {
+  font-size: 18px;
+}
+.modes .version.big[aria-pressed='true'] {
+  border-color: var(--ball);
+  background: rgba(255, 255, 255, 0.14);
+}
+.pack {
+  max-height: 46vh;
+  overflow: hidden auto;
+  padding-right: 6px;
+}
+.pack h3 {
+  margin: 14px 0 8px;
+}
+.one {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.one > div {
+  flex: 1;
+  min-width: 0;
+}
+.one .toggle {
+  flex: none;
+  gap: 0;
+}
+.one b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+:is(.one, .steps, .twin) small {
+  display: block;
+  color: var(--soft);
+}
+#rv-body > * {
+  max-width: 780px;
+}
+#rv-body {
+  margin-top: 14px;
+}
+#copies .field + h3 {
+  margin: 18px 0 8px;
+}
+#rv-body > .who {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+#rv-body .who p {
+  margin: 0;
+}
+#rv-body .who b {
+  font: 700 21px/1.2 Gabarito;
+}
+.need {
+  margin-bottom: 14px;
+}
+.twin {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+.twin legend {
+  padding: 0 6px;
+  font-weight: 600;
+}
+.twin label {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  cursor: pointer;
+}
+.twin input {
+  margin-top: 5px;
+  accent-color: var(--ball);
+}
+.steps {
+  display: grid;
+  gap: 14px;
+  padding-left: 24px;
+}
+.steps li::marker {
+  color: var(--ball);
+  font-weight: 700;
+}
+.steps b {
+  font-weight: 600;
+}
+:is(.steps, .pack) pre {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* El editor. */

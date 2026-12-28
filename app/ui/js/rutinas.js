@@ -180,6 +180,7 @@ function starButton(id, on, after) {
 
 async function start(id, setup) {
   if (clock() - (launched[id] ?? 0) < 1.5) return;
+  if (saved(id)?.routine && hasGap(saved(id).routine)) return void adaptRoutine(id);
   launched[id] = clock();
   try {
     const run = await invoke('routine_start', { id, setup });
@@ -461,6 +462,7 @@ VIEWS.rutinas = async () => {
 $('go-rutinas').onclick = VIEWS.rutinas;
 $('ru-q').oninput = paintCards;
 $('ru-new').onclick = () => newRoutine();
+$('ru-import').onclick = () => importDialog();
 $('ru-copies').onclick = () => showCopies();
 
 async function removeRoutine(id, name) {

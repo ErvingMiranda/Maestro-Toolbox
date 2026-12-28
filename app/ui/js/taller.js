@@ -28,6 +28,7 @@ const newStep = kind => ({
   outputs: [],
   ready: '',
   limit: 0,
+  retries: 0,
   from: '',
   to: '',
   target: '',
@@ -400,13 +401,30 @@ function stepEditor(s, i, group) {
   more.append(check('Seguir aunque falle', s.optional, v => (s.optional = v)));
   if (s.kind === 'run' || s.kind === 'serve') {
     const limit = textInput(
-      s.limit ? String(Math.round(s.limit / 60)) : '',
-      v => (s.limit = Math.max(0, Number(v) || 0) * 60),
+      s.limit ? String(+(s.limit / 60).toFixed(2)) : '',
+      v => (s.limit = Math.round(Math.max(0, Number(v) || 0) * 60)),
     );
     limit.type = 'number';
     limit.min = 0;
+    limit.step = 'any';
     const usual = group === draft.finally ? '1' : s.kind === 'serve' ? '5 para estar listo' : '30';
     more.append(labeled('Minutos de paciencia', limit, `Vacío: ${usual}`));
+    const tries = textInput(
+      s.retries ? String(s.retries) : '',
+      v => (s.retries = Math.min(10, Math.max(0, Math.round(Number(v) || 0)))),
+    );
+    tries.type = 'number';
+    tries.min = 0;
+    tries.max = 10;
+    more.append(
+      labeled(
+        'Si falla, repetirlo',
+        tries,
+        s.kind === 'serve'
+          ? 'Cuántas veces, si no llega a arrancar. Vacío: ninguna'
+          : 'Cuántas veces. Solo si repetirlo no estropea nada. Vacío: ninguna',
+      ),
+    );
   }
   box.append(more);
   return box;
@@ -614,7 +632,7 @@ async function editRoutine(r, note = '') {
   $('ru-form').scrollTop = 0;
 }
 
-// El mismo contenido escrito, para copiarlo, compartirlo o cambiarlo de golpe.
+// El mismo contenido escrito, para cambiarlo de golpe. Lleva tus rutas: para darlo a alguien está Compartir.
 async function asText(on) {
   if (on) {
     const routine = { ...draft, folder: draft.folder || null };
@@ -632,7 +650,10 @@ const fromText = async () =>
 $('ru-swap').onclick = async () => {
   $('ru-say').textContent = '';
   try {
-    if ($('ru-text').hidden) return await asText(true);
+    if ($('ru-text').hidden) {
+      await asText(true);
+      return tellForm('Así se guarda en tu equipo, con tus carpetas. Para dársela a alguien, usa Compartir.');
+    }
     draft = await fromText();
     asText(false);
     paintDraft();
@@ -721,10 +742,11 @@ const STARTS = [
   },
   {
     name: 'Desde cero',
-    about: 'Un formulario en blanco, o una rutina que te pasaron en un archivo.',
+    about:
+      'Un formulario en blanco, o una rutina que ya existe: en un archivo, en un texto o escrita por una IA.',
     acts: [
       ['En blanco', () => editRoutine(blank())],
-      ['Importar', () => invoke('pick').then(p => p && importRoutine(p))],
+      ['Importar', () => importDialog()],
     ],
   },
 ];
@@ -752,16 +774,6 @@ async function suggestFrom(path) {
     const r = await invoke('routine_suggest', { path });
     if (!r.steps.length) r.steps = [newStep('run')];
     editRoutine(r, 'Es una propuesta: revisa los pasos antes de guardarla.');
-  } catch (e) {
-    problem(e);
-  }
-}
-
-// Lo que llega de fuera se enseña antes de guardarlo: nada se ejecuta al importar.
-async function importRoutine(path) {
-  try {
-    const r = await invoke('routine_read', { path });
-    editRoutine(r, 'Revisa qué hace cada paso antes de guardarla: se ejecutará con tus permisos.');
   } catch (e) {
     problem(e);
   }

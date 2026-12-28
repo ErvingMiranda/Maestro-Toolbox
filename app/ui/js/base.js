@@ -73,6 +73,7 @@ const SECTIONS = {
   rutinas: 'go-rutinas',
   rutina: 'go-rutinas',
   'ru-editor': 'go-rutinas',
+  'ru-review': 'go-rutinas',
   equipo: 'go-equipo',
   espacio: 'go-espacio',
   academia: 'go-academia',

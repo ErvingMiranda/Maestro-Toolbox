@@ -1,0 +1,167 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/ErvingMiranda/Maestro-Toolbox/main/docs/esquemas/rutina-1.json",
+  "title": "Rutina de Maestro",
+  "description": "Varios pasos que se ejecutan con un botón. La referencia completa está en https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Formato-de-rutinas",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "steps"],
+  "properties": {
+    "$schema": { "type": "string", "description": "La dirección de este esquema, para que tu editor ayude. Maestro no la abre." },
+    "maestro": { "const": 1, "description": "Versión del formato. Sin ella se entiende que es la 1." },
+    "name": { "type": "string", "pattern": "\\S", "description": "Cómo se llama." },
+    "about": { "type": "string", "description": "Para qué sirve, en una frase." },
+    "icon": { "type": "string", "description": "Uno o dos caracteres para reconocerla. Vacío, sus iniciales." },
+    "repo": {
+      "type": ["string", "null"],
+      "description": "Carpeta de un proyecto Git. Cada ejecución trabaja en una copia aparte de la versión elegida. Para compartirla, un hueco: {falta:carpeta:mi proyecto}"
+    },
+    "folder": {
+      "type": ["string", "null"],
+      "description": "Sin `repo`, la carpeta donde se ejecutan los pasos. Sin ninguna de las dos, una carpeta desechable."
+    },
+    "ports": {
+      "type": "object",
+      "description": "Nombre y puerto preferido. Si está ocupado se usa otro; con 0, cualquiera libre. Se escribe {puerto.nombre}.",
+      "propertyNames": { "$ref": "#/definitions/nombre" },
+      "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 65535 }
+    },
+    "controls": { "type": "array", "items": { "$ref": "#/definitions/opcion" }, "description": "Lo que se elige antes de ejecutar." },
+    "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/paso" }, "description": "Se hacen en orden." },
+    "finally": {
+      "type": "array",
+      "description": "Se hacen siempre al terminar, también si algo falla o se detiene. No admite `serve`.",
+      "items": { "allOf": [{ "$ref": "#/definitions/paso" }, { "properties": { "kind": { "enum": ["run", "copy", "open"] } } }] }
+    },
+    "memory": {
+      "type": "object",
+      "description": "Solo en los respaldos: lo que Maestro recordaba de ella. No la escribas a mano."
+    }
+  },
+  "definitions": {
+    "nombre": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+    "dentro": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$))",
+      "description": "Una ruta dentro del proyecto, sin .. ni unidad de disco."
+    },
+    "opcion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": {
+          "allOf": [
+            { "$ref": "#/definitions/nombre" },
+            { "not": { "enum": ["carpeta", "datos", "ejecucion", "rama", "commit", "hoy", "ahora"] } }
+          ],
+          "description": "Cómo se nombra en los pasos: {id}."
+        },
+        "label": { "type": "string", "pattern": "\\S", "description": "Lo que se lee al ejecutar." },
+        "help": { "type": "string", "description": "Una explicación debajo." },
+        "kind": { "enum": ["switch", "choice", "text", "file", "folder", "secret"], "default": "switch" },
+        "default": { "type": "string", "description": "Siempre un texto: un interruptor vale \"true\" o \"false\"." },
+        "options": {
+          "type": "array",
+          "description": "Lo que se puede elegir en una `choice`.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["value"],
+            "properties": { "value": { "type": "string" }, "label": { "type": "string" } }
+          }
+        },
+        "personal": { "type": "boolean", "description": "Da acceso a datos de quien la ejecuta: se apaga con código de fuera." }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["kind"], "properties": { "kind": { "const": "choice" } } },
+          "then": { "required": ["options"], "properties": { "options": { "minItems": 1 } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "switch" } } },
+          "then": { "properties": { "default": { "enum": ["true", "false", ""] } } }
+        },
+        {
+          "if": { "required": ["kind"], "properties": { "kind": { "const": "secret" } } },
+          "then": { "properties": { "default": { "const": "" } } }
+        }
+      ]
+    },
+    "paso": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label"],
+      "properties": {
+        "label": { "type": "string", "pattern": "\\S", "description": "Lo que se lee mientras se ejecuta." },
+        "kind": {
+          "enum": ["run", "serve", "copy", "open"],
+          "default": "run",
+          "description": "run espera a que termine; serve lo deja funcionando; copy copia; open abre."
+        },
+        "when": {
+          "type": "array",
+          "description": "Solo se hace si se cumplen todas.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["control", "is"],
+            "properties": { "control": { "$ref": "#/definitions/nombre" }, "is": { "type": "string" } }
+          }
+        },
+        "optional": { "type": "boolean", "description": "Si falla, la rutina sigue." },
+        "cmd": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1,
+          "description": "El programa y cada argumento por separado. No pasa por una terminal."
+        },
+        "script": {
+          "type": "string",
+          "description": "Código escrito aquí. El primer texto de `cmd` dice con qué se interpreta. No rellena marcadores: usa las variables MAESTRO_…"
+        },
+        "dir": { "type": "string", "description": "Carpeta donde se ejecuta, dentro del proyecto." },
+        "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Variables de entorno." },
+        "inputs": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/dentro" },
+          "description": "Con `repo`: si estos archivos no cambiaron, el paso se salta. Necesita `outputs`."
+        },
+        "outputs": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/dentro" },
+          "description": "Con `repo`: lo que deja preparado y se conserva entre versiones."
+        },
+        "ready": { "type": "string", "description": "En `serve`: una dirección web o equipo:puerto que responde cuando está listo." },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Segundos de paciencia. Con 0, lo normal: 1800 en run, 300 en serve y 60 en los pasos finales."
+        },
+        "retries": { "type": "integer", "minimum": 0, "maximum": 10, "description": "Veces que se repite si falla." },
+        "from": { "type": "string", "description": "En `copy`: qué se copia." },
+        "to": { "type": "string", "description": "En `copy`: a dónde. No puede existir ya." },
+        "target": { "type": "string", "description": "En `open`: un enlace, un documento, una carpeta o una aplicación." }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "enum": ["run", "serve"] } } },
+          "then": { "required": ["cmd"] }
+        },
+        {
+          "if": { "required": ["kind"], "properties": { "kind": { "const": "copy" } } },
+          "then": { "required": ["from", "to"], "properties": { "from": { "minLength": 1 }, "to": { "minLength": 1 } } }
+        },
+        {
+          "if": { "required": ["kind"], "properties": { "kind": { "const": "open" } } },
+          "then": { "required": ["target"], "properties": { "target": { "minLength": 1 } } }
+        },
+        {
+          "if": { "required": ["inputs"], "properties": { "inputs": { "minItems": 1 } } },
+          "then": { "required": ["outputs"], "properties": { "outputs": { "minItems": 1 } } }
+        }
+      ]
+    }
+  }
+}

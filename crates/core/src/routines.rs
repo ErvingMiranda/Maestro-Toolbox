@@ -1,10 +1,11 @@
 //! Rutinas: varios pasos que se ejecutan con un botón.
 //! Aquí está qué es una rutina y cómo se guarda. `run` la ejecuta, `git` trae la versión elegida
-//! y `envs` le da una copia de trabajo aparte.
+//! `envs` le da una copia de trabajo aparte y `share` la prepara para salir de este equipo o entrar en él.
 
 mod envs;
 mod git;
 mod run;
+mod share;
 mod steps;
 mod suggest;
 #[cfg(test)]
@@ -18,11 +19,14 @@ pub use run::{
     Link, Mark, RunView, State, StepView, active, answer, clean, clear_history, forget, history, log, quit, run_open,
     start, stop, view,
 };
-
+pub use share::{
+    Arrival, EXAMPLE, Export, Gap, Need, SCHEMA, Taken, Twin, adapt, adapted, arrive, export, for_ai, guide, receive,
+    settle, validate,
+};
 pub use suggest::suggest;
 
 use crate::store;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -51,6 +55,13 @@ pub struct Routine {
     pub steps: Vec<Step>,
     /// Se hacen siempre al terminar, también si algo falla o se detiene.
     pub finally: Vec<Step>,
+    // La cabecera de un archivo. Aquí solo se admite: la lee `share` antes de llegar a la rutina.
+    #[serde(rename = "$schema", skip_serializing)]
+    schema: IgnoredAny,
+    #[serde(rename = "maestro", skip_serializing)]
+    format: IgnoredAny,
+    #[serde(rename = "memory", skip_serializing)]
+    kept: IgnoredAny,
 }
 
 /// Lo que se elige antes de ejecutar.
@@ -136,6 +147,9 @@ pub struct Step {
     /// Segundos de paciencia. Con 0, lo normal para ese tipo de paso.
     #[serde(skip_serializing_if = "is_default")]
     pub limit: u64,
+    /// Veces que se repite si falla. En un servicio, si no llega a arrancar.
+    #[serde(skip_serializing_if = "is_default")]
+    pub retries: u32,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub from: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -301,6 +315,7 @@ impl Step {
             let plain = Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(_)));
             need(plain && !p.is_empty(), &format!("«{p}» tiene que ser una ruta dentro del proyecto."))?;
         }
+        need(self.retries <= 10, "repetirlo más de 10 veces no lo va a arreglar.")?;
         // Sin saber qué deja, tampoco se sabría si sigue ahí.
         need(
             self.inputs.is_empty() || !self.outputs.is_empty(),
@@ -398,24 +413,25 @@ pub fn get(id: &str) -> Result<Routine, String> {
 
 /// Lee una rutina escrita como texto. Puede estar a medias: se comprueba al guardarla.
 pub fn parse(text: &str) -> Result<Routine, String> {
-    let mut r: Routine = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("No puedo leer la rutina (línea {}, columna {}): {e}", e.line(), e.column()))?;
+    let text = text.trim_start_matches('\u{feff}');
+    share::supported(text)?;
+    let mut r: Routine = serde_json::from_str(text).map_err(share::explain)?;
     // El identificador es de este equipo. Uno que llegue escrito reemplazaría a la tuya y usaría sus secretos.
     r.id.clear();
     Ok(r)
 }
 
+/// Tal como se guarda: con el número del formato y sin lo que está vacío.
 pub fn text(r: &Routine) -> String {
-    let mut r = r.clone();
-    r.id = String::new();
-    serde_json::to_string_pretty(&r).unwrap_or_default()
+    serde_json::to_string_pretty(&share::document(r, None)).unwrap_or_default()
 }
 
 /// Guarda una rutina nueva, sin `id`, o los cambios de una que ya existe. Devuelve su identificador.
 pub fn save(mut r: Routine) -> Result<String, String> {
     r.name = r.name.trim().into();
     r.check()?;
-    if r.id.is_empty() {
+    let new = r.id.is_empty();
+    if new {
         let base = slug(&r.name);
         let taken = |id: &str| store::home().join(file(id)).exists();
         r.id = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|i| !taken(i)).unwrap();
@@ -427,6 +443,10 @@ pub fn save(mut r: Routine) -> Result<String, String> {
         }
     }
     store::write(&file(&r.id), &text(&r))?;
+    if new {
+        // Si alguien borró a mano otra que se llamaba así, no hereda sus permisos.
+        let _ = fs::remove_file(store::home().join(memory_file(&r.id)));
+    }
     Ok(r.id)
 }
 

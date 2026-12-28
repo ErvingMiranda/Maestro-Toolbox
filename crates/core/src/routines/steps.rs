@@ -423,7 +423,7 @@ fn listens(at: &str) -> bool {
 }
 
 /// ¿Ya responde? Una dirección web tiene que contestar algo que no sea un error suyo; `equipo:puerto`, aceptar la conexión.
-pub(super) fn responds(ready: &str) -> bool {
+pub(super) fn responds(ready: &str, limit: Duration) -> bool {
     if let Some((scheme, rest)) = ready.split_once("://") {
         let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
         let full = if host.contains(':') {
@@ -434,7 +434,6 @@ pub(super) fn responds(ready: &str) -> bool {
         if !listens(&full) {
             return false;
         }
-        let limit = Duration::from_secs(3);
         let agent = ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
                 .timeout_global(Some(limit))
@@ -514,6 +513,7 @@ fn un_puerto_ocupado_se_cambia_por_otro() {
     let p = busy.local_addr().unwrap().port();
     let other = port(p, &[]).unwrap();
     assert!(other != p && other != 0);
-    assert!(responds(&format!("127.0.0.1:{p}")) && !responds(&format!("http://127.0.0.1:{other}/")));
+    let second = Duration::from_secs(1);
+    assert!(responds(&format!("127.0.0.1:{p}"), second) && !responds(&format!("http://127.0.0.1:{other}/"), second));
     assert_ne!(port(other, &[other]).unwrap(), other);
 }

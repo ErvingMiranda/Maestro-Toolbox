@@ -156,7 +156,12 @@ addEventListener('keydown', e => {
     $('pick').click();
   }
   // Un diálogo abierto se cierra solo, y el editor de rutinas puede tener cambios sin guardar.
-  if (k === 'escape' && !document.querySelector('dialog[open]') && $('ru-editor').hidden)
+  if (
+    k === 'escape' &&
+    !document.querySelector('dialog[open]') &&
+    $('ru-editor').hidden &&
+    $('ru-review').hidden
+  )
     $('answer').firstChild || (!$('start').hidden && $('q').value) ? clear() : home();
 });
 listen('tauri://drag-enter', () => $('win').classList.add('over'));
@@ -164,10 +169,11 @@ listen('tauri://drag-leave', () => $('win').classList.remove('over'));
 listen('tauri://drag-drop', e => {
   $('win').classList.remove('over');
   const [path] = e.payload.paths;
-  if (!path || !$('ru-editor').hidden) return; // no quita de delante lo que estás escribiendo
+  if (!path || !$('ru-editor').hidden || !$('ru-review').hidden) return; // no quita de delante lo que estás escribiendo
   const making = !$('rutinas').hidden;
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
-  making ? suggestFrom(path) : open(path);
+  if (making && /\.json$/i.test(path)) importFile(path);
+  else making ? suggestFrom(path) : open(path);
 });
 
 // Refracción real donde el motor es Chromium (Windows). En los demás queda el desenfoque.
@@ -202,7 +208,7 @@ refresh().then(async () => {
 // Se volvió a llamar a Maestro con la ventana ya abierta.
 listen('again', ({ payload }) => {
   if (payload) return jump(payload);
-  if (!$('reader').hidden || !$('ru-editor').hidden) return; // no quita de delante un documento ni lo que escribes
+  if (!$('reader').hidden || !$('ru-editor').hidden || !$('ru-review').hidden) return; // no quita de delante un documento ni lo que escribes
   home();
   $('q').select();
 });
