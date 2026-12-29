@@ -8,17 +8,19 @@ const SAID = {
   ready: 'Lista y funcionando',
   stopping: 'Deteniendo y recogiendo…',
   done: 'Terminó bien',
+  unfinished: 'Hizo lo suyo, pero quedó algo por recoger',
   failed: 'No se pudo completar',
   stopped: 'La detuviste',
   interrupted: 'Maestro se cerró antes de que terminara',
 };
-const isOver = v => ['done', 'failed', 'stopped', 'interrupted'].includes(v.state);
+const isOver = v => ['done', 'unfinished', 'failed', 'stopped', 'interrupted'].includes(v.state);
 let shelf = { list: [], history: [] };
 let runs = []; // las que están en marcha
 let beating = 0;
 const again = new Map(); // ejecución que se está deteniendo → con qué volver a empezar
 const unseen = new Set(); // las que fallaron y aún no has mirado
-let launched = {}; // cuándo se ejecutó cada una, para que un doble clic no la lance dos veces
+const launched = new Map(); // rutina → cuándo la ejecutaste y qué salió, para que un doble clic no la lance dos veces
+const sent = new Map(); // ejecuciones que aún no ha visto el pulso, y de qué rutina: pueden acabar antes de que mire
 
 const saved = id => shelf.list.find(s => s.id === id);
 const queues = new Map(); // rutina → lo que todavía se está guardando de ella
@@ -219,6 +221,9 @@ function optionField(id, c, value, set) {
         show(there);
         complain(e);
       }
+      // Quizá se repintó mientras se guardaba, y el campo que se ve es otro.
+      const seen = looks.get(`${id}/${c.id}`);
+      if (seen !== look) seen();
     };
     i.type = 'password';
     show(false);
@@ -290,9 +295,9 @@ function starButton(id, on, after) {
 // --- El pulso: lo que está en marcha ---
 
 async function start(id, setup) {
-  if (clock() - (launched[id] ?? 0) < 1.5) return;
+  if (clock() - (launched.get(id)?.at ?? 0) < 1.5) return;
   if (saved(id)?.routine && hasGap(saved(id).routine)) return void adaptRoutine(id);
-  launched[id] = clock();
+  launched.set(id, { at: Infinity }); // hasta que salga: guardar antes una contraseña puede tardar
   const pressed = touches;
   let run;
   try {
@@ -328,16 +333,20 @@ async function start(id, setup) {
       }
       return invoke('routine_start', { id, setup });
     });
+    launched.set(id, { at: clock(), run });
+    sent.set(run, id);
     calm();
     await beat();
     return run;
   } catch (e) {
-    if (!run) launched[id] = 0; // no llegó a empezar, así que puedes repetirlo enseguida
+    if (!run) launched.delete(id); // no llegó a empezar, así que puedes repetirlo enseguida
     complain(e);
   }
 }
 const halt = run => invoke('routine_stop', { run }).then(beat);
 function restart(v) {
+  // Ya acabó y quieres repetirla: eso no es un doble clic.
+  if (launched.get(v.routine)?.run === v.id) launched.delete(v.routine);
   if (isOver(v)) return start(v.routine, v.setup).then(run => run && openRoutine(v.routine, run));
   again.set(v.id, v.setup);
   return halt(v.id);
@@ -349,17 +358,24 @@ async function beat() {
   const mine = ++round,
     now = await invoke('routine_runs');
   if (mine !== round) return;
-  const gone = runs.filter(r => !now.some(n => n.id === r.id)),
+  const gone = [...runs, ...[...sent].map(([id, routine]) => ({ id, routine }))].filter(
+      (r, i, all) => !now.some(n => n.id === r.id) && all.findIndex(x => x.id === r.id) === i,
+    ),
     asking = now.filter(n => n.state === 'asking' && runs.find(r => r.id === n.id)?.state !== 'asking');
   const settled = now.some(n => n.state === 'ready' && runs.some(r => r.id === n.id && r.state !== 'ready'));
+  // Una que acaba está siempre en un sitio o en el otro: aquí hasta que se lea su resultado.
+  if (gone.length) {
+    await readShelf();
+    if (mine !== round) return;
+  }
   runs = now;
-  if (gone.length) await readShelf();
+  for (const id of [...sent.keys()]) if ([...now, ...gone].some(r => r.id === id)) sent.delete(id);
   for (const g of gone) {
     const end = shelf.history.find(h => h.id === g.id);
     if (again.has(g.id)) {
       const setup = again.get(g.id);
       again.delete(g.id);
-      launched[g.routine] = 0;
+      launched.delete(g.routine);
       start(g.routine, setup).then(
         // Solo si la sigues mirando: si te fuiste a otra pantalla, no te trae de vuelta.
         run => run && shown.run === g.id && !$('rutina').hidden && openRoutine(g.routine, run),
@@ -396,7 +412,7 @@ function beacon(ended) {
 function whereIs(v) {
   const main = v.steps.filter(s => !s.last),
     end = main.length - 1;
-  if (v.state === 'done' || v.state === 'ready') return end;
+  if (['done', 'unfinished', 'ready'].includes(v.state)) return end;
   const at = main.findIndex(s => s.state === 'running' || s.state === 'failed');
   return at >= 0
     ? at
@@ -408,11 +424,15 @@ function whereIs(v) {
 
 function whatNow(v) {
   // En una línea cabe el motivo o la explicación entera, y lo que ayuda es el motivo.
-  if (v.state === 'failed') return v.problem?.split('Lo último que dijo: ').pop() ?? SAID.failed;
-  if (v.can_clean && isOver(v)) return 'Quedó algo por recoger';
+  const left = isOver(v) && leftover(v),
+    why = v.state === 'failed' && (v.problem?.split('Lo último que dijo: ').pop() ?? SAID.failed);
+  if (left || why) return [left, why].filter(Boolean).join(' · ');
   const s = v.steps.find(s => s.state === 'running');
   return s && v.state !== 'asking' && v.state !== 'stopping' ? s.label : SAID[v.state];
 }
+
+// Lo que falta por hacer con una que ya acabó, acabara como acabara.
+const leftover = v => (v.can_clean ? 'Quedó algo por recoger' : '');
 
 const rows = new Map(); // ejecución → su fila, que se actualiza sin rehacerla
 function liveRow(v) {
@@ -443,7 +463,7 @@ function liveRow(v) {
     const text = whatNow(v);
     if (now.textContent !== text) now.textContent = text;
     // Los botones se rehacen solo si cambian, para no quitarles el foco.
-    const key = `${v.state}${v.links.length}`;
+    const key = `${v.state}${v.links.length}${v.can_clean}`;
     if (key === had) return;
     had = key;
     if (isOver(v)) {
@@ -525,16 +545,27 @@ function lastWords(s) {
   if (now) return now > 1 ? `${now} en marcha` : 'En marcha';
   const v = shelf.history.find(h => h.routine === s.id);
   if (!v) return 'Sin estrenar';
-  const how = { done: 'Terminó bien', failed: 'Falló', stopped: 'Usada', interrupted: 'Se interrumpió' };
-  return `${how[v.state]} · ${when(v.started)}`;
+  const how = {
+    done: 'Terminó bien',
+    unfinished: 'Sin recoger',
+    failed: 'Falló',
+    stopped: 'Usada',
+    interrupted: 'Se interrumpió',
+  };
+  const left = v.can_clean && v.state !== 'unfinished' ? ', sin recoger' : '';
+  return `${how[v.state]}${left} · ${when(v.started)}`;
 }
 
 function routineCard(s) {
   const c = el('article', 'routine'),
     r = s.routine;
   if (!r) {
-    const drop = button('Eliminar', () => removeRoutine(s.id, s.id));
-    c.append(el('h3', '', s.id), el('p', '', s.error), drop);
+    const foot = el('div', 'foot'),
+      acts = el('div', 'acts');
+    if (s.draft) acts.append(button('Editar', () => editRoutine(structuredClone(s.draft), s.error), 'solid'));
+    acts.append(button('Eliminar', () => removeRoutine(s.id, s.name)));
+    foot.append(acts);
+    c.append(el('h3', '', s.name), el('p', '', s.error), foot);
     return c;
   }
   const top = el('div', 'top'),
@@ -576,7 +607,7 @@ function paintCards() {
   $('ru-q').hidden = shelf.list.length < 7;
   if ($('ru-q').hidden) $('ru-q').value = ''; // un filtro que no se ve escondería rutinas
   const q = plain($('ru-q').value.trim()),
-    text = s => plain(`${s.routine?.name ?? s.id} ${s.routine?.about ?? ''}`);
+    text = s => plain(`${s.name} ${s.routine?.about ?? ''}`);
   const list = shelf.list.filter(s => text(s).includes(q));
   $('ru-list').replaceChildren(...list.map(routineCard));
   $('ru-empty').hidden = shelf.list.length > 0;
@@ -585,17 +616,16 @@ function paintCards() {
 
 VIEWS.rutinas = async () => {
   if (draft && !changed()) draft = null;
+  if (reviewing?.id && !Object.values(reviewing.answers).some(Boolean)) reviewing = null;
   view('rutinas');
-  $('ru-draft').hidden = !draft;
-  if (draft)
+  $('ru-draft').hidden = !draft && !reviewing;
+  if (draft || reviewing) {
+    const name = (draft ?? reviewing.arrival.routine).name.trim();
     $('ru-draft').replaceChildren(
-      el(
-        'span',
-        '',
-        `Dejaste a medias ${draft.name.trim() ? `«${draft.name.trim()}»` : 'una rutina nueva'}.`,
-      ),
-      button('Seguir', () => view('ru-editor')),
+      el('span', '', `Dejaste a medias ${name ? `«${name}»` : 'una rutina nueva'}.`),
+      button('Seguir', () => view(draft ? 'ru-editor' : 'ru-review')),
     );
+  }
   const mine = opening;
   try {
     await readShelf();
@@ -630,6 +660,13 @@ async function removeRoutine(id, name) {
   try {
     await invoke('routine_delete', { id });
     unsaved.delete(id);
+    // Lo que tuvieras a medias de ella ya solo se puede guardar como una nueva.
+    if (draft?.id === id) {
+      if (changed()) draft.id = '';
+      else draft = null;
+      had = new Map();
+    }
+    if (reviewing?.id === id) reviewing = null;
   } catch (e) {
     return problem(e);
   }
@@ -660,17 +697,24 @@ VIEWS.rutina = async id => {
 listen('closing', async () => {
   const names = [...new Set(runs.map(r => r.name))].join(', ');
   const yes = await ask(
-    'Hay rutinas en marcha',
+    names ? 'Hay rutinas en marcha' : 'Todavía estoy recogiendo',
     [
-      el('p', '', `Al cerrar Maestro se detiene: ${names}.`),
+      el(
+        'p',
+        '',
+        names ? `Al cerrar Maestro se detiene: ${names}.` : 'Maestro se cerrará cuando termine de recogerlo.',
+      ),
       el(
         'p',
         'muted',
         'Se cierran sus programas y se recoge lo que dejaron. Tus otros programas siguen igual.',
       ),
     ],
-    'Detener y cerrar',
+    names ? 'Detener y cerrar' : 'Cerrar',
   );
-  if (yes) $('win').classList.add('busy');
+  if (yes) {
+    $('win').classList.add('busy');
+    again.clear(); // las que ibas a reiniciar ya no vuelven a empezar
+  }
   invoke('routines_quit', { yes });
 });

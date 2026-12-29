@@ -79,17 +79,25 @@ function splitWords(text) {
   return out;
 }
 // «Con tu cuaderno» → `con_tu_cuaderno`, para nombrar la opción dentro de los pasos.
-const codeName = text =>
-  plain(text)
+function codeName(text) {
+  const id = plain(text)
     .replace(/ñ/g, 'n')
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_|_$/g, '')
     .slice(0, 30);
+  return id && !/[a-z]/.test(id) ? `opcion_${id}` : id; // `{2024}` no se entiende como un marcador
+}
 
 let draft = null, // la rutina que se está escribiendo
   original = '', // cómo estaba al empezar, como formulario y como texto
   written = '',
+  arriving = null, // si se está revisando una que llegó, lo elegido allí: { replace, memory }
   lastField = null; // dónde escribir un marcador al pulsarlo
+// Las opciones que ya estaban guardadas: cómo se llamaba cada una → la opción que se está cambiando.
+let had = new Map();
+// Las recién añadidas, que se llaman como su texto. Las demás conservan su nombre aunque cambies el texto: con él se
+// guardan su contraseña y lo último que elegiste, y lo leen tus scripts.
+const unnamed = new WeakSet();
 
 const labeled = (name, input, help) => {
   const l = el('label', 'field'),
@@ -121,6 +129,33 @@ function check(label, on, set, help) {
   return optionField('', c, String(on), v => set(v === 'true'));
 }
 const lines = text => text.split('\n').map(l => l.trim()).filter(Boolean); // prettier-ignore
+// Varias cosas en un campo, una por línea. Lo que no sale igual al volver a leerlo se enseña sin dejar tocarlo: con el
+// primer cambio se perdería.
+function linesField(name, value, write, read, set, help, more) {
+  const i = textInput(write(value), v => set(read(v)), more),
+    fits = JSON.stringify(read(i.value)) === JSON.stringify(value);
+  i.readOnly = !fits;
+  return labeled(name, i, fits ? help : 'Tiene algo que aquí no cabe. Cámbialo en «Ver como texto».');
+}
+// `--env=dev = Pruebas`: el valor llega hasta el primer « = » o, si no hay, hasta el primer signo.
+const writeChoices = list =>
+  list
+    .map(({ value, label }) => (label !== value || value.includes('=') ? `${value} = ${label}` : value))
+    .join('\n');
+const readChoices = text =>
+  lines(text).map(l => {
+    const sign = l.includes(' = ') ? ' = ' : '=',
+      [value, ...label] = l.split(sign);
+    return { value: value.trim(), label: label.join(sign).trim() || value.trim() };
+  });
+const writeEnv = env => Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n'); // prettier-ignore
+const readEnv = text =>
+  Object.fromEntries(
+    lines(text).map(l => {
+      const [name, ...value] = l.split('=');
+      return [name.trim(), value.join('=').trim()];
+    }),
+  );
 // Una ruta elegida, para un campo con marcadores: sus llaves son parte del nombre.
 const literal = path => path.replace(/[{}]/g, '$&$&');
 const pathInput = (value, set, what, more) => {
@@ -148,10 +183,14 @@ function mover(list, i) {
       const b = button(name, () => {
         const [x] = list.splice(i, 1);
         if (to !== null) list.splice(to, 0, x);
-        else if (list === draft.controls)
-          // Lo que dependía de ella se queda sin condición.
-          for (const s of own(x) ? [...draft.steps, ...draft.finally] : [])
-            s.when = s.when.filter(w => w.control !== x.id);
+        else if (list === draft.controls && own(x)) {
+          // Conservan su condición: sin ella, lo que solo se hacía si lo pedías se haría siempre.
+          const loose = [...draft.steps, ...draft.finally].filter(s => s.when.some(w => w.control === x.id));
+          if (loose.length)
+            tellForm(
+              `De «${x.label || x.id}» dependía ${loose.map(s => (s.label ? `«${s.label}»` : 'un paso sin nombre')).join(', ')}. Elige en «Cuándo» si ahora se hace siempre.`,
+            );
+        }
         paintDraft(to === null ? 0 : to - i);
       });
       b.setAttribute('aria-label', label);
@@ -163,9 +202,12 @@ function mover(list, i) {
   return box;
 }
 
-// Los que ya rellena Maestro: una opción no puede llamarse igual.
-const TAKEN = ['carpeta', 'datos', 'ejecucion', 'rama', 'commit', 'hoy', 'ahora'];
-const used = (id, o) => TAKEN.includes(id) || draft.controls.some(c => c !== o && c.id === id);
+// Los que ya rellena Maestro, y los que en un programa serían suyos (`MAESTRO_HOME`): una opción no puede llamarse igual.
+const TAKEN = ['carpeta', 'datos', 'ejecucion', 'rama', 'commit', 'hoy', 'ahora', 'home', 'ui_log'];
+const used = (id, o) =>
+  TAKEN.includes(id) ||
+  Object.keys(draft.ports).some(p => id === `puerto_${p}`) ||
+  draft.controls.some(c => c !== o && c.id === id);
 // En un texto pegado puede haber dos opciones con el mismo nombre: ahí no se sabe a cuál se refiere cada paso.
 const own = o => o.id && !used(o.id, o);
 function freeName(name, o) {
@@ -176,8 +218,7 @@ function freeName(name, o) {
 
 function optionEditor(o, i) {
   const box = el('div', 'piece'),
-    top = el('div', 'top'),
-    auto = !o.id || o.id === codeName(o.label);
+    top = el('div', 'top');
   // Al terminar de escribir, no con cada letra: a medio camino puede llamarse como otra.
   const call = id => {
     if (own(o)) rename(o.id, id);
@@ -186,8 +227,12 @@ function optionEditor(o, i) {
   };
   const id = textInput(o.id, () => {}),
     name = textInput(o.label, v => (o.label = v), { hint: 'Lo que verás al ejecutar' });
-  id.onchange = () => id.value.trim() && call(freeName(id.value.trim(), o));
-  name.onchange = () => (auto ? call(freeName(codeName(o.label), o)) : repaint());
+  id.onchange = () => {
+    if (!id.value.trim()) return repaint();
+    unnamed.delete(o);
+    call(freeName(id.value.trim(), o));
+  };
+  name.onchange = () => (!o.id || unnamed.has(o) ? call(freeName(codeName(o.label), o)) : repaint());
   name.setAttribute('aria-label', 'Texto de la opción');
   const kind = options(ASKED, o.kind, v => {
     o.kind = v;
@@ -200,17 +245,12 @@ function optionEditor(o, i) {
   if (o.kind === 'switch')
     box.append(check('Activada de entrada', o.default === 'true', v => (o.default = String(v))));
   else if (o.kind === 'choice') {
-    const text = o.options
-      .map(x => (x.label && x.label !== x.value ? `${x.value} = ${x.label}` : x.value))
-      .join('\n');
-    const read = v =>
-      (o.options = lines(v).map(l => {
-        const [value, ...label] = l.split('=').map(x => x.trim());
-        return { value, label: label.join('=') || value };
-      }));
-    const choices = textInput(text, read, { lines: 3 });
+    const list = o.options.map(x => ({ value: x.value, label: x.label || x.value })),
+      set = v => (o.options = v),
+      help = 'Una por línea: valor = lo que se lee',
+      choices = linesField('Qué se puede elegir', list, writeChoices, readChoices, set, help, { lines: 3 });
     choices.onchange = repaint;
-    box.append(labeled('Qué se puede elegir', choices, 'Una por línea: valor = lo que se lee'));
+    box.append(choices);
   } else if (o.kind === 'secret')
     box.append(
       el(
@@ -245,23 +285,20 @@ function optionEditor(o, i) {
   return box;
 }
 
-// Cambia `{antes}` por `{ahora}` donde se use la opción.
+// Al cambiar el nombre de una opción, cambia su marcador `{antes}` y su variable `MAESTRO_ANTES` donde se usen. Lo demás
+// que se llame igual es texto tuyo: el nombre de un paso, un archivo, o `{{antes}}`, que son llaves de verdad.
 function rename(before, now) {
   if (before === now) return;
-  const swap = x =>
-    typeof x === 'string'
-      ? x.replaceAll(`{${before}}`, `{${now}}`)
-      : Array.isArray(x)
-        ? x.map(swap)
-        : x && typeof x === 'object'
-          ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, swap(v)]))
-          : x;
-  for (const group of ['steps', 'finally'])
-    for (const s of draft[group]) {
-      const { script, ...rest } = s;
-      Object.assign(s, swap(rest), { script });
-      for (const w of s.when) if (w.control === before) w.control = now;
-    }
+  const mark = x => x.replace(/\{\{|\}\}|\{([a-z0-9_]+)\}/g, (all, id) => (id === before ? `{${now}}` : all)),
+    variable = new RegExp(`\\bMAESTRO_${before.toUpperCase().replace(/\W/g, '\\$&')}\\b`, 'g'),
+    code = x => x.replace(variable, `MAESTRO_${now.toUpperCase()}`);
+  for (const s of [...draft.steps, ...draft.finally]) {
+    for (const field of ['dir', 'ready', 'from', 'to', 'target']) s[field] = mark(s[field]);
+    s.cmd = s.cmd.map(x => code(mark(x)));
+    s.env = Object.fromEntries(Object.entries(s.env).map(([k, v]) => [k, mark(v)]));
+    s.script = code(s.script);
+    for (const w of s.when) if (w.control === before) w.control = now;
+  }
 }
 
 function stepEditor(s, i, group) {
@@ -343,22 +380,17 @@ function stepEditor(s, i, group) {
         ),
       );
     }
-    const env = Object.entries(s.env).map(([k, v]) => `${k}=${v}`);
-    const readEnv = v =>
-      (s.env = Object.fromEntries(
-        lines(v).map(l => [l.split('=')[0].trim(), l.slice(l.indexOf('=') + 1).trim()]),
-      ));
+    const env = v => (s.env = v);
     more.append(
       labeled(
         'Carpeta',
         textInput(s.dir, v => (s.dir = v), { mark: true }),
         'Dentro del proyecto. Vacía, su raíz',
       ),
-      labeled(
-        'Variables de entorno',
-        textInput(env.join('\n'), readEnv, { lines: 2, mark: true }),
-        'Una por línea: NOMBRE=valor',
-      ),
+      linesField('Variables de entorno', s.env, writeEnv, readEnv, env, 'Una por línea: NOMBRE=valor', {
+        lines: 2,
+        mark: true,
+      }),
     );
     // Los del final se hacen siempre, así que no se pueden saltar.
     if (s.kind === 'run' && draft.repo !== null && group === draft.steps)
@@ -443,7 +475,7 @@ function markers() {
   Object.assign(list, { '{hoy}': 'La fecha, como 2026-01-31', '{ahora}': 'La fecha y la hora' });
   for (const [mark, what] of Object.entries(list)) {
     const b = button(mark, () => {
-      if (!lastField?.isConnected) return;
+      if (!lastField?.isConnected || lastField.readOnly) return;
       lastField.setRangeText(mark, lastField.selectionStart, lastField.selectionEnd, 'end');
       lastField.dispatchEvent(new Event('input'));
       lastField.focus();
@@ -585,7 +617,11 @@ function paintDraft(jump = 0) {
     path,
     el('h3', '', 'Qué se elige antes de ejecutar'),
     ...draft.controls.map(optionEditor),
-    add('Añadir una opción', draft.controls, newOption),
+    add('Añadir una opción', draft.controls, () => {
+      const o = newOption();
+      unnamed.add(o);
+      return o;
+    }),
     el('h3', '', 'Pasos'),
     ...draft.steps.map((s, i) => stepEditor(s, i, draft.steps)),
     add('Añadir un paso', draft.steps, () => newStep('run')),
@@ -623,11 +659,14 @@ const giveUp = () =>
     'Salir sin guardar',
   );
 
-async function editRoutine(r, note = '') {
+// `from` es lo elegido al revisar una que llegó. Aún no está en ningún sitio, así que dejarla siempre se pregunta.
+async function editRoutine(r, note = '', from = null) {
   // Quizá dejaste otra a medias para mirar algo.
   if (!(await giveUp())) return view('ru-editor');
   draft = whole(r);
-  original = JSON.stringify(draft);
+  arriving = from;
+  original = from ? '' : JSON.stringify(draft);
+  had = new Map(r.id ? draft.controls.map(c => [c.id, c]) : []);
   view('ru-editor');
   $('ru-etitle').textContent = r.id ? `Editar ${r.name}` : 'Nueva rutina';
   $('ru-say').textContent = note;
@@ -646,11 +685,33 @@ async function asText(on) {
   $('ru-form').hidden = on;
   $('ru-swap').textContent = on ? 'Volver al formulario' : 'Ver como texto';
 }
-// Sin tocar el texto vale lo que ya había, aunque esté a medias.
-const fromText = async () =>
-  $('ru-text').value === written
-    ? draft
-    : whole({ ...(await invoke('routine_parse', { text: $('ru-text').value })), id: draft.id });
+// Deja en `draft` lo que dice el texto, y devuelve lo que hubo que quitarle. Sin tocarlo vale lo que ya había, aunque
+// esté a medias.
+async function takeText() {
+  if ($('ru-text').value === written) return [];
+  const [r, notes] = await invoke('routine_parse', { text: $('ru-text').value }),
+    now = whole({ ...r, id: draft.id });
+  // Aquí una opción es la misma si se sigue llamando igual.
+  for (const [id, c] of had) had.set(id, now.controls.find(x => x.id === c.id) ?? c);
+  draft = now;
+  written = $('ru-text').value;
+  return notes;
+}
+// Lo que fue de cada opción que ya estaba guardada: cómo se llama ahora o, si la quitaste y otra se llama así, nada.
+function renamed() {
+  const out = {};
+  for (const [id, c] of had) {
+    const now = draft.controls.includes(c) ? c.id : '';
+    if (now !== id && (now || draft.controls.some(x => x.id === id))) out[id] = now;
+  }
+  return out;
+}
+// Las opciones con una contraseña guardada que se borrará al guardar, porque ya no la piden.
+async function losing() {
+  if (!draft.id || !had.size) return [];
+  const stored = await invoke('routine_secrets', { id: draft.id });
+  return stored.map(id => had.get(id)).filter(c => c && !(draft.controls.includes(c) && c.kind === 'secret'));
+}
 $('ru-swap').onclick = async () => {
   $('ru-say').textContent = '';
   try {
@@ -658,9 +719,10 @@ $('ru-swap').onclick = async () => {
       await asText(true);
       return tellForm('Así se guarda en tu equipo, con tus carpetas. Para dársela a alguien, usa Compartir.');
     }
-    draft = await fromText();
+    const notes = await takeText();
     asText(false);
     paintDraft();
+    tellForm(notes.join(' '));
   } catch (e) {
     tellForm(e);
   }
@@ -669,12 +731,32 @@ const tellForm = e => ($('ru-say').textContent = String(e));
 $('ru-save').onclick = async () => {
   $('ru-save').disabled = true; // dos pulsaciones guardarían dos rutinas
   try {
-    const r = $('ru-text').hidden ? draft : await fromText(),
-      id = await invoke('routine_save', { routine: { ...r, folder: r.folder || null } });
-    versions.delete(id);
-    await readShelf();
-    draft = null;
-    openRoutine(id);
+    const notes = $('ru-text').hidden ? [] : await takeText(),
+      gone = (await losing()).map(c => `«${c.label}»`);
+    const sure =
+      !gone.length ||
+      (await ask(
+        '¿Borrar una contraseña guardada?',
+        [
+          el(
+            'p',
+            '',
+            `Al guardar estos cambios se borra la de ${gone.join(', ')}, que la rutina ya no pide.`,
+          ),
+        ],
+        'Guardar y borrarla',
+      ));
+    if (sure) {
+      const routine = { ...draft, folder: draft.folder || null },
+        id = arriving
+          ? await receive({ routine, memory: arriving.memory, answers: {} }, arriving.replace)
+          : await invoke('routine_save', { routine, renamed: renamed() });
+      versions.delete(id);
+      await readShelf();
+      draft = null;
+      openRoutine(id);
+      if (notes.length) card('Guardada', notes.join(' '));
+    }
   } catch (e) {
     tellForm(e);
   }

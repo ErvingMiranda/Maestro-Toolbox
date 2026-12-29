@@ -396,7 +396,9 @@ function actions(v) {
   const out = openers(v);
   if (v.state === 'stopping' || v.state === 'asking') return out;
   if (!isOver(v)) return [...out, button('Detener', () => halt(v.id)), button('Reiniciar', () => restart(v))];
-  out.push(button(v.state === 'failed' ? 'Reintentar' : 'Volver a ejecutar', () => restart(v), 'solid'));
+  const next = v.state === 'failed' ? 'Reintentar' : 'Volver a ejecutar';
+  // Con algo por recoger, lo primero es recogerlo.
+  out.push(button(next, () => restart(v), v.can_clean ? '' : 'solid'));
   // La rama puede haber avanzado desde entonces.
   if (v.version && !v.version.changes && v.setup.source?.from !== 'commit')
     out.push(
@@ -405,21 +407,23 @@ function actions(v) {
       ),
     );
   if (v.can_clean) {
-    const clean = button('Recoger lo que quedó', async () => {
-      clean.disabled = true;
-      clean.textContent = 'Recogiendo…';
-      const wrong = await invoke('routine_clean', { run: v.id }).then(() => null, String);
-      clean.disabled = false;
-      clean.textContent = 'Recoger lo que quedó';
-      await readShelf();
-      paintRun(true);
-      // Si falló un paso final, ya queda dicho en la propia ejecución.
-      if (wrong && !shelf.history.find(h => h.id === v.id)?.notes.includes(wrong)) problem(wrong);
-    });
-    out.push(
-      clean,
-      button('Descartar', async () => (await discard(v)) && paintRun(true)),
+    const clean = button(
+      'Recoger lo que quedó',
+      async () => {
+        clean.disabled = true;
+        clean.textContent = 'Recogiendo…';
+        const wrong = await invoke('routine_clean', { run: v.id }).then(() => null, String);
+        clean.disabled = false;
+        clean.textContent = 'Recoger lo que quedó';
+        await readShelf();
+        paintRun(true);
+        // Si falló un paso final, ya queda dicho en la propia ejecución.
+        if (wrong && !shelf.history.find(h => h.id === v.id)?.notes.includes(wrong)) problem(wrong);
+      },
+      'solid',
     );
+    out.unshift(clean);
+    out.push(button('Descartar', async () => (await discard(v)) && paintRun(true)));
   }
   return out;
 }
@@ -434,7 +438,8 @@ function pastRow(v) {
   b.dataset.state = v.state;
   if (shown.run === v.id) b.setAttribute('aria-current', 'true');
   b.append(el('b', '', when(v.started)));
-  b.append(el('span', '', [SAID[v.state], v.version?.label].filter(Boolean).join(' · ')));
+  const left = v.state !== 'unfinished' && leftover(v).toLowerCase();
+  b.append(el('span', '', [SAID[v.state], left, v.version?.label].filter(Boolean).join(' · ')));
   b.append(el('time', '', lapse(v.started, v.ended)));
   li.append(b);
   return li;
@@ -447,7 +452,7 @@ function paintRun(whole) {
   const mine = runs.filter(r => r.routine === s.id),
     past = shelf.history.filter(r => r.routine === s.id),
     v = mine.find(r => r.id === shown.run) ?? past.find(r => r.id === shown.run);
-  if (!v) shown.run = null;
+  if (!v && !sent.has(shown.run)) shown.run = null; // o acaba de empezar y aún no ha llegado
   if (v && stageNow?.shape === shape(v) && stageNow.box.isConnected) stageNow.set(v);
   else if (v) {
     stageNow = runStage(v);
@@ -459,7 +464,8 @@ function paintRun(whole) {
     box.append(el('h3', '', 'Qué hará'), preview(s));
     $('ru-stage').replaceChildren(box);
   }
-  const key = [...mine, ...past].map(r => r.id + r.state + (r.version?.sha ?? '')).join() + shown.run;
+  const key =
+    [...mine, ...past].map(r => r.id + r.state + r.can_clean + (r.version?.sha ?? '')).join() + shown.run;
   if (!whole && $('ru-tabs').dataset.key === key) return;
   $('ru-tabs').dataset.key = key;
   $('ru-tabs').hidden = !mine.length && !v;

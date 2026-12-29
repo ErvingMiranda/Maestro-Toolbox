@@ -41,12 +41,14 @@ async function refresh() {
   );
 }
 
+// Dice si la respuesta es la de lo que hay escrito.
 async function think() {
   const mine = ++turn,
     a = await invoke('think', { text: $('q').value });
-  if (mine !== turn) return; // llegó tarde: ya se escribió otra cosa
+  if (mine !== turn) return false; // llegó tarde: ya se escribió otra cosa
   answer = a;
   a ? card(a.title, a.body, a.action, a.kind) : $('answer').replaceChildren();
+  return true;
 }
 const clear = () => {
   $('q').value = '';
@@ -56,7 +58,7 @@ const clear = () => {
 };
 
 async function go() {
-  await think();
+  if (!(await think())) return; // la de antes ejecutaría otra cosa
   const a = answer;
   if (!a?.action) return;
   try {

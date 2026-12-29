@@ -357,6 +357,9 @@ textarea {
 .live[data-state='failed'] {
   border-left: 4px solid var(--bad);
 }
+.live[data-state='unfinished'] {
+  border-left: 4px solid var(--soft);
+}
 .live[data-state='failed'] .beads > i {
   background: var(--bad);
 }

@@ -38,7 +38,9 @@ async function chooseVersion(id) {
   let info = versions.get(id),
     pulls = null,
     tab = 'ramas',
-    typed = 0;
+    typed = 0,
+    listed = null, // lo que se buscaba al pintar la lista que se ve
+    waiting = null; // un Enter que espera a la lista de lo que acabas de escribir
   const pick = source => d.close(JSON.stringify(source));
   search.type = 'search';
   search.placeholder = 'Busca una rama, o pega un número, un enlace o un commit';
@@ -81,15 +83,24 @@ async function chooseVersion(id) {
     const mine = ++typed,
       text = search.value.trim(),
       q = plain(text),
-      out = [];
-    let number = null;
+      out = [],
+      number = text
+        ? await invoke('routine_pull', { text, repo: info?.slug ?? null }).catch(e => String(e))
+        : null;
+    if (mine !== typed) return;
+    const { stars } = saved(id).memory,
+      // La que se llama justo así va delante de todo lo que solo se le parece.
+      rank = b => (b.name === text ? 0 : plain(b.name) === q ? 1 : 2),
+      found = (tab === 'ramas' && info ? info.branches : [])
+        .filter(b => plain(b.name).includes(q))
+        .sort((a, b) => rank(a) - rank(b)),
+      exact = text ? found.filter(b => rank(b) < 2) : [];
     // Lo que se pega vale aunque no esté en la lista.
     if (text) {
-      number = await invoke('routine_pull', { text, repo: info?.slug ?? null }).catch(e => String(e));
-      if (mine !== typed) return;
       if (typeof number === 'string') out.push(el('p', 'notice', number));
       else if (number && !(Array.isArray(pulls) && pulls.some(p => p.number === number)))
         out.push(versionRow(`Pull Request ${number}`, [], 'Se busca al ejecutar', { from: 'pull', number }));
+      if (!number) out.push(...exact.flatMap(branchVersions).map(branchRow));
       if (/^[0-9a-f]{7,40}$/i.test(text))
         out.push(
           versionRow(`Commit ${text.slice(0, 7)}`, [], 'Se busca al ejecutar', {
@@ -104,24 +115,21 @@ async function chooseVersion(id) {
       else if (!pulls) out.push(el('p', 'muted busy', 'Preguntando a GitHub…'));
       else {
         // Un enlace no se parece a nada de la lista: el que nombra se reconoce por su número, y va primero.
-        const found = pulls
+        const near = pulls
           .filter(
             p => p.number === number || plain(`#${p.number} ${p.title} ${p.branch} ${p.author}`).includes(q),
           )
           .sort((a, b) => (b.number === number) - (a.number === number));
-        out.push(...found.map(pullRow));
-        if (!found.length && tab === 'prs')
-          out.push(el('p', 'muted', 'No hay ninguno abierto que coincida.'));
+        out.push(...near.map(pullRow));
+        if (!near.length && tab === 'prs') out.push(el('p', 'muted', 'No hay ninguno abierto que coincida.'));
       }
     }
     if (tab === 'ramas' && info) {
       if (info.error) out.push(el('p', 'notice', info.error));
-      const { stars } = saved(id).memory,
-        first = b =>
+      const first = b =>
           b.name === info.main || b.current || ['develop', 'main'].includes(b.name) || stars.includes(b.name),
-        found = info.branches.filter(b => plain(b.name).includes(q)),
         near = q ? [] : found.filter(first),
-        rest = found.filter(b => !near.includes(b));
+        rest = found.filter(b => !near.includes(b) && (number || !exact.includes(b)));
       if (near.length) out.push(el('h3', '', 'A mano'), ...near.flatMap(branchVersions).map(branchRow));
       if (rest.length) {
         if (near.length) out.push(el('h3', '', 'Todas, de la más reciente a la más antigua'));
@@ -130,6 +138,17 @@ async function chooseVersion(id) {
       if (!found.length && !out.length) out.push(el('p', 'muted', 'Ninguna rama se llama así.'));
     } else if (tab === 'ramas') out.push(el('p', 'muted busy', 'Leyendo las ramas…'));
     list.replaceChildren(...out);
+    listed = text;
+    if (waiting === text) confirm();
+  }
+  // Enter elige la primera. Si la lista todavía es de otra búsqueda, o no ha llegado lo que se busca, espera.
+  function confirm() {
+    const text = search.value.trim();
+    if (!text) return;
+    const here = listed === text,
+      first = here && list.querySelector('.version-row button');
+    waiting = !first && (!here || !(tab === 'prs' ? pulls : info)) ? text : null;
+    if (first) first.click();
   }
   function paintFoot() {
     const said = [];
@@ -170,17 +189,21 @@ async function chooseVersion(id) {
   ]) {
     const b = button(name, () => {
       tab = key;
+      waiting = null;
       if (key === 'prs' && !pulls) readPulls();
       paintList();
     });
     b.dataset.tab = key;
     tabs.append(b);
   }
-  search.oninput = paintList;
+  search.oninput = () => {
+    waiting = null;
+    paintList();
+  };
   search.onkeydown = e => {
-    if (e.key !== 'Enter') return;
+    if (e.key !== 'Enter' || e.isComposing) return;
     e.preventDefault();
-    list.querySelector('.version-row button')?.click();
+    if (!e.repeat) confirm(); // la tecla con la que abriste esto puede seguir apretada
   };
   d.replaceChildren(
     el('h2', '', 'Qué versión quieres ejecutar'),

@@ -440,3 +440,509 @@ test('una plantilla con avisos no dice que no encontró nada tuyo', () => {
   };
   assert.match(said([kept], []), /Se queda en el archivo/);
 });
+
+// --- El editor ---
+
+// El editor de una rutina ya guardada, con esa forma además de lo que siempre tiene.
+async function edit(extra, core = {}) {
+  const routine = { ...shelf({ last: {} }).list[0].routine, repo: null, controls: [], ...extra };
+  const p = page({
+    routines: () => shelf({ last: { source: null, values: {} } }),
+    routine_runs: () => [],
+    routine_secrets: () => [],
+    routine_save: () => 'web',
+    ...core,
+  });
+  p.run('paintDraft = () => {}');
+  await p.run('editRoutine')(routine);
+  p.ids.get('ru-text').hidden = true;
+  p.save = async () => {
+    p.ids.get('ru-save').onclick();
+    await settle();
+    return p.of('routine_save').at(-1)?.args;
+  };
+  // Escribir en un campo y salir de él.
+  p.type = (input, value) => {
+    input.value = value;
+    input.oninput?.();
+    input.onchange?.();
+  };
+  p.option = i => p.run(`optionEditor(draft.controls[${i}], ${i})`);
+  p.json = code => JSON.parse(p.run(`JSON.stringify(${code})`));
+  return p;
+}
+const all = n => [n, ...(n?.children ?? []).flatMap(all)];
+const field = (box, name) => all(box).find(x => x.tag === 'label' && texts(x.children[0]).startsWith(name));
+const run = extra => ({ kind: 'run', label: 'Uno', cmd: ['node'], ...extra });
+
+test('cambiar el texto de una opción guardada no le cambia el nombre', async () => {
+  const p = await edit({ controls: [{ ...control('clave'), kind: 'secret', label: 'Clave' }] });
+  const label = () => p.option(0).children[0].children[0];
+  p.type(label(), 'Clave local');
+  assert.deepEqual(p.json('[draft.controls[0].id, draft.controls[0].label]'), ['clave', 'Clave local']);
+  assert.deepEqual((await p.save()).renamed, {});
+  // La que se acaba de añadir se llama como su texto, hasta que le pongas nombre tú.
+  p.run('draft = blank(); had = new Map(); o = newOption(); unnamed.add(o); draft.controls.push(o)');
+  for (const [text, id] of [
+    ['Año', 'ano'],
+    ['Año de inicio', 'ano_de_inicio'],
+    ['2024', 'opcion_2024'],
+    ['Home', 'home_2'],
+  ]) {
+    p.type(label(), text);
+    assert.equal(p.run('draft.controls[0].id'), id);
+  }
+  p.type(field(p.option(0), 'Nombre dentro').children[1], 'propio');
+  p.type(label(), 'Otra cosa');
+  assert.equal(p.run('draft.controls[0].id'), 'propio');
+});
+
+test('al guardar se dice qué fue de cada opción', async () => {
+  const named = ids => ids.map(id => ({ ...control(id), label: id }));
+  const p = await edit({ controls: named(['a', 'b', 'c']) });
+  const rename = (i, id) => p.type(field(p.option(i), 'Nombre dentro').children[1], id);
+  // Dos que se cambian el nombre, y otra que ocupa el de una que quitaste.
+  rename(0, 'x');
+  rename(1, 'a');
+  rename(0, 'b');
+  p.run("draft.controls.splice(2, 1); draft.controls.push({ ...newOption(), id: 'c', label: 'c' })");
+  assert.deepEqual((await p.save()).renamed, { a: 'b', b: 'a', c: '' });
+
+  // Pasar por el texto no hace olvidar cuál es cuál.
+  const q = await edit(
+    { controls: named(['a', 'b']) },
+    { routine_text: () => 'antes', routine_parse: ({ text }) => [JSON.parse(text), ['aviso']] },
+  );
+  q.type(field(q.option(0), 'Nombre dentro').children[1], 'nueva');
+  q.ids.get('ru-text').hidden = false;
+  q.ids.get('ru-text').value = JSON.stringify({ name: 'Web', steps: [], controls: named(['nueva', 'z']) });
+  const sent = await q.save();
+  assert.deepEqual([sent.renamed, sent.routine.id], [{ a: 'nueva' }, 'web']);
+  assert.match(texts(q.ids.get('answer')), /aviso/);
+});
+
+test('guardar no borra una contraseña sin preguntar', async () => {
+  const p = await edit(
+    { controls: [{ ...control('clave'), kind: 'secret', label: 'Clave' }] },
+    { routine_secrets: () => ['clave'] },
+  );
+  p.run('asked = []; ask = async (title, body) => (asked.push(body), false)');
+  assert.ok(await p.save()); // sigue ahí: no hay nada que preguntar
+  p.run("draft = whole({ name: 'Web', id: 'web', steps: [] })");
+  await p.save();
+  assert.equal(p.of('routine_save').length, 1);
+  assert.match(p.run('asked').flat().map(texts).join(), /«Clave»/);
+  p.run('ask = async () => true');
+  await p.save();
+  assert.equal(p.of('routine_save').length, 2);
+});
+
+test('renombrar una opción solo cambia lo que habla de ella', async () => {
+  const p = await edit({
+    controls: [{ ...control('cliente'), kind: 'text', label: 'Cliente' }],
+    steps: [
+      run({
+        label: 'Avisar a {cliente}',
+        cmd: ['programa', '{cliente}', '{{cliente}}', '{{{cliente}}}', '%MAESTRO_CLIENTE%', '{"cliente":1}'],
+        script: 'echo $env:MAESTRO_CLIENTE $env:MAESTRO_CLIENTE_2 {cliente}',
+        env: { cliente: '{cliente}' },
+        inputs: ['{cliente}.lock'],
+        when: [{ control: 'cliente', is: '{cliente}' }],
+      }),
+    ],
+    finally: [{ kind: 'copy', label: 'Copia', from: '{cliente}/a', to: '{{cliente}}/{cliente}' }],
+  });
+  p.type(field(p.option(0), 'Nombre dentro').children[1], 'equipo');
+  const [step, end] = p.json('[draft.steps[0], draft.finally[0]]');
+  assert.deepEqual(step.cmd, [
+    'programa',
+    '{equipo}',
+    '{{cliente}}',
+    '{{{equipo}}}',
+    '%MAESTRO_EQUIPO%',
+    '{"cliente":1}',
+  ]);
+  assert.equal(step.script, 'echo $env:MAESTRO_EQUIPO $env:MAESTRO_CLIENTE_2 {cliente}');
+  assert.deepEqual(
+    [step.label, step.env, step.inputs, step.when],
+    [
+      'Avisar a {cliente}',
+      { cliente: '{equipo}' },
+      ['{cliente}.lock'],
+      [{ control: 'equipo', is: '{cliente}' }],
+    ],
+  );
+  assert.deepEqual([end.from, end.to], ['{equipo}/a', '{{cliente}}/{equipo}']);
+});
+
+test('quitar una opción no convierte lo que dependía de ella en algo que se hace siempre', async () => {
+  const when = [{ control: 'borrar', is: 'true' }];
+  const p = await edit({
+    controls: [{ ...control('borrar'), label: 'Borrar la base' }],
+    steps: [run({ label: 'Borrar los datos', when })],
+  });
+  const quit = all(p.option(0)).find(x => x.tag === 'button' && x.textContent === '×');
+  quit.onclick();
+  assert.deepEqual(p.json('[draft.controls, draft.steps[0].when]'), [[], when]);
+  assert.match(p.ids.get('ru-say').textContent, /«Borrar la base».*«Borrar los datos»/);
+  assert.ok(field(p.run('stepEditor(draft.steps[0], 0, draft.steps)'), 'Cuándo'));
+});
+
+test('lo que no cabe en una línea del formulario no se pierde al tocarlo', async () => {
+  const p = await edit({
+    controls: [
+      {
+        ...control('entorno'),
+        kind: 'choice',
+        options: [
+          { value: '--env=dev', label: 'Pruebas' },
+          { value: 'a=b', label: 'a=b' },
+          { value: 'x', label: 'x' },
+        ],
+      },
+    ],
+    steps: [
+      run({ env: { CERT: 'BEGIN\nabc=\nEND', MODO: 'a' } }),
+      run({ env: { URL: 'http://x/?a=b', VACIA: '' } }),
+    ],
+  });
+  const list = field(p.option(0), 'Qué se puede elegir').children[1];
+  assert.equal(list.readOnly, false);
+  list.value += '\nprod=Producción\nsuelta';
+  list.oninput();
+  assert.deepEqual(
+    p.json('draft.controls[0].options').map(o => [o.value, o.label]),
+    [
+      ['--env=dev', 'Pruebas'],
+      ['a=b', 'a=b'],
+      ['x', 'x'],
+      ['prod', 'Producción'],
+      ['suelta', 'suelta'],
+    ],
+  );
+  const env = i => field(p.run(`stepEditor(draft.steps[${i}], ${i}, draft.steps)`), 'Variables de entorno');
+  assert.equal(env(0).children[1].readOnly, true);
+  assert.match(texts(env(0)), /Ver como texto/);
+  const free = env(1).children[1];
+  assert.equal(free.readOnly, false);
+  free.value += '\nOTRA=c';
+  free.oninput();
+  assert.deepEqual(p.json('draft.steps[1].env'), { URL: 'http://x/?a=b', VACIA: '', OTRA: 'c' });
+});
+
+// --- Revisar, eliminar y cerrar ---
+
+const arrival = extra => ({
+  routine: { ...shelf({ last: {} }).list[0].routine, id: '' },
+  memory: { favorite: true, last: { source: null, values: {} }, stars: [], presets: [], trusted: [] },
+  needs: [],
+  twins: [],
+  free: 'Web',
+  missing: [],
+  notes: [],
+  problem: null,
+  ...extra,
+});
+
+test('abrir en el editor lo que llegó conserva lo elegido al revisarlo', async () => {
+  const twin = (id, place) => ({ id, name: 'Web', about: 'La mía.', place, same: false });
+  for (const replace of ['web', null]) {
+    const p = page({
+      routines: () => shelf({ last: { source: null, values: {} } }),
+      routine_runs: () => [],
+      routine_settle: ({ reviewed }) => reviewed.routine,
+      routine_receive: () => 'web',
+    });
+    await p.run('readShelf()');
+    p.run('paintDraft = () => {}');
+    p.run('review')(arrival({ twins: [twin('web', 'C:/uno'), twin('web-2', 'C:/dos')], free: 'Web (2)' }));
+    await settle();
+    // Con dos que se llaman igual se ve cuál es cuál, y ninguna sale elegida.
+    const said = texts(p.ids.get('rv-body'));
+    assert.match(said, /Ya tienes 2.*La mía\. C:\/uno.*La mía\. C:\/dos/);
+    p.run(`reviewing.replace = ${JSON.stringify(replace)}`);
+    p.ids.get('rv-edit').onclick();
+    await settle();
+    assert.equal(p.run('changed()'), true); // no está en ningún sitio: dejarla se pregunta
+    assert.equal(p.run('draft.name'), replace ? 'Web' : 'Web (2)');
+    p.ids.get('ru-text').hidden = true;
+    p.ids.get('ru-save').onclick();
+    await settle();
+    const [call] = p.of('routine_receive');
+    assert.deepEqual([call.args.replace, call.args.reviewed.memory.favorite], [replace, true]);
+    assert.equal(p.of('routine_save').length, 0);
+  }
+});
+
+test('una revisión a medias se puede seguir', async () => {
+  const p = page({
+    routines: () => shelf({ last: { source: null, values: {} } }),
+    routine_runs: () => [],
+  });
+  p.run('review')(arrival());
+  await settle();
+  p.ids.get('go-rutinas').onclick();
+  await settle();
+  assert.equal(p.ids.get('ru-draft').hidden, false);
+  assert.match(texts(p.ids.get('ru-draft')), /Dejaste a medias «Web»/);
+});
+
+test('eliminar una rutina que tenías a medias deja guardarla como nueva', async () => {
+  const p = await edit({}, { routine_delete: () => null });
+  p.run("draft.about = 'media hora de cambios'; ask = async () => true");
+  p.run("removeRoutine('web', 'Web')");
+  await settle();
+  const sent = await p.save();
+  assert.deepEqual([sent.routine.id, sent.renamed], ['', {}]);
+});
+
+test('una rutina que no vale se puede corregir, no solo eliminar', async () => {
+  const draft = { ...shelf({ last: {} }).list[0].routine, name: 'Vieja' };
+  const bad = { id: 'web', name: 'Vieja', routine: null, error: 'No vale', memory: {} };
+  const buttons = s =>
+    all(page({}).run('routineCard')(s))
+      .filter(x => x.tag === 'button')
+      .map(b => b.textContent);
+  assert.deepEqual(buttons({ ...bad, draft }), ['Editar', 'Eliminar']);
+  assert.deepEqual(buttons({ ...bad, draft: null }), ['Eliminar']);
+});
+
+// --- Elegir versión y escribir en la bandeja ---
+
+const tip = when => ({ sha: String(when).repeat(40).slice(0, 40), when, subject: 'x', author: 'Ana' });
+async function picker(core = {}) {
+  const info = {
+    slug: 'ejemplo/web',
+    main: 'main',
+    fetched: null,
+    branches: ['feat/main-menu', 'Main', 'main'].map((name, i) => ({ name, remote: tip(3 - i) })),
+  };
+  const p = page({
+    routines: () => shelf({ last: { source: null, values: {} } }),
+    routine_versions: () => info,
+    ...core,
+  });
+  await p.run('readShelf()');
+  p.run("chooseVersion('web')");
+  const dialog = p.ids.get('versions');
+  const [, search, tabs, list] = dialog.children;
+  p.chosen = [];
+  dialog.close = v => p.chosen.push(v && JSON.parse(v));
+  list.querySelector = () => {
+    const b = list.children.find(c => c.className === 'version-row')?.children[0];
+    if (b) b.click = () => b.onclick();
+    return b;
+  };
+  p.write = text => {
+    search.value = text;
+    search.oninput();
+  };
+  p.enter = more => search.onkeydown({ key: 'Enter', preventDefault() {}, ...more });
+  // Contesta la consulta más antigua sin contestar.
+  p.answer = async (name, value) => {
+    const call = p.of(name).find(c => !c.done);
+    call.done = true;
+    call.ok(value);
+    await settle();
+  };
+  await settle();
+  return Object.assign(p, { tabs, list });
+}
+
+test('Enter confirma lo que hay escrito, no la lista de antes', async () => {
+  const p = await picker();
+  p.write('#23');
+  p.enter();
+  assert.deepEqual(p.chosen, []);
+  await p.answer('routine_pull', 23);
+  assert.deepEqual(p.chosen, [{ from: 'pull', number: 23 }]);
+
+  // Si sigues escribiendo, ese Enter ya no vale.
+  const q = await picker();
+  q.write('#23');
+  q.enter();
+  q.write('#234');
+  await q.answer('routine_pull', 23);
+  await q.answer('routine_pull', 234);
+  assert.deepEqual(q.chosen, []);
+  q.enter();
+  assert.deepEqual(q.chosen, [{ from: 'pull', number: 234 }]);
+
+  // Con las ramas todavía sin leer, espera a que lleguen. Si no hay ninguna, no se queda esperando.
+  const slow = await picker({ routine_versions: null, routine_pull: () => null });
+  slow.write('main');
+  await settle();
+  slow.enter();
+  assert.deepEqual(slow.chosen, []);
+  await slow.answer('routine_versions', { main: 'main', branches: [{ name: 'main', remote: tip(1) }] });
+  assert.deepEqual(slow.chosen, [branch('main')]);
+  const none = await picker({ routine_pull: () => null });
+  none.write('nada');
+  await settle();
+  none.enter();
+  none.write('main');
+  await settle();
+  assert.deepEqual(none.chosen, []);
+});
+
+test('la rama que se llama justo así va antes que las que se parecen', async () => {
+  const pull = { number: 41, title: 'Arregla main', branch: 'x', author: 'otra', external: true };
+  const p = await picker({
+    routine_pull: () => null,
+    routine_pulls: () => [{ ...pull, updated: '2026-01-01' }],
+  });
+  p.enter({ repeat: true }); // la tecla con la que se abrió, y sin buscar nada
+  p.enter();
+  assert.deepEqual(p.chosen, []);
+  p.tabs.children[1].onclick();
+  await settle();
+  p.tabs.children[0].onclick();
+  for (const name of ['main', 'Main']) {
+    p.write(name);
+    await settle();
+    p.enter();
+    assert.deepEqual(p.chosen.pop(), branch(name));
+    // Cada una, una sola vez.
+    assert.equal(p.list.children.filter(c => c.className === 'version-row').length, 4);
+  }
+});
+
+test('dos Enter en la bandeja no ejecutan lo de la respuesta anterior', async () => {
+  const p = page({});
+  const ran = p.run('ran = []; VIEWS.rutina = id => ran.push(id); ran');
+  const q = p.ids.get('q'),
+    enter = () => p.ids.get('tray').onsubmit({ preventDefault() {} });
+  const say = async id => {
+    const call = p.of('think').find(c => !c.done);
+    call.done = true;
+    call.ok({ title: '', body: id, action: 'Ejecutar', view: 'rutina', path: id });
+    await settle();
+  };
+  q.value = 'rutina ensayo';
+  q.oninput();
+  await say('ensayo');
+  q.value = 'rutina ensayo final';
+  q.oninput();
+  enter();
+  enter();
+  while (p.of('think').some(c => !c.done)) await say('ensayo-final');
+  assert.deepEqual([...ran], ['ensayo-final']);
+});
+
+// --- Lo que termina antes de que nadie mire ---
+
+const past = extra => ({
+  routine: 'web',
+  name: 'Web',
+  icon: '',
+  state: 'failed',
+  started: 100,
+  ended: 100,
+  version: null,
+  setup: { source: null, values: {} },
+  chosen: [],
+  steps: [
+    { label: 'Abrir', kind: 'open', state: 'failed', detail: '', started: 100, ended: 100, last: false },
+  ],
+  notes: [],
+  links: [],
+  problem: 'No hay programa',
+  can_clean: false,
+  ...extra,
+});
+
+test('lo que acaba antes de la primera mirada se cuenta igual', async () => {
+  const over = [];
+  const runs = [];
+  const p = page({
+    routines: () => ({ ...shelf({ last: { source: null, values: {} } }), history: [...over] }),
+    routine_runs: () => [...runs],
+    routine_start: () => {
+      over.unshift(past({ id: `e${over.length + 1}` }));
+      return over[0].id;
+    },
+  });
+  await p.run('readShelf()');
+  p.run("$('rutinas').hidden = false; $('rutina').hidden = true");
+  const go = p.run("routineCard(saved('web'))").children.at(-1).children[1];
+  await go.onclick();
+  assert.match(p.run("lastWords(saved('web'))"), /^Falló/);
+  assert.equal(p.run("unseen.has('e1')"), true);
+  assert.match(texts(p.run("rows.get('e1')")), /No hay programa/);
+  // Un doble clic no la lanza dos veces, y «Reintentar» sí, aunque sea enseguida.
+  await go.onclick();
+  assert.equal(p.of('routine_start').length, 1);
+  p.run('restart(shelf.history[0])');
+  p.run('restart(shelf.history[0])');
+  await settle();
+  assert.equal(p.of('routine_start').length, 2);
+  assert.equal(p.run('sent.size'), 0);
+});
+
+test('pulsar otra vez mientras se guarda una contraseña no la ejecuta dos veces', async () => {
+  const p = await open();
+  p.run('now = 1.8e12; Date.now = () => now');
+  p.run("inLine('web', () => invoke('routine_secret', { id: 'web' }))");
+  p.run("$('ru-go').onclick(); now += 5000; $('ru-go').onclick()");
+  await settle();
+  assert.deepEqual(await p.all(), ['routine_secret', 'routine_start']);
+});
+
+test('lo que quedó por recoger se ve en la tarjeta, en la lista y por dentro', async () => {
+  const p = page({ routines: () => shelf({ last: { source: null, values: {} } }) });
+  await p.run('readShelf()');
+  const see = v => {
+    p.run('v => (shelf.history = [v])')(v);
+    return [
+      p.run("lastWords(saved('web'))"),
+      p.run('whatNow')(v),
+      texts(p.run('pastRow')(v)),
+      Array.from(p.run('actions')(v), b => b.textContent),
+      p.run('SAID')[v.state],
+    ];
+  };
+  const [card, line, row, acts, title] = see(
+    past({ id: 'e1', state: 'unfinished', problem: null, can_clean: true }),
+  );
+  assert.match(card, /^Sin recoger/);
+  for (const text of [line, row, title]) assert.match(text, /quedó algo por recoger/i);
+  assert.deepEqual(acts, ['Recoger lo que quedó', 'Volver a ejecutar', 'Descartar']);
+  // Que fallara no tapa que falta recogerlo, ni al revés.
+  const bad = see(past({ id: 'e2', can_clean: true }));
+  assert.match(bad[0], /^Falló, sin recoger/);
+  assert.match(bad[1], /Quedó algo por recoger · No hay programa/);
+  assert.match(bad[2], /No se pudo completar · quedó algo por recoger/);
+  assert.match(see(past({ id: 'e3', state: 'done' }))[0], /^Terminó bien/);
+  assert.deepEqual(see(past({ id: 'e4' }))[3], ['Reintentar']);
+});
+
+test('el campo de una contraseña dice la verdad aunque se repinte mientras se guarda', async () => {
+  for (const fails of [false, true]) {
+    const p = await open();
+    const make = () => {
+      const f = p.run("optionField('web', { kind: 'secret', id: 'clave', label: 'Clave' }, '', () => {})");
+      return f.children[1].children;
+    };
+    const there = async ids => {
+      for (const c of p.of('routine_secrets').filter(c => !c.done)) {
+        c.done = true;
+        c.ok(ids);
+      }
+      await settle();
+    };
+    const [old] = make();
+    await there(fails ? ['clave'] : []);
+    old.value = 'nueva';
+    old.onchange();
+    await settle();
+    const [seen, undo, drop] = make();
+    await there(fails ? ['clave'] : []);
+    const call = p.of('routine_secret')[0];
+    call.done = true;
+    fails ? call.fail('El almacén no contesta') : call.ok();
+    await settle();
+    await there(['clave']);
+    assert.match(seen.placeholder, fails ? /No se guardó/ : /Guardado en tu sistema/);
+    assert.deepEqual([undo.hidden, drop.hidden], [!fails, fails]);
+  }
+});

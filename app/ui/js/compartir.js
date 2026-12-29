@@ -273,7 +273,7 @@ function reviewParts(rv) {
     out.push(head);
   }
   for (const n of a.notes) out.push(el('p', 'notice bad', n));
-  if (a.twin) out.push(twinBox(rv));
+  if (a.twins.length) out.push(twinBox(rv));
   if (a.needs.length)
     out.push(
       el('h3', '', 'Adáptala a tu equipo'),
@@ -314,7 +314,8 @@ function reviewParts(rv) {
 }
 
 function twinBox(rv) {
-  const { twin } = rv.arrival,
+  const { twins, free } = rv.arrival,
+    [twin] = twins,
     box = el('fieldset', 'twin'),
     choice = (value, name, help) => {
       const l = el('label', 'check'),
@@ -332,13 +333,27 @@ function twinBox(rv) {
     el(
       'legend',
       '',
-      twin.same ? `Ya tienes esta rutina: «${twin.name}»` : `Ya tienes otra que se llama «${twin.name}»`,
+      twin.same
+        ? `Ya tienes esta rutina: «${twin.name}»`
+        : twins.length > 1
+          ? `Ya tienes ${twins.length} que se llaman «${twin.name}»`
+          : `Ya tienes otra que se llama «${twin.name}»`,
     ),
-    choice(null, 'Quedarme con las dos', `Se guardará como «${twin.free}»`),
     choice(
-      twin.id,
-      'Reemplazar la mía',
-      'La de ahora va a la Papelera. Si usa contraseñas, tendrás que escribirlas otra vez',
+      null,
+      twins.length > 1 ? 'Guardarla como otra más' : 'Quedarme con las dos',
+      `Se guardará como «${free}»`,
+    ),
+    // Con varias iguales de nombre, cada una dice lo suyo: reemplazar la que no era no se nota hasta que hace falta.
+    ...twins.map(t =>
+      choice(
+        t.id,
+        twins.length > 1 ? `Reemplazar «${t.name}» (${t.id})` : 'Reemplazar la mía',
+        [
+          ...(twins.length > 1 ? [t.about.replace(/\.$/, ''), t.place].filter(Boolean) : []),
+          'La de ahora va a la Papelera. Si usa contraseñas, tendrás que escribirlas otra vez',
+        ].join('. '),
+      ),
     ),
   );
   return box;
@@ -423,18 +438,20 @@ const reviewed = rv => ({
   memory: rv.memory ? rv.arrival.memory : null,
   answers: rv.answers,
 });
+async function receive(reviewed, replace) {
+  // En fila: una contraseña que se esté guardando es de la anterior y no puede llegar a la nueva.
+  const go = () => invoke('routine_receive', { reviewed, replace }),
+    id = await (replace ? inLine(replace, go) : go());
+  unsaved.delete(replace); // era para lo que hacía la anterior
+  return id;
+}
 $('rv-save').onclick = async () => {
   const rv = reviewing;
   $('rv-save').disabled = true;
   try {
     let { id } = rv;
     if (id) await invoke('routine_adapted', { id, answers: rv.answers });
-    else {
-      // En fila: una contraseña que se esté guardando es de la anterior y no puede llegar a la nueva.
-      const go = () => invoke('routine_receive', { reviewed: reviewed(rv), replace: rv.replace });
-      id = await (rv.replace ? inLine(rv.replace, go) : go());
-    }
-    unsaved.delete(rv.replace); // era para lo que hacía la anterior
+    else id = await receive(reviewed(rv), rv.replace);
     versions.delete(id);
     await readShelf();
     reviewing = null;
@@ -447,9 +464,16 @@ $('rv-save').onclick = async () => {
 $('rv-edit').onclick = async () => {
   const rv = reviewing;
   try {
-    const r = await invoke('routine_settle', { reviewed: reviewed(rv) });
+    const r = await invoke('routine_settle', { reviewed: reviewed(rv) }),
+      { replace, arrival } = rv;
     reviewing = null;
-    editRoutine({ ...r, id: '', name: rv.arrival.twin?.free ?? r.name }, 'Todavía no está guardada.');
+    // Lo elegido aquí sigue valiendo al guardarla desde el editor.
+    const mine = arrival.twins.find(t => t.id === replace),
+      note = mine
+        ? `Todavía no está guardada. Al guardarla reemplaza a «${mine.name}».`
+        : 'Todavía no está guardada.',
+      name = mine || !arrival.twins.length ? r.name : arrival.free;
+    editRoutine({ ...r, id: '', name }, note, { replace, memory: reviewed(rv).memory });
   } catch (e) {
     $('rv-say').textContent = String(e);
   }
