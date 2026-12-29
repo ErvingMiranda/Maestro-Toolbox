@@ -106,7 +106,7 @@ Espera a que termine. Si acaba con un código distinto de 0, falla y la rutina s
 | `limit` | número | Segundos de paciencia. Mira [lo que tarda](#lo-que-tarda-o-falla) |
 | `retries` | número | Veces que se repite si falla, hasta 10 |
 | `inputs` | lista de textos | Con `repo`: si estos archivos no cambiaron, el paso se salta |
-| `outputs` | lista de textos | Con `repo`: lo que deja preparado. Se conserva entre versiones |
+| `outputs` | lista de textos | Con `repo`: lo que deja preparado. Se conserva entre versiones, salvo que esta vez no toque |
 
 `cmd` **no pasa por una terminal**. No funcionan `&&`, `|`, `>`, `*` ni `$HOME`, y no hace falta escapar espacios:
 
@@ -124,15 +124,16 @@ El programa puede ser un nombre que esté en el PATH, una ruta completa o una ru
 
 El paso se repite si cambia uno de esos archivos, la orden o el valor de algo que use: una opción, `{rama}`, `{commit}`, un puerto o su variable `MAESTRO_…`. Con `{datos}`, `{ejecucion}`, `{ahora}` o `{azar…}` se repite siempre. Si un script que está en un archivo lee esas variables, Maestro no lo ve: pásalas en `env` para que cuenten.
 
-Tampoco se salta si falta algo de `outputs`, si falló o se cortó la vez anterior o si uno de esta rutina modificó sus `inputs`.
+Tampoco se salta si falta algo de `outputs`, si falló o se cortó la vez anterior, si otro paso trajo o modificó sus `inputs` o si cambia archivos que la versión ya trae.
 
-Varios pasos pueden dejar cosas en la misma carpeta, como instalar primero y añadir algo después. Van uno encima de otro:
+Saltar pasos no cambia el resultado: queda lo mismo que saldría empezando de cero. Varios pasos pueden dejar cosas en la misma carpeta, como instalar primero y añadir algo después. Van uno encima de otro:
 
-- Si repites el de abajo, se repiten también los de encima.
-- Si solo cambia el de encima y deja lo suyo en una carpeta propia, como `node_modules/.cliente`, se rehace solo ese.
-- Si lo que hay lo puso un paso que cambió, o que esta vez no toca por sus condiciones, la carpeta se vacía y se prepara desde cero. Así no queda nada de una opción que apagaste.
+- Si cambia el de abajo, o el orden, se repiten también los de encima.
+- Si cambia el de encima y lo suyo está en una carpeta que creó él, como `node_modules/.cliente`, se rehace solo ese. Si esa carpeta ya la había creado el de abajo, se rehacen los dos.
+- Lo que dejó un paso que esta vez no toca por sus condiciones se quita, también si es un paso `copy`. Así no queda nada de una opción que apagaste.
+- Si un paso usa algo que trae un paso `copy`, se repite siempre. Y con él, lo que deje cosas en su misma carpeta.
 
-Por eso conviene escribir `outputs` también en los pasos que se repiten siempre, si dejan algo ahí.
+Para eso Maestro se fía de `outputs`, así que escríbelo en todos los pasos que dejan algo, aunque se repitan siempre. Un paso con `outputs` y sin `inputs` trabaja sobre lo que ya dejó: sirve para una compilación que aprovecha la anterior.
 
 Los nombres de `inputs` cuentan con sus mayúsculas. Si uno no existe en esa versión, la rutina sigue y te avisa: no podría enterarse de sus cambios.
 

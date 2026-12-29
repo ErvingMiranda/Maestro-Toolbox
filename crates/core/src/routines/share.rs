@@ -1319,24 +1319,24 @@ pub fn export(id: &str, backup: bool, keep: &[usize]) -> Result<Export, String> 
 }
 
 /// Las opciones cuyo valor acaba siendo una contraseña, aunque no se llamen así: `DB_PASSWORD={dato}`. Se escribe algo
-/// reconocible en su lugar y se mira si parece una.
+/// reconocible en su lugar y se mira si parece una. Primero las seguras; después, todas las que podrían serlo. En medio de
+/// una orden o una función solo es seguro si se ve que la escribe de otra forma (`rewrites`).
 /// ponytail: sigue el dato hasta la variable de su paso. Si un script lo guarda antes en otra, o lo pone con `%s`, solo se
 /// avisa (`hollow`).
-fn feeds(r: &Routine, doc: &Value) -> Vec<String> {
-    const HERE: &str = "sondaDeMaestro0";
-    let mut out: Vec<String> = Vec::new();
+fn feeds(r: &Routine, doc: &Value) -> [Vec<String>; 2] {
+    let mut out = [Vec::new(), Vec::new()];
     for c in r.controls.iter().filter(|c| matches!(c.kind, ControlKind::Text | ControlKind::Choice)) {
         let marker = Regex::new(&format!(r"\{{\{{|\}}\}}|\{{{}\}}", c.id)).expect("un identificador");
         // `TOKEN_FILE={ruta}` dice dónde está, no cuál es: eso se nota en su valor.
         let values = [&c.default].into_iter().chain(c.options.iter().map(|o| &o.value));
-        let like = if values.into_iter().any(|v| v.contains(['/', '\\'])) { "sondaDe/Maestro0" } else { HERE };
+        let like = if values.into_iter().any(|v| v.contains(['/', '\\'])) { HERE[1] } else { HERE[0] };
         let mark = |t: &str| {
             let put = |m: &regex::Captures| if m[0].len() == 2 { m[0].to_string() } else { like.into() };
             marker.replace_all(t, put).into_owned()
         };
-        let mut found = false;
+        let mut found = [false, false];
         each(&mut doc.clone(), &mut Vec::new(), &mut |path, text| {
-            let Some(at) = place(doc, path).filter(|p| !found && matches!(p.spot, Spot::Marks | Spot::Script(_)))
+            let Some(at) = place(doc, path).filter(|p| !found[0] && matches!(p.spot, Spot::Marks | Spot::Script(_)))
             else {
                 return;
             };
@@ -1355,36 +1355,126 @@ fn feeds(r: &Routine, doc: &Value) -> Vec<String> {
                 format!(r"(?i)\$(?:env:)?(?:{names})\b|\$\{{(?:env:)?(?:{names})\b[^{{}}]*\}}|%(?:{names})%|!(?:{names})!"),
             ]
             .map(|re| Regex::new(&re).expect("nombres de variables"));
-            // Dentro de un texto: `{…}` y `${…}` de un programa, `$(…)` de una consola, o entre dos trozos con `+`. Tal cual
-            // o solo escrita de otra forma: en `$(pedir "$X")`, X es a quién se le pide, no la contraseña.
-            let one = format!("(?:{}|{})", reads[0], reads[1]);
-            let same =
-                r"(?:[\w.:\[\]]*(?:quote|quote_plus|encodeURIComponent|EscapeDataString|UrlEncode|str|String)\s*\(\s*)";
-            let one = format!(r"(?:{same}+{one}\s*\)+|{one})");
-            let inside = format!(
-                r#"["']\s*\+\s*{one}\s*\+\s*["']|\$?\{{\s*{one}[^{{}}]*\}}|\$\(\s*(?:(?:echo|printf)\b[^()|$]*)?{one}[^()]*\)"#
-            );
-            let joined = format!(r#"(["'])\s*\+\s*{one}|{one}\s*\+\s*(["'])"#);
-            let [inside, joined] = [inside, joined].map(|re| Regex::new(&re).expect("nombres de variables"));
-            let within = inside.replace_all(&base, like);
-            let within = joined.replace_all(&within, |m: &regex::Captures| match (m.get(1), m.get(2)) {
-                (Some(q), _) => format!("{like}{}", q.as_str()),
-                (_, q) => format!("{}{like}", q.map_or("", |q| q.as_str())),
-            });
+            let read = |a: &str, b: &str| reads[1].replace_all(&reads[0].replace_all(&base, a), b).into_owned();
+            let hit = |t: &str| {
+                let is = |h: &Hit| matches!(h.what, What::Secret { .. }) && t[h.at.clone()].contains(like);
+                t.contains(like) && scan(t, at.spot, &at.name).iter().any(is)
+            };
             // Suelta puede hacer falta entre comillas para que se lea como un valor; dentro de un texto, no.
             let quoted = format!("\"{like}\"");
-            for (text, shown) in [(&*within, like), (&*base, like), (&*base, &*quoted)] {
-                let new = reads[0].replace_all(text, &*quoted).into_owned();
-                let new = reads[1].replace_all(&new, shown).into_owned();
-                let hit = |h: &Hit| matches!(h.what, What::Secret { .. }) && new[h.at.clone()].contains(like);
-                found |= new.contains(like) && scan(&new, at.spot, &at.name).iter().any(hit);
+            found[0] |= hit(&read(&quoted, like)) || hit(&read(&quoted, &quoted));
+            for doubt in [false, true] {
+                let is = |m: Option<regex::Match>, call: bool| {
+                    m.is_some_and(|m| m.as_str().contains(like) && (doubt || rewrites(m.as_str(), like, call)))
+                };
+                // De dentro afuera: `btoa(`ana:${X}`)` necesita dos vueltas.
+                let mut now = read(like, like);
+                for n in 0..3 {
+                    let new = HOLES.replace_all(&now, |m: &regex::Captures| {
+                        let it = is(m.get(1).or(m.get(2)).or(m.get(3)), false) || is(m.get(4), true);
+                        if it { like.to_string() } else { m[0].to_string() }
+                    });
+                    let new = JOINED.replace_all(&new, |m: &regex::Captures| match (m.get(2), m.get(3)) {
+                        (it @ Some(_), _) if is(it, false) => format!("{like}{}", &m[1]),
+                        (_, Some(_)) => format!("{}{like}", &m[4]),
+                        _ => m[0].to_string(),
+                    });
+                    if new == now {
+                        break;
+                    }
+                    now = new.into_owned();
+                    found[usize::from(doubt)] |= hit(&now) || n == 0 && hit(&now.replace(like, &quoted));
+                }
             }
         });
-        if found {
+        for (out, _) in out.iter_mut().zip([found[0], found[0] || found[1]]).filter(|(_, f)| *f) {
             out.push(c.id.clone());
         }
     }
     out
+}
+
+/// Lo que va dentro de un texto: entre dos trozos con `+`, `{…}` y `${…}` de un programa, `$(…)` de una consola. Pero no
+/// `{ token: … }` ni `{ orden … }`, que llevan los suyos dentro.
+static HOLES: LazyLock<Regex> = LazyLock::new(|| {
+    let kinds = [
+        r#"["'`]\s*\+\s*([^+\n]+?)\s*\+\s*["'`]"#,
+        r"\$\{([^{}\n]*)\}",
+        r#"\{(\s*(?:sondaDe/?Maestro0[^{}\n]*|[A-Za-z_]\w*(?:[^\s\w{}:=][^{}\n]*)?|[^\w\s{}"'][^{}\n]*)\s*)\}"#,
+        r"\$\(((?:[^()\n]|\((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*\))*)\)",
+    ];
+    Regex::new(&kinds.join("|")).expect("regex fija")
+});
+
+/// Lo que se escribe en lugar de un dato para ver adónde va: el segundo, si puede ser una ruta.
+const HERE: [&str; 2] = ["sondaDeMaestro0", "sondaDe/Maestro0"];
+/// En una punta de un texto: `"Bearer " + clave`.
+static JOINED: LazyLock<Regex> = LazyLock::new(|| {
+    let it = HERE.join("|");
+    Regex::new(&format!(r#"(["'`])\s*\+\s*([^+\n;,]*?(?:{it})[^+\n;,]*)|({it})\s*\+\s*(["'`])"#)).expect("regex fija")
+});
+
+/// Las funciones que solo leen un dato o lo escriben de otra forma, y las palabras que las acompañan.
+#[rustfmt::skip]
+const FUNCTIONS: [&str; 58] = [
+    "quote", "quote_plus", "escape", "encodeuricomponent", "encodeuri", "escapedatastring", "urlencode", "str", "string",
+    "btoa", "b64encode", "urlsafe_b64encode", "from", "tostring", "encode", "decode", "strip", "trim", "trimstart",
+    "trimend", "replace", "replaceall", "lower", "upper", "tolowercase", "touppercase", "tobase64string", "getbytes",
+    "environ", "get", "getenv", "env", "getenvironmentvariable", "process", "os", "buffer", "base64", "urllib", "parse",
+    "uri", "convert", "text", "encoding", "utf", "utf8", "ascii", "system", "environment", "safe", "or", "s", "net",
+    "webutility", "httputility", "web", "http", "util", "url",
+];
+/// Lo mismo con las órdenes de una consola.
+const COMMANDS: [&str; 17] = [
+    "echo",
+    "printf",
+    "printenv",
+    "base64",
+    "tr",
+    "sed",
+    "awk",
+    "jq",
+    "cut",
+    "head",
+    "tail",
+    "xxd",
+    "od",
+    "rev",
+    "cat",
+    "tee",
+    "out-string",
+];
+
+/// Si lo que rodea a un dato solo lo escribe de otra forma, como `quote(X)` o `$(echo "$X" | base64)`. No si sirve para
+/// decidir o para preguntar a otro: en `pedir(X)`, `$(cat "$X")` o `X === 'ana' ? una : otra`, la contraseña es lo que sale.
+fn rewrites(text: &str, like: &str, call: bool) -> bool {
+    static TEXTS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#""[^"\n]*"|'[^'\n]*'|`[^`\n]*`"#).expect("regex fija"));
+    static PICKS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)[=!]=|[<>?]|&&|\b(?:and|in|is|not|if)\b|-[ci]?(?:eq|ne|gt|lt|ge|le|like|match|in|contains|not\w+|and)\b")
+            .expect("regex fija")
+    });
+    static CALLS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\w-]+)\s*[(\[]").expect("regex fija"));
+    // A una orden se le da así; `cat "$X"` mira dentro de un archivo.
+    static GIVEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"^\s*(?:echo|printf|printenv)\b|(?:<<<|--arg\s+\w+)\s*["']?[^"'\s]*¤"#).expect("regex fija")
+    });
+    let marked = text.replace(like, "¤");
+    let plain = TEXTS.replace_all(&marked, "¤").replace("??", "").replace("?.", ".").replace("||", " ");
+    let known = |w: &str, all: &[&str]| all.contains(&&*w.to_lowercase());
+    let mut parts = plain.split('|');
+    let first = parts.next().unwrap_or_default().trim();
+    let order = |p: &str| {
+        let name = p.split_whitespace().next().unwrap_or_default();
+        known(name, &COMMANDS) || name.to_lowercase().starts_with("convertto-")
+    };
+    if call && !(parts.all(order) && !plain.contains([';', '&'])) {
+        return false;
+    }
+    if call && first.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return order(first) && GIVEN.is_match(&marked);
+    }
+    !PICKS.is_match(first) && CALLS.captures_iter(first).all(|c| known(&c[1], &FUNCTIONS))
 }
 
 /// Las opciones que son una contraseña aunque no estén marcadas: por cómo se llaman o por dónde acaban.
@@ -1392,13 +1482,17 @@ pub(super) fn secretive(r: &Routine) -> Vec<String> {
     let named = r.controls.iter().filter(|c| {
         matches!(c.kind, ControlKind::Text | ControlKind::Choice) && sensitive(called(&c.id, &c.label), &c.default)
     });
-    let mut out: Vec<String> = named.map(|c| c.id.clone()).chain(feeds(r, &document(r, None))).collect();
-    // `postgres://ana:%s@…`: ahí va una contraseña y no se ve cuál. Ante la duda, a un código de fuera no se le da ninguna
-    // de las que usa ese paso.
+    let texts: Vec<&str> = r.controls.iter().filter(|c| c.kind == ControlKind::Text).map(|c| &*c.id).collect();
+    let [fed, unsure] = feeds(r, &document(r, None));
+    let mut out: Vec<String> = named.map(|c| c.id.clone()).chain(fed).collect();
+    // Ante la duda, a un código de fuera no se le da. Una lista sí: lo que se elige en ella no suele ser un secreto, y sin
+    // su valor dejarían de hacerse los pasos que dependen de él.
+    out.extend(unsure.into_iter().filter(|id| texts.contains(&&**id)));
+    // Si en `postgres://ana:%s@…` no se ve qué contraseña va, ninguna de las que usa ese paso.
     for s in r.steps.iter().chain(&r.finally) {
-        for found in s.cmd.iter().map(|t| hollow(r, t, true)).chain([hollow(r, &s.script, false)]).flatten() {
-            let all = r.controls.iter().filter(|c| found.is_empty() && c.kind == ControlKind::Text && s.uses(&c.id));
-            out.extend(all.map(|c| c.id.clone()).chain(found.clone()));
+        for (found, lost) in s.cmd.iter().map(|t| hollow(r, t, true)).chain([hollow(r, &s.script, false)]) {
+            out.extend(found);
+            out.extend(texts.iter().filter(|id| lost && s.uses(id)).map(|id| id.to_string()));
         }
     }
     out.sort();
@@ -1410,32 +1504,31 @@ pub(super) fn secretive(r: &Routine) -> Vec<String> {
 fn carried(r: &Routine, name: &str, marks: bool) -> Option<Vec<String>> {
     let is = |n: &str| n.eq_ignore_ascii_case(name);
     let mut from: Vec<&str> = Vec::new();
-    let mut known = name.to_uppercase().starts_with(&run::variable(""));
+    let ports = r.ports.keys().map(|p| format!("puerto.{p}"));
+    let mut known = BUILT_IN.iter().map(|b| b.to_string()).chain(ports).any(|n| is(&run::variable(&n)));
+    known |= marks && r.known(name);
     for c in r.controls.iter().filter(|c| marks && c.id == name || is(&run::variable(&c.id))) {
-        from.push(&c.id);
+        (known, from) = (true, [from, vec![&*c.id]].concat());
     }
     for (_, v) in r.steps.iter().chain(&r.finally).flat_map(|s| &s.env).filter(|(k, _)| is(k)) {
         known = true;
         from.extend(steps::names(v).unwrap_or_default());
     }
-    if from.is_empty() && !known && !(marks && r.known(name)) {
-        return None;
-    }
     let shown = r.controls.iter().filter(|c| matches!(c.kind, ControlKind::Text | ControlKind::Choice));
-    Some(shown.map(|c| c.id.clone()).filter(|id| from.contains(&id.as_str())).collect())
+    known.then(|| shown.map(|c| c.id.clone()).filter(|id| from.contains(&id.as_str())).collect())
 }
 
-/// Mira si lleva una dirección con usuario cuya contraseña se pone después, y qué opciones pueden acabar ahí: una lista
-/// vacía si no hay forma de saberlo. Nada si se ve que ya es una contraseña o que no sale de la rutina.
+/// Mira si lleva una dirección con usuario cuya contraseña se pone después: qué opciones acaban ahí, y si hay algo que no
+/// se sabe de dónde sale. Para saberlo hay que conocer todo lo que interviene, no solo una parte.
 /// ponytail: sigue las asignaciones que caben en una línea, no el programa entero.
-fn hollow(r: &Routine, text: &str, marks: bool) -> Option<Vec<String>> {
+fn hollow(r: &Routine, text: &str, marks: bool) -> (Vec<String>, bool) {
     static HOLE: LazyLock<Regex> = LazyLock::new(|| {
         let user = r#"(?:\$\([^()\n]*\)|\{[^{}\n]*\}|["']\s*\+[^+\n]+\+\s*["']|[^\s/@:"'{])*"#;
         let kinds = [
             r"%s",
             r"%\((\w+)\)s",
             r"\$?\{([^{}\n]*)\}",
-            r"\$\(((?:[^()\n]|\([^()\n]*\))*)\)",
+            r"\$\(((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*)\)",
             r"\$(?:env:)?(\w+)",
             r"[%!](\w+)[%!]",
             r#"["']\s*\+\s*([^\n]+?)\s*\+\s*[a-zA-Z]?["'`]"#,
@@ -1443,11 +1536,13 @@ fn hollow(r: &Routine, text: &str, marks: bool) -> Option<Vec<String>> {
         Regex::new(&format!("://{user}:(?:{})@", kinds.join("|"))).expect("regex fija")
     });
     static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z_]\w*").expect("regex fija"));
+    static ASIDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s(?:#|//).*$").expect("regex fija"));
+    let regex = |re: String| Regex::new(&re).expect("un nombre");
     let (mut found, mut lost) = (Vec::new(), false);
     for hole in HOLE.captures_iter(text) {
+        let (before, mut unsure) = (found.len(), false);
         let put = hole.iter().skip(1).flatten().next().map_or("", |m| m.as_str());
         let mut words: Vec<&str> = WORD.find_iter(put).map(|m| m.as_str()).collect();
-        // Si nada de lo que la forma sale de la rutina, como lo que devuelve una función, no se sabe qué es.
         let (mut seen, mut at) = (false, 0);
         while let Some(&word) = words.get(at) {
             at += 1;
@@ -1455,19 +1550,32 @@ fn hollow(r: &Routine, text: &str, marks: bool) -> Option<Vec<String>> {
                 (seen, found) = (true, [found, ids].concat());
                 continue;
             }
-            let set = format!(r"(?im)(?:^|[^\w.]){word}\s*(?::\s*\w+\s*)?=\s*([^=\s][^\n;]*)");
-            for c in Regex::new(&set).expect("un nombre").captures_iter(text) {
-                let value = c.get(1).map_or("", |m| m.as_str());
+            // Solo si todas las veces que recibe un valor están a la vista: ni un `read`, ni el argumento de una función.
+            let set = regex(format!(
+                r"(?im)(?:^|;)[ \t]*(?:(?:const|let|var|export|local)[ \t]+)?\$?{word}[ \t]*(?::[ \t]*\w+[ \t]*)?=\s*([^=\s][^\n;]*)"
+            ));
+            let all = regex(format!(r"(?i)\b{word}\s*(?::\s*\w+\s*)?[^\w\s=!<>.,;:)\]}}]?=[^=]"));
+            let other = regex(format!(
+                r"(?im)\b(?:read|def|function|for|foreach|param|lambda)\b[^\n;]*\b{word}\b|\b{word}\b[^\n=]*\)\s*=>"
+            ));
+            let values: Vec<&str> = set.captures_iter(text).filter_map(|c| c.get(1)).map(|m| m.as_str()).collect();
+            if values.is_empty() && FUNCTIONS.iter().chain(&COMMANDS).any(|f| f.eq_ignore_ascii_case(word)) {
+                continue;
+            }
+            unsure |= values.is_empty() || values.len() != all.find_iter(text).count() || other.is_match(text);
+            for value in values {
+                let value = &value[..ASIDE.find(value).map_or(value.len(), |m| m.start())];
                 let new: Vec<&str> = WORD.find_iter(value).map(|m| m.as_str()).filter(|w| !words.contains(w)).collect();
                 words.extend(new);
             }
         }
-        lost |= !seen;
+        // Lo que sí se conoce ahí puede ser solo a quién o dónde se le pide.
+        if unsure || !seen {
+            lost = true;
+            found.truncate(before);
+        }
     }
-    if lost {
-        return Some(Vec::new());
-    }
-    Some(found).filter(|f| !f.is_empty())
+    (found, lost)
 }
 
 fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, String> {
@@ -1489,7 +1597,7 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
         };
         (at.spot == Spot::Marks).then(|| ODD.replace_all(text, put).into_owned())
     });
-    let fed = feeds(&r, &doc);
+    let [fed, unsure] = feeds(&r, &doc);
     // De una opción se quitan todos sus valores o ninguno, así que basta con que uno sea sin duda una credencial.
     let mut certain: Vec<String> = Vec::new();
     walk(&mut doc, &mut |at, text| {
@@ -1642,6 +1750,14 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
         }
         notes.dedup();
     }
+    for c in r.controls.iter().filter(|c| c.kind == ControlKind::Text && !c.default.is_empty()) {
+        if unsure.contains(&c.id) && !hidden.contains(&c.id) {
+            notes.push(format!(
+                "«{}» se usa donde va una contraseña, y su valor se queda en el archivo. Si lo es, cámbiala a contraseña.",
+                c.label
+            ));
+        }
+    }
     for c in r.controls.iter().filter(|c| c.kind == ControlKind::Choice) {
         let why = if SECRET_NAME.is_match(&c.id) || SECRET_NAME.is_match(&c.label) {
             "se llama como una contraseña"
@@ -1688,8 +1804,8 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
                 || GIVEN.is_match(text)
         };
         let open = match at.spot {
-            Spot::Marks => hollow(&r, text, true).is_some(),
-            Spot::Script(_) => hollow(&r, text, false).is_some(),
+            Spot::Marks => hollow(&r, text, true) != (Vec::new(), false),
+            Spot::Script(_) => hollow(&r, text, false) != (Vec::new(), false),
             _ => false,
         };
         if open || order && (named() || keyed()) {

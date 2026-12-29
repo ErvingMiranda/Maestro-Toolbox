@@ -135,7 +135,7 @@
         "outputs": {
           "type": "array",
           "items": { "$ref": "#/definitions/dentro" },
-          "description": "Con `repo`: lo que deja preparado y se conserva entre versiones."
+          "description": "Con `repo`: lo que deja preparado. Se conserva entre versiones, salvo que una condición diga que esta vez no toca."
         },
         "ready": { "type": "string", "description": "En `serve`, cómo se sabe que está listo: una dirección web o equipo:puerto que responde, o `dice:` y un texto que escribe." },
         "limit": {

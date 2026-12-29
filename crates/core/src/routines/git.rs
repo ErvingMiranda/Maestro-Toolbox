@@ -162,7 +162,9 @@ fn cut_links(dir: &Path, keep: &[PathBuf]) -> io::Result<()> {
         let (path, kind) = (e.path(), e.file_type()?);
         if kind.is_symlink() {
             fs::remove_dir(&path).or_else(|_| fs::remove_file(&path))?;
-        } else if kind.is_dir() && !keep.contains(&path) {
+        } else if kind.is_dir()
+            && !keep.iter().any(|k| k.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase())
+        {
             cut_links(&path, keep)?;
         }
     }
@@ -635,8 +637,9 @@ impl Repo {
         }
     }
 
-    /// Pone `sha` en una copia de trabajo de Maestro. Lo que hubiera ahí se descarta, salvo `keep`.
-    pub fn place(&self, dir: &Path, sha: &str, keep: &[String], stop: Stop) -> Result<(), String> {
+    /// Pone `sha` en una copia de trabajo de Maestro. Lo que hubiera ahí se descarta, salvo `keep`. Dice si tuvo que
+    /// crearla: entonces no queda nada.
+    pub fn place(&self, dir: &Path, sha: &str, keep: &[String], stop: Stop) -> Result<bool, String> {
         let _turn = turn(&self.mirror, stop)?;
         let link = fs::read_to_string(dir.join(".git")).unwrap_or_default();
         let data = link.trim().strip_prefix("gitdir: ").map(|d| dir.join(d)).filter(|d| d.is_dir());
@@ -649,7 +652,7 @@ impl Repo {
             let mut c = git(&self.mirror)?;
             // Dos veces: una sola no vale si esa marca es de una copia con el mismo nombre que ya no está.
             c.args(["worktree", "add", "--force", "--force", "--detach"]).arg(dir).arg(sha);
-            return ask(&mut c, NETWORK, stop).map(drop);
+            return ask(&mut c, NETWORK, stop).map(|_| true);
         }
         if cfg!(windows) {
             let keep: Vec<PathBuf> = keep.iter().map(|k| dir.join(k)).collect();
@@ -659,9 +662,11 @@ impl Repo {
         let mut c = git(dir)?;
         c.args(["clean", "-ffdxq"]);
         for k in keep {
-            c.args(["-e", &format!("/{}", k.replace('\\', "/"))]);
+            // Es un patrón, y en `app/[id]` los corchetes son parte del nombre.
+            let own = |c: char| "[*?".contains(c).then_some('\\').into_iter().chain([c]);
+            c.args(["-e", &format!("/{}", k.replace('\\', "/").chars().flat_map(own).collect::<String>())]);
         }
-        ask(&mut c, NETWORK, stop).map(drop)
+        ask(&mut c, NETWORK, stop).map(|_| false)
     }
 
     /// Suelta lo que ya no usa ninguna copia de trabajo. Si nadie lo usa, el almacén entero: se rehace solo.
@@ -690,6 +695,15 @@ pub(super) fn untouched(dir: &Path, inputs: &[String], outputs: &[String]) -> bo
     let which = [list("literal", inputs), list("exclude,literal", outputs)].concat();
     let args = ["status", "--porcelain", "--ignored", "--untracked-files=normal", "--"];
     git(dir).and_then(|mut c| ask(c.args(args).args(which), LOCAL, None)).is_ok_and(|out| out.is_empty())
+}
+
+/// ¿Siguen como en su versión los archivos de esas carpetas que ya vienen en ella? Al volver a prepararla se deshará
+/// cualquier cambio en ellos.
+pub(super) fn intact(dir: &Path, places: &[String]) -> bool {
+    let which = places.iter().map(|p| format!(":(literal){}", p.replace('\\', "/")));
+    git(dir)
+        .and_then(|mut c| ask(c.args(["status", "--porcelain", "--untracked-files=no", "--"]).args(which), LOCAL, None))
+        .is_ok_and(|out| out.is_empty())
 }
 
 #[derive(Default)]

@@ -30,8 +30,10 @@ pub struct Env {
     /// Qué versión tiene, como se mostró al ejecutarla.
     pub label: String,
     pub used: i64,
-    /// Lo que ya está hecho en él: el resumen de cada paso que se puede saltar, esté en el orden que esté.
+    /// Lo que ya está hecho en él: el resumen de cada paso que dejó algo. Los que hay que rehacer llevan una marca.
     pub(super) stamps: BTreeSet<String>,
+    /// Lo que no existía hasta que lo puso un paso: quitarlo lo deja como estaba antes de él.
+    pub(super) own: BTreeSet<String>,
     pub(super) mirror: PathBuf,
     /// La usó código de fuera, que pudo dejar cambiado lo que hay instalado.
     pub(super) external: bool,

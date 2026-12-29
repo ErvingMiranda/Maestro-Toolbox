@@ -18,7 +18,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::ExitStatus,
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
@@ -251,10 +251,10 @@ struct Job {
     began: bool,
     /// Con código de fuera, las opciones que son una contraseña aunque no estén marcadas.
     fed: Vec<String>,
-    /// Los resúmenes de esta versión, para anotar cada paso que salga bien.
+    /// De cada paso que deja algo en la copia de trabajo, su resumen. Lo calcula `layers`.
     wanted: BTreeMap<usize, String>,
     /// Lo que un paso dice que necesita y no está en la versión.
-    absent: BTreeMap<usize, String>,
+    absent: BTreeMap<usize, Vec<String>>,
     services: Vec<Process>,
     /// Los reintentos gastados de cada paso, falle al empezar o cuando ya se había dado por abierto.
     retried: BTreeMap<usize, u32>,
@@ -939,9 +939,10 @@ impl Job {
             let sure = !self.wanted.contains_key(&n)
                 || step.inputs.is_empty()
                 || git::untouched(&self.dir, &step.inputs, &step.outputs);
-            if let Some(p) = self.absent.get(&n).filter(|_| sure) {
+            if let Some(l) = self.absent.get(&n).filter(|_| sure) {
                 self.live.note(format!(
-                    "No encuentro «{p}» en esta versión, así que «{}» no notará sus cambios. Mira que esté bien escrito, con sus mayúsculas.",
+                    "No encuentro «{}» en esta versión, así que «{}» no notará sus cambios. Mira que esté bien escrito, con sus mayúsculas.",
+                    l.join("» ni «"),
                     step.label
                 ));
             }
@@ -949,16 +950,16 @@ impl Job {
                 self.skip(at, "Sin cambios desde la última vez");
                 continue;
             }
-            let still = self.unstamp(n, step)?;
             if !sure {
-                // Nunca se dará por hecho, pero queda anotado quién escribió ahí.
-                self.wanted.entry(n).and_modify(|v| v.insert(0, ALWAYS));
+                self.again(n);
             }
+            self.begin(n)?;
             match self.doing(at, |j| j.step(at, step, stop, if step.kind == Kind::Serve { READY } else { RUN })) {
-                Ok(()) => self.stamp(n, step, still),
+                Ok(()) => self.done(n, step),
                 Err(e) if e == STOPPED => return Err(self.fallen.take().unwrap_or(e)),
                 Err(e) if step.optional => {
-                    self.live.note(format!("«{}» no salió bien y seguí sin él: {e}", step.label))
+                    self.again(n);
+                    self.live.note(format!("«{}» no salió bien y seguí sin él: {e}", step.label));
                 }
                 Err(e) => return Err(format!("«{}»: {e}", step.label)),
             }
@@ -1124,25 +1125,32 @@ impl Job {
         let mut set = |k: &str, v: &str| self.vars.map.insert(k.into(), v.into());
         set("rama", &version.label);
         set("commit", &version.sha);
-        let (wanted, absent) = self.stamps(&repo, &version.sha);
-        let skips = wanted.iter().map(|(n, v)| (&self.routine.steps[*n], v));
-        let ready: Vec<&String> =
-            skips.filter(|(s, _)| !s.inputs.is_empty() && self.applies(s)).map(|(_, v)| v).collect();
+        (self.wanted, self.absent) = self.layers(&repo, &version.sha);
+        let skips = |n: &usize, v: &str| !v.starts_with(AGAIN) && !self.routine.steps[*n].inputs.is_empty();
+        let ready: Vec<&String> = self.wanted.iter().filter(|(n, v)| skips(n, v)).map(|(_, v)| v).collect();
         let mut env = envs::take(&self.routine.id, &repo.mirror, &version.sha, version.external, &ready)?;
         self.dir = envs::dir(&env.name);
-        let [stamps, keep, extra] = self.settled(&env.stamps, &wanted);
-        (env.sha, env.label, env.stamps) = (version.sha.clone(), version.label.clone(), stamps);
+        let [good, left, extra] = self.settled(&env.stamps, &env.own);
+        (env.sha, env.label) = (version.sha.clone(), version.label.clone());
         // Antes de tocar nada: si lo anotado siguiera hablando de la versión anterior, se daría por hecho lo que no está.
+        // Lo que sobra sigue anotado hasta que se quite: si algo lo impide, la próxima vez se vuelve a intentar.
+        env.stamps = good.iter().cloned().chain(left.iter().map(|g| format!("{AGAIN}{}", plain(g)))).collect();
         let noted = envs::save(&env);
         // Ya está apartada: aunque eso falle, al terminar hay que devolverla.
         self.env = Some(env);
         noted?;
-        for p in extra.iter().map(|p| self.dir.join(p)).filter(|p| fs::symlink_metadata(p).is_ok()) {
-            let gone = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
-            gone.map_err(|e| format!("No pude limpiar {}: {e}", p.display()))?;
+        for p in &extra {
+            wipe(&self.dir.join(p))?;
         }
-        repo.place(&self.dir, &version.sha, &Vec::from_iter(keep), stop)?;
-        (self.wanted, self.absent) = (wanted, absent);
+        let keep: Vec<String> = good.iter().flat_map(|v| made(v)).map(String::from).collect();
+        let new = repo.place(&self.dir, &version.sha, &keep, stop)?;
+        if let Some(e) = &mut self.env {
+            // Si hubo que crearla, no queda nada de lo anotado. Fuera de lo que se conserva, lo que haya es de la versión.
+            e.stamps = if new { BTreeSet::new() } else { good };
+            let kept = |q: &String| !new && keep.iter().any(|o| within(q, o)) && there(&self.dir.join(q));
+            e.own.retain(kept);
+            envs::save(e)?;
+        }
         self.vars.map.insert("carpeta".into(), self.dir.to_string_lossy().into_owned());
         Ok((Mark::Done, format!("{} · {}", version.label, &version.sha[..7.min(version.sha.len())])))
     }
@@ -1201,126 +1209,192 @@ impl Job {
         Ok(())
     }
 
-    /// De cada paso que deja algo preparado, un resumen de lo que lo haría salir distinto y dónde lo deja. Los que no
-    /// dicen de qué dependen se repiten siempre, pero también se anotan: así se sabe quién escribió encima de quién.
-    fn stamps(&self, repo: &Repo, sha: &str) -> (BTreeMap<usize, String>, BTreeMap<usize, String>) {
-        let mut absent = BTreeMap::new();
-        let mut one = |n: usize, s: &Step| {
+    /// Los pasos de esta ejecución que dejan algo en la copia de trabajo, en orden, y lo que no se encontró de `inputs`.
+    /// Van como capas: de cada uno, un resumen de todo lo que lo haría salir distinto, incluidos los de debajo, y dónde
+    /// deja lo suyo. Los que se repiten siempre también cuentan: así se sabe quién escribió encima de quién.
+    fn layers(&self, repo: &Repo, sha: &str) -> (BTreeMap<usize, String>, BTreeMap<usize, Vec<String>>) {
+        let mut all: BTreeMap<usize, String> = BTreeMap::new();
+        let mut absent: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+        for (n, s) in self.routine.steps.iter().enumerate().filter(|(_, s)| self.applies(s) && !self.withheld(s)) {
+            let outs = match s.kind {
+                Kind::Run => s.outputs.clone(),
+                Kind::Copy => self.inner(&s.to).into_iter().collect(),
+                _ => Vec::new(),
+            };
+            if outs.is_empty() {
+                continue;
+            }
             let mut h = Sha256::new();
             let mut add = |t: &str| {
                 h.update((t.len() as u64).to_le_bytes());
                 h.update(t);
             };
-            add(&s.script);
-            s.env.keys().for_each(|k| add(k));
-            let texts = s.texts();
-            texts.iter().for_each(|t| add(t));
-            // Cuenta cuánto vale cada dato que usa, sea como marcador o como variable. La carpeta no: el resumen es de
-            // una copia, y siempre está en el mismo sitio.
-            for (k, v) in self.vars.map.iter().filter(|(k, _)| *k != "carpeta" && !s.inputs.is_empty()) {
-                let var = variable(k);
-                let marked = |t: &&String| steps::names(t).is_ok_and(|n| n.contains(&k.as_str())) || t.contains(&var);
-                if s.script.contains(&var) || texts.iter().any(marked) {
-                    add(k);
-                    add(v);
-                }
+            // Lo que se copia puede ser distinto cada vez, así que ni eso ni lo que se haga con ello se da por hecho.
+            let mut again = false;
+            for m in self.under(&all, n, &outs) {
+                add(&all[&m]);
+                again |=
+                    s.kind == Kind::Run && (self.routine.steps[m].kind == Kind::Copy || all[&m].starts_with(AGAIN));
             }
-            for p in &s.inputs {
-                add(p);
-                let there = repo.blob(sha, p);
-                if there.is_empty() {
-                    absent.insert(n, p.clone());
+            if s.kind == Kind::Run {
+                add(&s.script);
+                s.env.keys().for_each(|k| add(k));
+                let texts = s.texts();
+                texts.iter().for_each(|t| add(t));
+                // Cuenta cuánto vale cada dato que usa, sea como marcador o como variable. La carpeta no: el resumen es
+                // de una copia, y siempre está en el mismo sitio.
+                for (k, v) in self.vars.map.iter().filter(|(k, _)| *k != "carpeta" && !s.inputs.is_empty()) {
+                    let var = variable(k);
+                    let marked =
+                        |t: &&String| steps::names(t).is_ok_and(|n| n.contains(&k.as_str())) || t.contains(&var);
+                    if s.script.contains(&var) || texts.iter().any(marked) {
+                        add(k);
+                        add(v);
+                    }
                 }
-                add(&there);
+                for p in &s.inputs {
+                    add(p);
+                    let there = repo.blob(sha, p);
+                    if there.is_empty() {
+                        absent.entry(n).or_default().push(p.clone());
+                    }
+                    add(&there);
+                }
+                // Lo que la versión ya trae en ese sitio.
+                outs.iter().for_each(|o| add(&repo.blob(sha, o)));
             }
             let sum: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
-            format!("{sum}\t{}", s.outputs.join("\t"))
+            let mark = if again { AGAIN.to_string() } else { String::new() };
+            all.insert(n, format!("{mark}{sum}\t{}", outs.join("\t")));
+        }
+        (all, absent)
+    }
+
+    /// Las capas sobre las que se hace un paso: las anteriores que escriben donde él, o en algo que mira.
+    fn under(&self, all: &BTreeMap<usize, String>, n: usize, outs: &[String]) -> Vec<usize> {
+        let inputs = &self.routine.steps[n].inputs;
+        let rests = |v: &str| shared(outs, made(v)) || shared(inputs, made(v));
+        all.range(..n).filter(|(_, v)| rests(v)).map(|(m, _)| *m).collect()
+    }
+
+    /// Adónde copia, si es dentro de la copia de trabajo.
+    fn inner(&self, to: &str) -> Option<String> {
+        let to = self.vars.fill(&to.replace("{carpeta}", ".")).ok()?;
+        let mut at: Vec<String> = Vec::new();
+        for c in Path::new(to.trim()).components() {
+            match c {
+                Component::Normal(p) => at.push(p.to_string_lossy().into()),
+                Component::CurDir => {}
+                Component::ParentDir => drop(at.pop()?),
+                _ => return None,
+            }
+        }
+        (!at.is_empty()).then(|| at.join("/"))
+    }
+
+    /// De lo anotado en una copia de trabajo: lo que vale tal como está, lo que sobra y las carpetas que hay que quitar a
+    /// mano, porque están dentro de otras que se conservan. Lo demás lo limpia Git. Tiene que quedar lo mismo que saldría
+    /// empezando de cero.
+    fn settled(&self, noted: &BTreeSet<String>, own: &BTreeSet<String>) -> [BTreeSet<String>; 3] {
+        let mut good: Vec<(usize, &String)> = Vec::new();
+        for (n, v) in &self.wanted {
+            let outs: Vec<String> = made(v).map(String::from).collect();
+            let firm = self.under(&self.wanted, *n, &outs).iter().all(|m| good.iter().any(|(g, _)| g == m));
+            if firm && !v.starts_with(AGAIN) && noted.contains(v) && outs.iter().all(|o| self.dir.join(o).exists()) {
+                good.push((*n, v));
+            }
+        }
+        let mut good: Vec<&String> = good.into_iter().map(|(_, v)| v).collect();
+        let mut left: Vec<&String> = noted.iter().filter(|g| !good.contains(g)).collect();
+        // Una carpeta que no existía antes de su paso se puede quitar sin tocar lo de debajo, si no lleva a otro sitio.
+        let removable = |q: &str, good: &[&String]| {
+            !good.iter().flat_map(|v| made(v)).any(|o| within(o, q)) && real(&self.dir, Path::new(q))
         };
-        let list = self.routine.steps.iter().enumerate();
-        let list = list.filter(|(_, s)| s.kind == Kind::Run && !s.outputs.is_empty());
-        (list.map(|(n, s)| (n, one(n, s))).collect(), absent)
-    }
-
-    /// De lo anotado en una copia, lo que esta vez sigue valiendo, las carpetas que no se vacían y lo que sobra dentro de
-    /// ellas. Los pasos que comparten carpeta van uno encima de otro: vale lo de abajo, hasta el primero que falta o que ha
-    /// cambiado, siempre que no quede encima algo que esta vez no se pide.
-    fn settled(&self, noted: &BTreeSet<String>, wanted: &BTreeMap<usize, String>) -> [BTreeSet<String>; 3] {
-        fn plain(g: &str) -> &str {
-            g.strip_prefix(ALWAYS).unwrap_or(g)
-        }
-        let asked = wanted.iter().filter(|(n, _)| self.applies(&self.routine.steps[**n]));
-        let asked: Vec<&String> = asked.map(|(_, v)| v).collect();
-        let [mut stamps, mut keep, mut extra]: [BTreeSet<String>; 3] = Default::default();
-        let mut rest: Vec<&String> = asked.iter().copied().chain(noted).collect();
-        while let Some(first) = rest.pop() {
-            // Todo lo que comparte carpeta, directamente o a través de otro.
-            let mut group = vec![first];
-            while let Some(i) = rest.iter().position(|g| group.iter().any(|o| shared(made(o), made(g)))) {
-                group.push(rest.swap_remove(i));
-            }
-            let put: Vec<&String> = noted.iter().filter(|g| group.contains(g)).collect();
-            let there = |v: &&String| put.iter().any(|g| plain(g) == **v);
-            let layers: Vec<&String> = match asked.iter().any(|v| group.contains(v)) {
-                true => asked.iter().copied().filter(|v| group.contains(v)).take_while(there).collect(),
-                // Nadie lo usa esta vez: se guarda para cuando vuelvas a encender su opción.
-                false => wanted.values().filter(there).collect(),
+        loop {
+            let fits = |p: &str, o: &str| own.iter().any(|q| within(p, q) && within(q, o) && removable(q, &good));
+            let spoilt = |v: &&String| {
+                let mut gone = left.iter().flat_map(|g| made(g));
+                gone.any(|p| made(v).any(|o| shared([p], [o]) && !fits(p, o)))
             };
-            // Abajo tiene que haber algo que valga. Si es uno que se repite siempre, se haría sobre lo suyo de otro día.
-            let layers = if layers.first().is_some_and(|v| noted.contains(*v)) { layers } else { Vec::new() };
-            let (good, left): (Vec<&String>, Vec<&String>) =
-                put.iter().partition(|g| layers.iter().any(|v| *v == plain(g)));
-            let folders: Vec<&str> = layers.iter().flat_map(|v| made(v)).collect();
-            // Si lo que sobra tiene su propia carpeta dentro de otra, basta con quitar esa.
-            if left.iter().flat_map(|g| made(g)).all(|p| self.apart(p, &folders)) {
-                stamps.extend(good.into_iter().cloned());
-                keep.extend(folders.into_iter().map(String::from));
-                extra.extend(left.iter().flat_map(|g| made(g)).map(String::from));
-            }
+            // Si no, lo de debajo se rehace. Se empieza por arriba, para no quitar más de lo necesario.
+            let Some(i) = good.iter().rposition(spoilt) else { break };
+            left.push(good.remove(i));
         }
-        [stamps, keep, extra]
-    }
-
-    /// ¿Está dentro de una de esas carpetas, sin llevarse ninguna por delante? A través de un enlace sería de otro.
-    fn apart(&self, path: &str, folders: &[&str]) -> bool {
-        let path = Path::new(path);
-        let up = path.parent().unwrap_or(path);
-        let real = || Some(fs::canonicalize(self.dir.join(up)).ok()? == fs::canonicalize(&self.dir).ok()?.join(up));
-        folders.iter().any(|f| path.starts_with(f))
-            && !folders.iter().any(|f| Path::new(f).starts_with(path))
-            && (!self.dir.join(up).exists() || real() == Some(true))
+        let loose = |q: &&String| {
+            left.iter().flat_map(|g| made(g)).any(|p| within(p, q))
+                && good.iter().flat_map(|v| made(v)).any(|o| within(q, o))
+                && removable(q, &good)
+        };
+        let extra = own.iter().filter(loose).cloned().collect();
+        [good.into_iter().cloned().collect(), left.into_iter().cloned().collect(), extra]
     }
 
     fn unchanged(&self, n: usize, s: &Step) -> bool {
-        let Some(e) = self.env.as_ref().filter(|_| !s.inputs.is_empty()) else { return false };
-        self.wanted.get(&n).is_some_and(|v| e.stamps.contains(v)) && s.outputs.iter().all(|o| self.dir.join(o).exists())
+        let (Some(e), Some(v)) = (&self.env, self.wanted.get(&n)) else { return false };
+        let made = || s.outputs.iter().all(|o| self.dir.join(o).exists());
+        !s.inputs.is_empty() && !v.starts_with(AGAIN) && e.stamps.contains(v) && made()
     }
 
-    /// Antes de hacer un paso, olvida lo anotado de todos los que escriben donde él, y lo guarda: si falla o se corta a
-    /// medias, la próxima vez no se da por bueno. Devuelve lo que vuelve a valer si sale bien.
-    fn unstamp(&mut self, n: usize, s: &Step) -> Result<BTreeSet<String>, String> {
-        let Some(e) = &mut self.env else { return Ok(BTreeSet::new()) };
-        let gone;
-        (gone, e.stamps) = std::mem::take(&mut e.stamps).into_iter().partition(|g| shared(&s.outputs, made(g)));
-        if gone.is_empty() {
-            return Ok(gone);
+    /// La próxima vez habrá que rehacer este paso, y con él lo que se haga encima.
+    fn again(&mut self, n: usize) {
+        let mut outs: Vec<String> = Vec::new();
+        for (m, v) in self.wanted.range_mut(n..) {
+            if *m == n || shared(&outs, made(v)) || shared(&outs, &self.routine.steps[*m].inputs) {
+                outs.extend(made(v).map(String::from));
+                if !v.starts_with(AGAIN) {
+                    v.insert(0, AGAIN);
+                }
+            }
         }
-        envs::save(e)?;
-        // Los de antes siguen ahí debajo, si esta vez se hicieron: de dos alternativas que dejan lo mismo solo queda la
-        // última. Los de después se hicieron sobre lo que ahora se rehace.
-        let before = |g: &String| self.wanted.range(..n).any(|(m, v)| v == g && self.applies(&self.routine.steps[*m]));
-        Ok(gone.into_iter().filter(before).collect())
     }
 
-    fn stamp(&mut self, n: usize, s: &Step, still: BTreeSet<String>) {
-        let Some(e) = &mut self.env else { return };
-        let made = s.outputs.iter().all(|o| self.dir.join(o).exists());
-        let new = self.wanted.get(&n).filter(|_| made).cloned();
-        if new.is_none() && still.is_empty() {
-            return;
+    /// Antes de hacer un paso, anota que está a medias: si falla o se corta, no se da por bueno. Lo que se hizo encima de
+    /// él deja de valer.
+    fn begin(&mut self, n: usize) -> Result<(), String> {
+        let (Some(e), Some(v)) = (&mut self.env, self.wanted.get(&n)) else { return Ok(()) };
+        // Uno que dice de qué depende empieza de cero, si lo que hay es solo suyo. Los demás aprovechan lo que ya hicieron.
+        if !self.routine.steps[n].inputs.is_empty() {
+            let others = |o: &str| self.wanted.range(..n).any(|(_, w)| made(w).any(|p| within(p, o)));
+            for o in made(v).filter(|o| e.own.contains(*o) && !others(o) && real(&self.dir, Path::new(o))) {
+                wipe(&self.dir.join(o))?;
+            }
         }
-        e.stamps.extend(new.into_iter().chain(still));
-        // Si no se puede anotar, la próxima vez se prepara de nuevo.
-        let _ = envs::save(e);
+        let below = |g: &String| self.wanted.range(..n).any(|(_, w)| plain(w) == plain(g));
+        e.stamps.retain(|g| !shared(made(g), made(v)) || below(g));
+        e.stamps.insert(format!("{AGAIN}{}", plain(v)));
+        for o in made(v) {
+            e.own.retain(|q| within(o, q) || !within(q, o));
+            if !there(&self.dir.join(o)) {
+                e.own.insert(o.into());
+            }
+        }
+        envs::save(e)
+    }
+
+    /// Salió bien. Vale para la próxima vez si dejó todo lo que dice y Git no se lo va a deshacer al preparar la versión.
+    fn done(&mut self, n: usize, s: &Step) {
+        let (Some(e), Some(v)) = (&mut self.env, self.wanted.get(&n)) else { return };
+        let missing = made(v).find(|o| !self.dir.join(o).exists());
+        if let Some(o) = missing.filter(|_| !s.inputs.is_empty()) {
+            self.live.note(format!(
+                "«{}» terminó bien, pero no dejó «{o}». Mientras falte, se repetirá siempre, junto a lo que comparta su carpeta. Mira que esté bien escrito.",
+                s.label
+            ));
+        }
+        // Una copia se hace siempre: si es algo nuevo se quita antes, y si reemplazó a otro, basta con volver a hacerlo.
+        let sound = match s.kind {
+            Kind::Copy => !made(v).any(|o| e.own.contains(o)),
+            _ => missing.is_none() && git::intact(&self.dir, &s.outputs),
+        };
+        if !sound {
+            return self.again(n);
+        }
+        if !v.starts_with(AGAIN) {
+            e.stamps.remove(&format!("{AGAIN}{v}"));
+            e.stamps.insert(v.clone());
+            // Si no se puede anotar, la próxima vez se prepara de nuevo.
+            let _ = envs::save(e);
+        }
     }
 
     fn folder(&self, s: &Step) -> Result<PathBuf, String> {
@@ -1693,23 +1767,53 @@ impl Job {
     }
 }
 
-/// ¿Escriben en el mismo sitio, o uno dentro del otro? Con mayúsculas o sin ellas: en Windows y macOS es lo mismo.
+/// ¿Es ese sitio, o está dentro? Con mayúsculas o sin ellas: en Windows y macOS es lo mismo.
+pub(super) fn within(p: &str, at: &str) -> bool {
+    Path::new(&p.to_lowercase()).starts_with(at.to_lowercase())
+}
+
+/// ¿Escriben en el mismo sitio, o uno dentro del otro?
 fn shared<A: AsRef<str>, B: AsRef<str>>(
     a: impl IntoIterator<Item = A>,
     b: impl IntoIterator<Item = B> + Clone,
 ) -> bool {
-    let path = |p: &str| PathBuf::from(p.to_lowercase());
-    a.into_iter()
-        .map(|a| path(a.as_ref()))
-        .any(|a| b.clone().into_iter().map(|b| path(b.as_ref())).any(|b| a.starts_with(&b) || b.starts_with(&a)))
+    let over = |a: &str, b: &str| within(a, b) || within(b, a);
+    a.into_iter().any(|a| b.clone().into_iter().any(|b| over(a.as_ref(), b.as_ref())))
 }
 
-/// Delante del resumen de un paso que se repite siempre, porque le llega algo que no está en la versión.
-const ALWAYS: char = '-';
+/// Delante del resumen de un paso que la próxima vez hay que rehacer: quedó a medias, o usó algo que no está en la versión.
+const AGAIN: char = '-';
+
+fn plain(stamp: &str) -> &str {
+    stamp.trim_start_matches(AGAIN)
+}
 
 /// Lo que dejó el paso de un resumen anotado.
 fn made(stamp: &str) -> impl Iterator<Item = &str> + Clone {
     stamp.split('\t').skip(1)
+}
+
+/// ¿Hay algo ahí, aunque sea un enlace roto?
+fn there(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok()
+}
+
+/// ¿Se llega a `path` sin pasar por un enlace? A través de uno, lo que hay es de otro sitio.
+fn real(dir: &Path, path: &Path) -> bool {
+    let up = path.parent().unwrap_or(path);
+    let same = || Some(fs::canonicalize(dir.join(up)).ok()? == fs::canonicalize(dir).ok()?.join(up));
+    !dir.join(up).exists() || same() == Some(true)
+}
+
+/// Quita algo de una copia de trabajo. De un enlace, solo el enlace.
+fn wipe(p: &Path) -> Result<(), String> {
+    let gone = match fs::symlink_metadata(p) {
+        Err(_) => return Ok(()),
+        Ok(m) if m.is_symlink() => fs::remove_dir(p).or_else(|_| fs::remove_file(p)),
+        Ok(m) if m.is_dir() => envs::remove(p),
+        Ok(_) => fs::remove_file(p),
+    };
+    gone.map_err(|e| format!("No pude limpiar {}: {e}", p.display()))
 }
 
 /// El registro de un paso. No crece sin fin: al pasarse, se queda con la mitad más reciente.

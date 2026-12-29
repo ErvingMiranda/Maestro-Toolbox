@@ -66,6 +66,11 @@ fn ayudante() {
             let mut f = fs::File::options().create(true).append(true).open(var("ARCHIVO")).unwrap();
             writeln!(f, "{}", said.trim_end()).unwrap();
         }
+        // Anota todo lo que hay en una carpeta.
+        "mirar" => {
+            let mut f = fs::File::options().create(true).append(true).open(var("ARCHIVO")).unwrap();
+            writeln!(f, "{}", inside(Path::new(&var("VER")))).unwrap();
+        }
         "esperar" => thread::sleep(Duration::from_secs(60)),
         // Cada vez que arranca lo anota, y sigue el guion: `duerme 500|di listo|falla`, uno por arranque.
         "guion" => {
@@ -81,6 +86,16 @@ fn ayudante() {
                         let (file, text) = what.split_once('=').unwrap();
                         fs::create_dir_all(Path::new(file).parent().unwrap()).unwrap();
                         fs::write(file, text).unwrap();
+                    }
+                    // Deja un archivo con el nombre de lo que dice otro, como quien instala lo que pone una lista.
+                    ("instala", what) => {
+                        let (list, to) = what.split_once('=').unwrap();
+                        fs::create_dir_all(to).unwrap();
+                        fs::write(Path::new(to).join(fs::read_to_string(list).unwrap().trim()), "1").unwrap();
+                    }
+                    ("indice", file) => {
+                        let seen = inside(Path::new(file).parent().unwrap());
+                        fs::write(file, seen.replace(' ', "+")).unwrap();
                     }
                     ("falla", _) => std::process::exit(1),
                     _ => {}
@@ -139,6 +154,20 @@ fn ayudante() {
         }
         other => panic!("¿{other}?"),
     }
+}
+
+/// Los archivos de una carpeta, con lo que dice cada uno: `a=1 dentro/b=2`.
+fn inside(dir: &Path) -> String {
+    let mut all: Vec<String> = Vec::new();
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        match e.path().is_dir() {
+            true => all.extend(inside(&e.path()).split_whitespace().map(|l| format!("{name}/{l}"))),
+            false => all.push(format!("{name}={}", fs::read_to_string(e.path()).unwrap_or_default().trim())),
+        }
+    }
+    all.sort();
+    all.join(" ")
 }
 
 const HELPER: [&str; 4] = ["--ignored", "--exact", "routines::tests::ayudante", "--nocapture"];
@@ -1732,7 +1761,7 @@ fn lo_que_se_rehace_a_medias_no_se_da_por_hecho() {
     let made = envs_root().join(&envs().into_iter().find(|e| e.routine == id).unwrap().name).join("dep/b");
     let read = || fs::read_to_string(&made).unwrap_or_default();
     assert_eq!(marks(&finish(&go())), [Mark::Skipped; 2]);
-    // Falta lo que dejó, y al rehacerlo falla: la siguiente vez no se da por bueno, ni eso ni lo que hay al lado.
+    // Falta lo que dejó, y al rehacerlo falla: la siguiente vez no se da por bueno. Lo de al lado, que es de otro, sí.
     fs::remove_file(&made).unwrap();
     let v = finish(&go());
     assert_eq!((v.state, marks(&v), read()), (State::Failed, [Mark::Skipped, Mark::Failed], "parcial".into()));
@@ -1742,9 +1771,9 @@ fn lo_que_se_rehace_a_medias_no_se_da_por_hecho() {
     until(&run, "escribir a medias", |_| read() == "parcial");
     stop(&run);
     let v = finish(&run);
-    assert_eq!((v.state, marks(&v)), (State::Stopped, [Mark::Done, Mark::Stopped]));
+    assert_eq!((v.state, marks(&v)), (State::Stopped, [Mark::Skipped, Mark::Stopped]));
     let v = finish(&go());
-    assert_eq!((marks(&v), read()), ([Mark::Done; 2], "entero".into()), "{v:#?}");
+    assert_eq!((marks(&v), read()), ([Mark::Skipped, Mark::Done], "entero".into()), "{v:#?}");
     assert_eq!(marks(&finish(&go())), [Mark::Skipped; 2]);
 }
 
@@ -3184,6 +3213,14 @@ fn el_aviso_de_inputs_no_se_equivoca() {
     // Lo trae otro paso: sí se notan sus cambios. Con una errata, o con otras mayúsculas, no.
     assert_eq!(make("entrada.txt"), [""; 0]);
     assert!(make("Deps.lock").iter().any(|n| n.contains("«Deps.lock»")));
+    // Si faltan varios, se dicen todos de una vez.
+    let mut work = install(&dir, "Procesar", "Deps.lock", "salida", "escribe otra/x=1");
+    work.inputs.push("Otro.lock".into());
+    let r = Routine { name: "Varias erratas".into(), repo: Some(repo), steps: vec![work], ..Routine::default() };
+    let notes = finish(&start(&save(r).unwrap(), local("main", false)).unwrap()).notes;
+    assert!(notes.iter().any(|n| n.contains("«Deps.lock» ni «Otro.lock»")), "{notes:?}");
+    // Y que no dejó lo que dice: si no, se repetiría siempre sin que nadie supiera por qué.
+    assert!(notes.iter().any(|n| n.contains("no dejó «salida»")), "{notes:?}");
 }
 
 #[test]
@@ -3239,6 +3276,9 @@ fn pedir_una_contrasena_para_alguien_no_es_escribirla() {
         let e = export(&id, false, &[]).unwrap();
         let noted = e.notes.iter().any(|n| n.contains("Aquí se usan contraseñas"));
         assert_eq!(share::secretive(&get(&id).unwrap()), found, "{program}: {text}");
+        // Lo que no se quita y pudiera serlo, se dice.
+        let said = e.notes.iter().any(|n| n.starts_with("«Opción usuario» se usa"));
+        assert_eq!(said, found == ["usuario"] && !text.contains("://"), "{program}: {text}: {:?}", e.notes);
         assert!(!warns || noted || !e.text.contains("Ejemplo4763"), "{program}: {text}: {:?}", e.notes);
         // Un respaldo tampoco le cambia nada a lo que no es una contraseña.
         let kept = arrive(&export(&id, true, &[]).unwrap().text).unwrap().routine;
@@ -3248,8 +3288,8 @@ fn pedir_una_contrasena_para_alguien_no_es_escribirla() {
             "{text}"
         );
     };
-    // Quién la pide, dónde o en qué entorno: nada de eso es la contraseña.
-    let fine = [
+    // Quién la pide, dónde o en qué entorno: nada de eso es la contraseña. Un código de fuera no lo recibe, por si acaso.
+    let asks = [
         ("bash", "PGPASSWORD=$(pedir-token --user \"$MAESTRO_USUARIO\") psql"),
         ("bash", "TOKEN=$(curl -s \"$MAESTRO_USUARIO/login\" | jq -r .t)"),
         ("bash", "TOKEN=$(az account get-access-token --tenant \"$MAESTRO_ENTORNO\")"),
@@ -3257,6 +3297,24 @@ fn pedir_una_contrasena_para_alguien_no_es_escribirla() {
         ("powershell", "$env:PGPASSWORD = $(Get-Pase -User $env:MAESTRO_USUARIO)"),
         ("python", "headers = {'Authorization': f\"Bearer {pedir(os.environ['MAESTRO_USUARIO'])}\"}"),
         ("node", "const token = `${await pedir(process.env.MAESTRO_USUARIO)}`"),
+        ("bash", "TOKEN=$(echo \"$MAESTRO_USUARIO\" | pedir-token)"),
+        (
+            "node",
+            "const h = { Authorization: `Bearer ${process.env.MAESTRO_USUARIO === 'ana' ? process.env.A : process.env.B}` }",
+        ),
+        ("python", "h = {'Authorization': f\"Bearer {os.environ['MAESTRO_USUARIO'] == 'ana' and a or b}\"}"),
+    ];
+    for (n, (program, text)) in asks.iter().enumerate() {
+        let found: &[&str] = if text.contains("ENTORNO") { &[] } else { &["usuario"] };
+        check(n, program, text, found, false);
+    }
+    let fine = [
+        // Una lista que solo elige cuál usar: sin su valor no se harían los pasos que dependen de ella.
+        (
+            "node",
+            "const claves = { a: 'demo' }\nconst d = claves[process.env.MAESTRO_ENTORNO]\nabrir(`postgres://app:${d}@casa`)",
+        ),
+        ("bash", "d=$(vault read \"bd/$MAESTRO_ENTORNO\")\nabrir \"postgres://app:$d@casa\""),
         // Una contraseña bien puesta, guardada antes en una variable del script, o creada allí mismo.
         ("powershell", "$pase = $env:DB_PASSWORD; abrir \"postgres://app:${pase}@$($env:MAESTRO_USUARIO)/bd\""),
         (
@@ -3265,7 +3323,7 @@ fn pedir_una_contrasena_para_alguien_no_es_escribirla() {
         ),
     ];
     for (n, (program, text)) in fine.iter().enumerate() {
-        check(n, program, text, &[], false);
+        check(50 + n, program, text, &[], false);
     }
     // Lo mismo escrito de otra forma sí lo es: o se quita, o se avisa, y nunca llega a un código de fuera.
     let node = "const d = process.env.MAESTRO_DATO\n";
@@ -3287,6 +3345,19 @@ fn pedir_una_contrasena_para_alguien_no_es_escribirla() {
         ("bash", "d=\"$MAESTRO_DATO\"\nabrir \"postgres://ana:${d}@casa\"".into()),
         ("bash", "abrir \"postgres://ana:$(codificar \"$MAESTRO_DATO\")@casa\"".into()),
         ("bash", "TOKEN=$(printf %s \"$MAESTRO_DATO\")".into()),
+        ("bash", "TOKEN=$(echo \"$MAESTRO_DATO\" | tr -d ' ')".into()),
+        ("node", "const h = { Authorization: `Bearer ${process.env.MAESTRO_DATO || 'nada'}` }".into()),
+        ("node", "const h = { Authorization: `Bearer ${(process.env.MAESTRO_DATO ?? '').trim()}` }".into()),
+        ("node", "const h = { Authorization: `Basic ${Buffer.from(process.env.MAESTRO_DATO).toString('base64')}` }".into()),
+        ("node", "const h = { Authorization: `Basic ${btoa(`ana:${process.env.MAESTRO_DATO}`)}` }".into()),
+        ("node", "const h = { Authorization: 'Basic ' + Buffer.from('ana:' + process.env.MAESTRO_DATO).toString('base64') }".into()),
+        ("node", "fetch(`https://casa/api?token=${encodeURI(process.env.MAESTRO_DATO)}`)".into()),
+        ("python", "h = {'Authorization': f\"Basic {base64.b64encode(os.environ['MAESTRO_DATO'].encode()).decode()}\"}".into()),
+        ("python", "abrir(f\"postgres://ana:{quote(os.environ['MAESTRO_DATO'], safe='')}@casa\")".into()),
+        ("bash", "TOKEN=$(base64 <<< \"$MAESTRO_DATO\")".into()),
+        ("bash", "curl -H \"Authorization: Basic $(printf '%s' \"ana:$MAESTRO_DATO\" | base64)\" x".into()),
+        ("bash", "PGPASSWORD=$(jq -rn --arg x \"$MAESTRO_DATO\" '$x|@uri') psql".into()),
+        ("powershell", "$h = @{ Authorization = \"Basic $([Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($env:MAESTRO_DATO)))\" }".into()),
     ];
     for (n, (program, text)) in open.iter().enumerate() {
         check(100 + n, program, text, &["dato"], true);
@@ -3295,6 +3366,20 @@ fn pedir_una_contrasena_para_alguien_no_es_escribirla() {
     check(199, "bash", "CLAVE=$(./clave.sh)\necho $MAESTRO_USUARIO\nabrir ftp://a:$CLAVE@x", &["usuario"], true);
     let lost = "def leer():\n    return os.environ['MAESTRO_DATO']\nd = leer()\nabrir(f'postgres://ana:{d}@casa')";
     check(200, "python", lost, &["dato"], true);
+    // Tampoco basta con reconocer otra palabra de la misma línea: hay que saber de dónde sale todo.
+    let read = "leer() { printf %s \"$MAESTRO_DATO\"; }\n";
+    let more = [
+        ("bash", format!("{read}d=$(leer) && abrir \"postgres://ana:$d@$DB_PASSWORD/bd\"")),
+        ("bash", format!("{read}d=$(leer) # para $MAESTRO_COMMIT\nabrir \"postgres://ana:$d@casa\"")),
+        ("bash", "d=$DB_PASSWORD\n[ -z \"$d\" ] && read -r d <<< \"$MAESTRO_DATO\"\nabrir \"postgres://ana:$d@casa\"".into()),
+        ("python", "def url(d=os.environ['MAESTRO_COMMIT']):\n    return f'postgres://ana:{d}@casa'\nabrir(url(os.environ['MAESTRO_DATO']))".into()),
+        ("powershell", "function Leer { $env:MAESTRO_DATO }\n$d = Leer $env:DB_PASSWORD\nabrir \"postgres://ana:$d@casa\"".into()),
+    ];
+    for (n, (program, text)) in more.iter().enumerate() {
+        check(201 + n, program, text, &["dato"], true);
+    }
+    let both = "def clave_de(u):\n    return os.environ['MAESTRO_DATO']\nu = os.environ['MAESTRO_USUARIO']\nd = clave_de(u)\nabrir(f'postgres://{u}:{d}@casa')";
+    check(210, "python", both, &["dato", "usuario"], true);
 }
 
 #[test]
@@ -3336,4 +3421,216 @@ fn un_marcador_con_mayusculas_se_ve_este_donde_este() {
     for good in ["{hoy}{curso}.txt", "{{Curso}}.txt", "${Curso}.txt", "{Otra}.txt"] {
         delete(&save(make(good)).unwrap()).unwrap();
     }
+}
+
+// --- Lo que encontró la tercera revisión: en la copia queda lo mismo que saldría empezando de cero ---
+
+/// Guarda una rutina con esos pasos y una opción, `pide`, y dice cómo ejecutarla: qué pasos se hicieron y qué hay al
+/// final en la carpeta `x`.
+struct Layers {
+    id: String,
+    repo: PathBuf,
+    shot: PathBuf,
+}
+
+impl Layers {
+    fn new(name: &str, steps: &[Step]) -> Self {
+        let (dir, repo) = alone(name);
+        commit(&repo, "otro.txt", "1", "Otro");
+        let mut l = Self { id: String::new(), repo, shot: dir.join("dentro.txt") };
+        l.edit(steps);
+        l
+    }
+
+    fn edit(&mut self, steps: &[Step]) {
+        let look = step("Mirar", "mirar", &[("ARCHIVO", &self.shot.to_string_lossy()), ("VER", "x")]);
+        let r = Routine {
+            id: self.id.clone(),
+            name: self.shot.parent().unwrap().file_name().unwrap().to_string_lossy().into(),
+            repo: Some(self.repo.clone()),
+            controls: vec![switch("pide", false)],
+            ports: [("db".to_string(), 0)].into(),
+            steps: steps.iter().cloned().chain([look]).collect(),
+            ..Routine::default()
+        };
+        self.id = save(r).unwrap();
+    }
+
+    fn start(&self, on: bool) -> RunView {
+        let values = with(&[("pide", &on.to_string())]).values;
+        finish(&start(&self.id, Setup { values, ..local("main", false) }).unwrap())
+    }
+
+    fn run(&self, on: bool) -> String {
+        let v = self.start(on);
+        assert_eq!(v.state, State::Done, "{v:#?}");
+        let done = v.steps.iter().skip(2).filter(|s| s.state == Mark::Done && s.label != "Mirar");
+        let done: Vec<&str> = done.map(|s| s.label.as_str()).collect();
+        format!("{}: {}", done.join(" y "), lines(&self.shot).pop().unwrap())
+    }
+
+    fn copy(&self) -> PathBuf {
+        envs_root().join(&envs().into_iter().find(|e| e.routine == self.id).unwrap().name)
+    }
+}
+
+/// Un paso que mira `input` y deja esas carpetas.
+fn layer(label: &str, input: &str, outputs: &[&str], script: &str) -> Step {
+    let outputs = outputs.iter().map(|o| o.to_string()).collect();
+    Step { outputs, ..install(&store::test_home(), label, input, "x", script) }
+}
+
+fn bring(label: &str, from: &Path, to: &str) -> Step {
+    let (from, to) = (from.to_string_lossy().into(), to.into());
+    Step { kind: Kind::Copy, label: label.into(), from, to, ..Step::default() }
+}
+
+#[test]
+fn quitar_una_capa_no_se_lleva_lo_de_debajo() {
+    // Instalar ya deja algo en la carpeta de Extras, como `node_modules/.bin`: quitarla entera rompería lo instalado.
+    let base = layer("Instalar", "deps.lock", &["x"], "escribe x/base=1|escribe x/bin/base=1");
+    let extra = layer("Extras", "otro.txt", &["x/bin"], "escribe x/bin/extra=1");
+    let l = Layers::new("capa-compartida", &[base.clone(), only(extra.clone(), "pide", "true")]);
+    assert_eq!(l.run(false), "Instalar: base=1 bin/base=1");
+    assert_eq!(l.run(true), "Extras: base=1 bin/base=1 bin/extra=1");
+    assert_eq!(l.run(false), "Instalar: base=1 bin/base=1");
+    assert_eq!(l.run(false), ": base=1 bin/base=1");
+    // Si la carpeta es solo suya, basta con quitar esa.
+    let base = layer("Instalar", "deps.lock", &["x"], "escribe x/base=1");
+    let l = Layers::new("capa-propia", &[base, only(extra, "pide", "true")]);
+    let runs = [false, true, false].map(|on| l.run(on));
+    assert_eq!(runs, ["Instalar: base=1", "Extras: base=1 bin/extra=1", ": base=1"]);
+}
+
+#[test]
+fn lo_que_se_hizo_encima_se_rehace_si_cambia_lo_de_debajo() {
+    // Lo que sobra estaba debajo, y el de encima dejó algo en su carpeta y escribió lo que encontró.
+    let extra = layer("Extras", "otro.txt", &["x/bin"], "escribe x/bin/extra=1");
+    let base = layer("Instalar", "deps.lock", &["x"], "escribe x/bin/base=1|indice x/visto");
+    let mut l = Layers::new("capa-debajo", &[only(extra.clone(), "pide", "true"), base.clone()]);
+    let (with, without) = ("bin/base=1 bin/extra=1 visto=bin/base=1+bin/extra=1", "bin/base=1 visto=bin/base=1");
+    assert_eq!(
+        [true, false].map(|on| l.run(on)),
+        [format!("Extras y Instalar: {with}"), format!("Instalar: {without}")]
+    );
+    assert_eq!(l.run(true), format!("Extras y Instalar: {with}"));
+    // Igual si se quita de la rutina.
+    l.edit(&[base]);
+    assert_eq!([(); 2].map(|()| l.run(false)), [format!("Instalar: {without}"), format!(": {without}")]);
+    // O si solo cambia el orden, y con el mismo paso escrito dos veces.
+    let make = layer("Compilar", "deps.lock", &["x"], "escribe x/a=compilado");
+    let patch = layer("Parchear", "otro.txt", &["x"], "escribe x/a=parche");
+    let mut l = Layers::new("capa-orden", &[patch.clone(), make.clone()]);
+    assert_eq!(l.run(false), "Parchear y Compilar: a=compilado");
+    l.edit(&[make.clone(), patch.clone()]);
+    assert_eq!(l.run(false), "Compilar y Parchear: a=parche");
+    l.edit(&[make.clone(), patch, make]);
+    assert_eq!([(); 2].map(|()| l.run(false)), ["Compilar: a=compilado", ": a=compilado"]);
+}
+
+#[test]
+fn lo_que_trajo_una_opcion_apagada_no_se_queda_dentro() {
+    let mine = place("traido").join("mio.txt");
+    fs::write(&mine, "mio").unwrap();
+    // Una copia que reemplaza algo de una carpeta que se conserva, y otra que añade.
+    let base = layer("Preparar", "deps.lock", &["x"], "escribe x/datos=ejemplo");
+    for (to, on, off) in [
+        ("x/datos", "Traer: datos=mio", "Preparar: datos=ejemplo"),
+        ("{carpeta}/x/otros/mio", "Traer: datos=ejemplo otros/mio=mio", ": datos=ejemplo"),
+    ] {
+        let name = if to == "x/datos" { "copia-encima" } else { "copia-dentro" };
+        let l = Layers::new(name, &[base.clone(), only(bring("Traer", &mine, to), "pide", "true")]);
+        assert_eq!([false, true, true, false].map(|n| l.run(n)), ["Preparar: datos=ejemplo", on, on, off]);
+    }
+    // Y lo que se instaló a partir de ella: ni lo de antes con lo de ahora, ni al revés.
+    let list = layer("Paquetes", "lista.txt", &["x/y"], "instala lista.txt=x/y");
+    let steps = [base, only(bring("Traer", &mine, "lista.txt"), "pide", "true"), list];
+    let l = Layers::new("lista-traida", &steps);
+    commit(&l.repo, "lista.txt", "comun", "Lista");
+    assert_eq!(
+        [false, true, false, false].map(|on| l.run(on)),
+        [
+            "Preparar y Paquetes: datos=ejemplo y/comun=1",
+            "Traer y Paquetes: datos=ejemplo y/mio=1",
+            "Paquetes: datos=ejemplo y/comun=1",
+            ": datos=ejemplo y/comun=1"
+        ]
+    );
+}
+
+#[test]
+fn una_opcion_apagada_no_deja_su_carpeta() {
+    // Unos datos de ejemplo en su propia carpeta: sin la opción, el programa tiene que empezar vacío.
+    let demo = only(layer("Ejemplos", "otro.txt", &["x"], "escribe x/demo=1"), "pide", "true");
+    let base = layer("Instalar", "deps.lock", &["deps"], "escribe deps/base=1");
+    let l = Layers::new("carpeta-aparte", &[base, demo]);
+    let runs = [true, false, true].map(|on| l.run(on));
+    assert_eq!(runs, ["Instalar y Ejemplos: demo=1", ": ", "Ejemplos: demo=1"]);
+}
+
+#[test]
+fn una_capa_no_repite_a_las_que_no_toca() {
+    let base = layer("Instalar", "deps.lock", &["x"], "escribe x/base=1");
+    let mut port = layer("Generar", "otro.txt", &["x/a"], "escribe x/a/a=1");
+    port.env.insert("DIRECCION".into(), "http://localhost:{puerto.db}".into());
+    let next = layer("Navegadores", "deps.lock", &["x/b"], "escribe x/b/b=1");
+    // Una que falla y se puede saltar, o que no deja todo lo que dice, tampoco estropea lo de debajo.
+    let fails = Step { optional: true, ..layer("Falla", "otro.txt", &["x/c"], "escribe x/c/medio=1|falla") };
+    let part = only(layer("Partes", "otro.txt", &["x/d", "x/e"], "escribe x/d/d=1"), "pide", "true");
+    let l = Layers::new("capas-vecinas", &[base, port, next, fails, part]);
+    assert_eq!(
+        [true, false].map(|on| l.run(on)),
+        [
+            "Instalar y Generar y Navegadores y Partes: a/a=1 b/b=1 base=1 c/medio=1 d/d=1",
+            "Generar: a/a=1 b/b=1 base=1 c/medio=1"
+        ]
+    );
+}
+
+#[test]
+fn lo_que_git_deshace_se_vuelve_a_hacer() {
+    // El proyecto sube también algo compilado: al preparar la versión vuelve a ser el suyo.
+    let l = Layers::new("compilado-subido", &[layer("Compilar", "deps.lock", &["x"], "escribe x/a=nuevo")]);
+    assert_eq!([(); 2].map(|()| l.run(false)), ["Compilar: a=nuevo", ": a=nuevo"]);
+    fs::create_dir_all(l.repo.join("x")).unwrap();
+    commit(&l.repo, "x/a", "viejo", "Lo compilado");
+    assert_eq!([(); 2].map(|()| l.run(false)), ["Compilar: a=nuevo"; 2]);
+    // Y si alguien borró la copia de trabajo, no queda nada hecho aunque la carpeta venga en la versión.
+    let l = Layers::new("copia-borrada", &[layer("Preparar", "deps.lock", &["x"], "escribe x/a=1")]);
+    fs::create_dir_all(l.repo.join("x")).unwrap();
+    commit(&l.repo, "x/leeme", "hola", "Una carpeta con algo");
+    assert_eq!([(); 2].map(|()| l.run(false)), ["Preparar: a=1 leeme=hola", ": a=1 leeme=hola"]);
+    fs::remove_dir_all(l.copy()).unwrap();
+    assert_eq!(l.run(false), "Preparar: a=1 leeme=hola");
+    // Los corchetes son parte del nombre, no un patrón.
+    let l = Layers::new("con-corchetes", &[layer("Generar", "deps.lock", &["x/[id]"], "escribe x/[id]/a=1")]);
+    assert_eq!([(); 2].map(|()| l.run(false)), ["Generar: [id]/a=1", ": [id]/a=1"]);
+}
+
+#[test]
+#[cfg(windows)]
+fn lo_que_no_se_pudo_quitar_se_quita_la_proxima_vez() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let base = layer("Instalar", "deps.lock", &["x"], "escribe x/base=1");
+    let extra = layer("Extras", "otro.txt", &["x/bin"], "escribe x/bin/extra=1");
+    let l = Layers::new("abierto", &[base.clone(), only(extra, "pide", "true")]);
+    l.run(true);
+    let held = fs::File::options().read(true).share_mode(1).open(l.copy().join("x/bin/extra")).unwrap();
+    let v = l.start(false);
+    assert!(v.state == State::Failed && v.problem.as_ref().is_some_and(|p| p.contains("No pude limpiar")), "{v:#?}");
+    drop(held);
+    assert_eq!(l.run(false), ": base=1");
+    // Un enlace a otra carpeta que también sobra: al quitar esa, el enlace no lleva a ningún sitio.
+    let shell = |label: &str, outputs: &[&str], line: &str| Step {
+        cmd: ["cmd", "/c", line].map(String::from).into(),
+        env: BTreeMap::new(),
+        ..layer(label, "otro.txt", outputs, "")
+    };
+    let link = "mkdir x\\a & echo hola> x\\a\\a & mklink /J x\\b x\\a";
+    let l = Layers::new("enlazado", &[base, only(shell("Enlazar", &["x/a", "x/b"], link), "pide", "true")]);
+    assert_eq!([true, false].map(|on| l.run(on)), ["Instalar y Enlazar: a/a=hola b/a=hola base=1", ": base=1"]);
+    assert_eq!(l.run(true), "Enlazar: a/a=hola b/a=hola base=1");
+    // Dentro de lo que se conserva, los enlaces siguen aunque la carpeta esté escrita con otras mayúsculas.
+    let l = Layers::new("mayusculas-enlace", &[shell("Enlazar", &["X"], link)]);
+    assert_eq!([(); 2].map(|()| l.run(false)), ["Enlazar: a/a=hola b/a=hola", ": a/a=hola b/a=hola"]);
 }
