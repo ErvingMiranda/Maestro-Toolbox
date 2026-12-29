@@ -131,6 +131,7 @@ fn think(text: String) -> Option<Answer> {
         | Thing::Machine
         | Thing::Apps
         | Thing::Routines
+        | Thing::WhichRoutine(_)
         | Thing::Settings
         | Thing::Shortcut(_)
         | Thing::Update => ("text", Some("Ver")),
@@ -146,7 +147,7 @@ fn think(text: String) -> Option<Answer> {
         Thing::Notes => Some("inicio"),
         Thing::Machine => Some("equipo"),
         Thing::Apps => Some("apps"),
-        Thing::Routines => Some("rutinas"),
+        Thing::Routines | Thing::WhichRoutine(_) => Some("rutinas"),
         Thing::Routine { .. } => Some("rutina"),
         Thing::Settings | Thing::Shortcut(_) => Some("ajustes"),
         Thing::Space(_) => Some("espacio"),

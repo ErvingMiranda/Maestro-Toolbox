@@ -5,8 +5,8 @@
 //! Recibir solo lee: no ejecuta nada, no pregunta a otros equipos y no trae permisos.
 
 use super::{
-    BUILT_IN, ControlKind, Kind, Memory, REMEMBERING, Routine, Step, active, all, file, get, get_file, give_secrets,
-    history, memory, memory_file, parse, run, save, slug, steps, take_secrets, text,
+    BUILT_IN, ControlKind, Memory, REMEMBERING, Routine, active, all, file, get, get_file, give_secrets, history,
+    memory, memory_file, parse, run, save, slug, steps, take_secrets, text,
 };
 use crate::{plain, store};
 use regex::Regex;
@@ -189,6 +189,8 @@ fn sensitive(name: &str, value: &str) -> bool {
 enum From {
     /// Los marcadores de Maestro.
     Marks,
+    /// Los marcadores y, después, lo que entienda una consola.
+    Both,
     /// Nada: todo está escrito ahí.
     Nowhere,
     /// `$X`, `%X%`, `${X}` y `$(orden)`.
@@ -203,11 +205,13 @@ enum From {
 /// Aquí no se mira cómo es el valor: corto, con barras o de ejemplo, quien le puso ese nombre dijo que era secreto.
 fn typed(value: &str, from: From) -> Vec<Range<usize>> {
     const HOLE: &str = r"\{falta:[a-z]+:[^{}\n]{1,80}\}";
-    static KINDS: LazyLock<[Regex; 5]> = LazyLock::new(|| {
+    static KINDS: LazyLock<[Regex; 6]> = LazyLock::new(|| {
         let shell =
             r"\\?\$\{\{?(?:[^{}]|\$\{[^{}]*\})*\}?\}|\$\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|\$(?:env:)?\w+|%\w+%";
+        let marks = r"\{\{|\}\}|\{[0-9_]*[a-z][a-z0-9_.]*\}";
         [
-            format!(r"{HOLE}|\{{\{{|\}}\}}|\{{[a-z][a-z0-9_.]*\}}"),
+            format!("{HOLE}|{marks}"),
+            format!("{HOLE}|{marks}|{shell}"),
             HOLE.to_string(),
             format!("{HOLE}|{shell}"),
             format!(r"{HOLE}|\$(?:\w+:)?\w+(?:\.\w+|\[[^\]\s]*\])+|{shell}"),
@@ -324,7 +328,12 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
         }
         let mut found = |at: usize, value: &str, from: From| {
             if sensitive(name, value) {
-                let from = if from == From::Shell && whole == Lang::Other { From::Power } else { from };
+                let from = match from {
+                    From::Nowhere if spot == Spot::Marks => From::Marks,
+                    From::Shell if spot == Spot::Marks => From::Both,
+                    From::Shell if whole == Lang::Other => From::Power,
+                    from => from,
+                };
                 // En `f('ana', 'MiClave', 'bd')` y en `-hpMiClave x` lo que parece el nombre puede ser la contraseña misma.
                 let next = rest.trim_start_matches(['"', '\'', '`', ' ', '\t']);
                 let named = next.starts_with([':', '=', '!', '|', '?', '-', ']']) && !before.ends_with(':')
@@ -502,7 +511,6 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
         };
         let Some(v) = taken.filter(|v| !v.is_empty() && !nothing(v)) else { continue };
         let kind = if within.is_some() && v.contains('{') && lang != Lang::Shell { From::Code } else { kind };
-        let kind = if spot == Spot::Marks && kind == From::Nowhere { From::Marks } else { kind };
         found(from, v, kind);
     }
     out
@@ -755,8 +763,8 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
                 Spot::Script(Lang::Code) => From::Nowhere,
                 Spot::Script(Lang::Other) => From::Power,
                 Spot::Script(_) => From::Shell,
-                Spot::Marks if value.contains('{') || !console => From::Marks,
-                Spot::Marks => From::Shell,
+                Spot::Marks if !console => From::Marks,
+                Spot::Marks => From::Both,
                 _ => From::Nowhere,
             };
             for part in typed(value, from) {
@@ -1050,6 +1058,18 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                     new(Spot::Marks, &at, name)
                 }
                 "to" => Place { made: true, ..new(Spot::Marks, &at, "") },
+                // Con qué se compara una opción puede ser justo su contraseña.
+                "when" if rest.last() == Some(&"is") => {
+                    let id = word(&step["when"][rest.first()?.parse::<usize>().ok()?]["control"]);
+                    let control = doc["controls"].as_array().and_then(|l| l.iter().find(|c| c["id"] == *id));
+                    let label = control.map(|c| word(&c["label"])).unwrap_or_default();
+                    let name = match control {
+                        Some(c) if c["kind"] == "secret" => "contraseña",
+                        Some(c) if is_text(c) => called(&id, &label),
+                        _ => "",
+                    };
+                    new(Spot::Value, &format!("{at}: cuándo se hace"), name)
+                }
                 "dir" | "ready" | "from" | "target" => new(Spot::Marks, &at, ""),
                 _ => new(Spot::Value, &at, ""),
             }
@@ -1125,8 +1145,55 @@ fn open(text: &str) -> Result<(Routine, Option<Memory>), String> {
     }
     let r = parse(text)?;
     let b: Backup = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(explain)?;
-    // Un permiso es de la persona y del equipo donde lo dio.
-    Ok((r, b.memory.map(|m| Memory { trusted: Vec::new(), ..m })))
+    let memory = b.memory.map(|mut m| {
+        // Un permiso es de la persona y del equipo donde lo dio.
+        m.trusted.clear();
+        m.keep_only(&r);
+        m
+    });
+    Ok((r, memory))
+}
+
+/// Las contraseñas que un archivo trae escritas, en la opción o en lo que se recordaba de ella. Al leerlo se quitan.
+fn written(text: &str) -> Vec<String> {
+    let doc: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
+    let has = |v: &Value| v.as_str().is_some_and(|v| !v.is_empty());
+    let mut setups = vec![&doc["memory"]["last"]];
+    setups.extend(doc["memory"]["presets"].as_array().into_iter().flatten().map(|p| &p["setup"]));
+    let secret = doc["controls"].as_array().into_iter().flatten().filter(|c| c["kind"] == "secret");
+    secret
+        .filter(|c| {
+            has(&c["default"]) || c["id"].as_str().is_some_and(|id| setups.iter().any(|s| has(&s["values"][id])))
+        })
+        .map(|c| c["label"].as_str().or(c["id"].as_str()).unwrap_or_default().to_string())
+        .collect()
+}
+
+/// Los valores iniciales que no sirven y se quitan al leer el archivo: la opción empezaría de otra forma sin decirlo.
+fn odd(text: &str) -> Vec<String> {
+    let doc: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
+    let list = doc["controls"].as_array().into_iter().flatten();
+    let one = |c: &Value| {
+        let was = c["default"].as_str().filter(|d| !d.is_empty())?;
+        let c: super::Control = serde_json::from_str(&c.to_string()).ok()?;
+        let now = match c.kind {
+            _ if c.admits(was) => return None,
+            ControlKind::Switch => "un interruptor solo entiende «true» o «false». Empezará apagada.".to_string(),
+            _ => "eso no está en su lista. Empezará con lo primero que haya en ella.".to_string(),
+        };
+        Some(format!("La opción «{}» dice que empieza en «{was}», y {now}", c.label))
+    };
+    list.filter_map(one).collect()
+}
+
+/// Lo que `parse` quita al leer una rutina escrita a mano, para decirlo: no hace falta que nadie lo descubra después.
+pub fn dropped(text: &str) -> Vec<String> {
+    let secret = |name| {
+        format!(
+            "La contraseña «{name}» no se guarda en la rutina, así que la quité. Escríbela en su campo antes de ejecutarla."
+        )
+    };
+    written(text).into_iter().map(secret).chain(odd(text)).collect()
 }
 
 /// ¿Es de una versión que se entiende? Se mira antes que nada: lo que no se conoce no debe parecer un error de quien la escribió.
@@ -1232,19 +1299,85 @@ pub fn export(id: &str, backup: bool, keep: &[usize]) -> Result<Export, String> 
     pack(r, backup.then_some(m), keep)
 }
 
+/// Las opciones cuyo valor acaba siendo una contraseña, aunque no se llamen así: `DB_PASSWORD={dato}`. Se escribe algo
+/// reconocible en su lugar y se mira si parece una.
+/// ponytail: sigue el dato hasta la variable de su paso. Si un script lo guarda antes en otra, queda el aviso de siempre.
+fn feeds(r: &Routine, doc: &Value) -> Vec<String> {
+    const HERE: &str = "sondaDeMaestro0";
+    let mut out: Vec<String> = Vec::new();
+    for c in r.controls.iter().filter(|c| matches!(c.kind, ControlKind::Text | ControlKind::Choice)) {
+        let marker = Regex::new(&format!(r"\{{\{{|\}}\}}|\{{{}\}}", c.id)).expect("un identificador");
+        // `TOKEN_FILE={ruta}` dice dónde está, no cuál es: eso se nota en su valor.
+        let values = [&c.default].into_iter().chain(c.options.iter().map(|o| &o.value));
+        let like = if values.into_iter().any(|v| v.contains(['/', '\\'])) { "sondaDe/Maestro0" } else { HERE };
+        let mark = |t: &str| {
+            let put = |m: &regex::Captures| if m[0].len() == 2 { m[0].to_string() } else { like.into() };
+            marker.replace_all(t, put).into_owned()
+        };
+        let mut found = false;
+        each(&mut doc.clone(), &mut Vec::new(), &mut |path, text| {
+            let Some(at) = place(doc, path).filter(|p| !found && matches!(p.spot, Spot::Marks | Spot::Script(_)))
+            else {
+                return;
+            };
+            // Con qué nombres le llega a un programa: el que pone Maestro y las variables de su paso.
+            let env = doc[&path[0]][path[1].parse::<usize>().unwrap_or_default()]["env"].as_object();
+            let own = env.into_iter().flatten().filter(|(_, v)| v.as_str().is_some_and(|v| mark(v) != v));
+            let names: Vec<String> = own.map(|(k, _)| k.clone()).chain([run::variable(&c.id)]).collect();
+            let (base, low) = (if at.spot == Spot::Marks { mark(text) } else { text.clone() }, text.to_lowercase());
+            // Casi ningún campo habla de ella, y preparar lo que sigue cuesta.
+            if base == *text && !names.iter().any(|n| low.contains(&n.to_lowercase())) {
+                return;
+            }
+            let names = names.iter().map(|n| regex::escape(n)).collect::<Vec<_>>().join("|");
+            let reads = [
+                format!(r#"(?i)(?:[\w.]*\benviron(?:\.get)?|[\w.]*\bgetenv|\bENV|[\w.]*\benv(?:\.get)?|\S*GetEnvironmentVariable)\s*[\[(]\s*["'](?:{names})["'][^\])\n]*[\])]|\bprocess\.env\.(?:{names})\b"#),
+                format!(r"(?i)\$(?:env:)?(?:{names})\b|\$\{{(?:env:)?(?:{names})\b[^{{}}]*\}}|%(?:{names})%|!(?:{names})!"),
+            ]
+            .map(|re| Regex::new(&re).expect("nombres de variables"));
+            // Suelta puede hacer falta entre comillas para que se lea como un valor; dentro de un texto, no.
+            for shown in [like.to_string(), format!("\"{like}\"")] {
+                let new = reads[0].replace_all(&base, format!("\"{like}\"")).into_owned();
+                let new = reads[1].replace_all(&new, shown.as_str()).into_owned();
+                let hit = |h: &Hit| matches!(h.what, What::Secret { .. }) && new[h.at.clone()].contains(like);
+                found |= new != *text && scan(&new, at.spot, &at.name).iter().any(hit);
+            }
+        });
+        if found {
+            out.push(c.id.clone());
+        }
+    }
+    out
+}
+
+/// Las opciones que son una contraseña aunque no estén marcadas: por cómo se llaman o por dónde acaban.
+pub(super) fn secretive(r: &Routine) -> Vec<String> {
+    let named = r.controls.iter().filter(|c| {
+        matches!(c.kind, ControlKind::Text | ControlKind::Choice) && sensitive(called(&c.id, &c.label), &c.default)
+    });
+    named.map(|c| c.id.clone()).chain(feeds(r, &document(r, None))).collect()
+}
+
 fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, String> {
+    static ODD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\{\{|\}\}|\{([0-9_][a-z0-9_.]*)\}").expect("regex fija"));
     let backup = memory.is_some();
-    let secret: Vec<String> = r.secret_ids();
-    let ids: Vec<String> = r.controls.iter().map(|c| c.id.clone()).collect();
-    let r = lean(r);
+    let r = r.lean();
     let memory = memory.map(|mut m| {
         m.trusted.clear();
-        for v in m.presets.iter_mut().map(|p| &mut p.setup.values).chain([&mut m.last.values]) {
-            v.retain(|k, _| ids.contains(k) && !secret.contains(k));
-        }
+        m.keep_only(&r);
         m
     });
     let mut doc = document(&r, memory.as_ref());
+    // `{9abc}` sin una opción que se llame así es un texto, y se escribe de forma que nadie lo tome por un marcador.
+    walk(&mut doc, &mut |at, text| {
+        let put = |m: &regex::Captures| match m.get(1) {
+            Some(name) if !r.known(name.as_str()) => format!("{{{}}}", &m[0]),
+            _ => m[0].to_string(),
+        };
+        (at.spot == Spot::Marks).then(|| ODD.replace_all(text, put).into_owned())
+    });
+    let fed = feeds(&r, &doc);
     let mut taken: Vec<Taken> = Vec::new();
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
     // Lo que había de verdad en lo que no se enseña, para ver si se repite en otro sitio. Y las opciones de texto que
@@ -1253,6 +1386,15 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
     let mut stays: Vec<String> = Vec::new();
     walk(&mut doc, &mut |at, text| {
         let mut hits = scan(text, at.spot, &at.name);
+        if let Some(id) = at.typed_in.as_ref().filter(|id| fed.contains(id)) {
+            // Todo su valor es la contraseña, no solo lo que se le parezca.
+            let sure = KNOWN.is_match(text);
+            let name = r.controls.iter().find(|c| c.id == *id).map(|c| c.label.clone()).unwrap_or_default();
+            let parts = typed(text, From::Nowhere).into_iter();
+            hits.retain(|h| matches!(h.what, What::Gap(..)));
+            hits.extend(parts.map(|at| Hit { at, what: What::Secret { sure, name: name.clone() } }));
+            hits.sort_by_key(|h| h.at.start);
+        }
         let of = |f: fn(&What) -> bool| hits.iter().any(|h| f(&h.what));
         let known = of(|w| matches!(w, What::Gap(..) | What::Secret { .. }));
         if at.own.is_some() && !backup && !known {
@@ -1279,7 +1421,12 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
                     (format!("de {}", at.said), kind, at.own.clone().unwrap_or_default(), true)
                 }
                 // Con su propia clave: el mismo texto puede ser también una ruta.
-                What::Secret { sure, name } => (format!("secreto {was}"), Gap::Secret, name.clone(), !sure),
+                What::Secret { sure, name } => {
+                    // De una opción, todos sus valores o ninguno: los que tiene y los que se recuerdan.
+                    let key =
+                        at.typed_in.as_ref().map_or_else(|| format!("secreto {was}"), |id| format!("opción {id}"));
+                    (key, Gap::Secret, name.clone(), !sure)
+                }
             };
             let n = *index.entry(key).or_insert_with(|| {
                 // Un nombre sale de lo que hay alrededor. Pase lo que pase, nunca puede llevar una contraseña ya quitada.
@@ -1367,9 +1514,17 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
         notes.dedup();
     }
     for c in r.controls.iter().filter(|c| c.kind == ControlKind::Choice) {
-        if SECRET_NAME.is_match(&c.id) || SECRET_NAME.is_match(&c.label) {
-            notes.push(format!("«{}» se llama como una contraseña, y lo que se puede elegir en ella se queda en el archivo. Si lo es, cámbiala a contraseña.", c.label));
-        }
+        let why = if SECRET_NAME.is_match(&c.id) || SECRET_NAME.is_match(&c.label) {
+            "se llama como una contraseña"
+        } else if fed.contains(&c.id) {
+            "se usa como contraseña"
+        } else {
+            continue;
+        };
+        notes.push(format!(
+            "«{}» {why}, y lo que se puede elegir en ella se queda en el archivo. Si lo es, cámbiala a contraseña.",
+            c.label
+        ));
     }
     for (i, was) in private.iter().filter(|(_, was)| was.chars().count() > 3) {
         let mut places: Vec<String> = Vec::new();
@@ -1426,12 +1581,13 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
         (c.kind, c.default) = (ControlKind::Secret, String::new());
     }
     if let Some(m) = &mut memory {
-        for v in m.presets.iter_mut().map(|p| &mut p.setup.values).chain([&mut m.last.values]) {
-            v.retain(|k, _| !hidden.contains(k));
-        }
+        m.keep_only(&r);
     }
     let r = vaulted(r)?;
     r.check()?;
+    if let Err(e) = r.clashes() {
+        notes.push(format!("Quien la reciba tendrá que corregirla antes de guardarla. {e}"));
+    }
     let mut head = Map::new();
     head.insert("$schema".into(), SCHEMA_URL.into());
     if let Value::Object(mut m) = document(&r, memory.as_ref()) {
@@ -1444,48 +1600,6 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
         taken,
         notes,
     })
-}
-
-/// Sin lo que no usa: al cambiar un paso o una opción de tipo quedan restos, y ahí también puede haber algo tuyo.
-fn lean(mut r: Routine) -> Routine {
-    if r.repo.is_some() {
-        r.folder = None;
-    }
-    for c in &mut r.controls {
-        if c.kind != ControlKind::Choice {
-            c.options.clear();
-        }
-        let fits = match c.kind {
-            ControlKind::Secret => false,
-            ControlKind::Switch => ["true", "false"].contains(&&*c.default),
-            ControlKind::Choice => c.options.iter().any(|o| o.value == c.default),
-            _ => true,
-        };
-        if !fits {
-            c.default.clear();
-        }
-    }
-    for s in r.steps.iter_mut().chain(&mut r.finally) {
-        let old = std::mem::take(s);
-        let base = Step { label: old.label, kind: old.kind, when: old.when, optional: old.optional, ..Step::default() };
-        *s = match old.kind {
-            Kind::Copy => Step { from: old.from, to: old.to, ..base },
-            Kind::Open => Step { target: old.target, ..base },
-            Kind::Run | Kind::Serve => Step {
-                cmd: old.cmd,
-                script: old.script,
-                dir: old.dir,
-                env: old.env,
-                inputs: if old.kind == Kind::Run { old.inputs } else { Vec::new() },
-                outputs: if old.kind == Kind::Run { old.outputs } else { Vec::new() },
-                ready: if old.kind == Kind::Serve { old.ready } else { String::new() },
-                limit: old.limit,
-                retries: old.retries,
-                ..base
-            },
-        };
-    }
-    r
 }
 
 /// Un secreto que falta en un campo con marcadores pasa a ser una opción secreta: así nunca se escribe en la rutina.
@@ -1503,7 +1617,7 @@ fn vaulted(r: Routine) -> Result<Routine, String> {
                 return Some(format!("{{{id}}}"));
             }
             let base = slug(name).replace('-', "_");
-            // Un marcador empieza por letra.
+            // Así siempre es un marcador, y nunca un texto entre llaves.
             let base =
                 if base.starts_with(|c: char| c.is_ascii_lowercase()) { base } else { format!("secreto_{base}") };
             let id = (1..)
@@ -1546,10 +1660,11 @@ pub struct Need {
 pub struct Twin {
     pub id: String,
     pub name: String,
+    /// Su descripción y la carpeta donde trabaja: con varias que se llaman igual, lo que las distingue.
+    pub about: String,
+    pub place: String,
     /// No cambia nada que importe.
     pub same: bool,
-    /// Cómo se llamará la nueva si se guardan las dos.
-    pub free: String,
 }
 
 /// Una rutina que se está revisando. Nada de esto se ha guardado ni ejecutado.
@@ -1559,7 +1674,10 @@ pub struct Arrival {
     /// Si es un respaldo, lo que se recordaba de ella.
     pub memory: Option<Memory>,
     pub needs: Vec<Need>,
-    pub twin: Option<Twin>,
+    /// La que es igual o, si no hay, todas las que se llaman como ella: cuál se reemplaza lo decide la persona.
+    pub twins: Vec<Twin>,
+    /// Cómo se llamará si se guarda como otra más.
+    pub free: String,
     /// Programas que usa y no están en este equipo.
     pub missing: Vec<String>,
     pub notes: Vec<String>,
@@ -1570,6 +1688,13 @@ pub struct Arrival {
 /// Mira una rutina que llegó como texto.
 pub fn arrive(text: &str) -> Result<Arrival, String> {
     let (mut r, memory) = open(unwrap(text))?;
+    let mut notes: Vec<String> = written(unwrap(text))
+        .iter()
+        .map(|name| {
+            format!("Traía escrita la contraseña «{name}» y la quité. Se pide aparte y se guarda en el almacén de tu sistema. Si era de verdad, cámbiala: estaba a la vista en el archivo.")
+        })
+        .chain(odd(unwrap(text)))
+        .collect();
     // Al abrirla, Git la buscaría en ese otro equipo. Se vuelve a elegir.
     let far =
         |p: &Option<std::path::PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned()).filter(|p| remote(p));
@@ -1580,7 +1705,6 @@ pub fn arrive(text: &str) -> Result<Arrival, String> {
         r.folder = Some(Gap::Folder.write(&last(&p)).into());
     }
     let r = vaulted(r)?;
-    let mut notes = Vec::new();
     // Caracteres que no se ven y cambian el orden de lo que se lee: así se disfraza una orden.
     let odd =
         |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
@@ -1590,13 +1714,14 @@ pub fn arrive(text: &str) -> Result<Arrival, String> {
         }
         None
     });
-    let twin = twin(&r);
-    Ok(look(r, memory, twin, notes))
+    let mine: Vec<Routine> = all().into_iter().filter_map(|s| s.routine).collect();
+    let (twins, free) = (twins(&r, &mine), free(&r.name, &mine));
+    Ok(Arrival { twins, free, ..look(r, memory, notes) })
 }
 
 /// Mira qué le falta a una que ya está guardada.
 pub fn adapt(id: &str) -> Result<Arrival, String> {
-    Ok(look(get(id)?, Some(memory(id)), None, Vec::new()))
+    Ok(look(get(id)?, Some(memory(id)), Vec::new()))
 }
 
 /// Rellena lo que le faltaba a una guardada, también en lo que se recuerda de ella.
@@ -1608,14 +1733,16 @@ pub fn adapted(id: &str, answers: &BTreeMap<String, String>) -> Result<(), Strin
     super::remember(id, |m| *m = Memory { trusted: old.trusted, ..new.unwrap_or_default() }).map(drop)
 }
 
-fn look(r: Routine, memory: Option<Memory>, twin: Option<Twin>, notes: Vec<String>) -> Arrival {
+fn look(r: Routine, memory: Option<Memory>, notes: Vec<String>) -> Arrival {
     let mut missing: Vec<String> = Vec::new();
     for name in r.steps.iter().chain(&r.finally).filter_map(|s| steps::needs(s.cmd.first()?)) {
         if steps::locate(name, None).is_none() && !missing.iter().any(|m| m == name) {
             missing.push(name.into());
         }
     }
-    Arrival { needs: needs(&r, memory.as_ref()), problem: r.check().err(), routine: r, memory, twin, missing, notes }
+    let problem = r.check().and_then(|()| r.clashes()).err();
+    let (needs, twins, free) = (needs(&r, memory.as_ref()), Vec::new(), String::new());
+    Arrival { routine: r, memory, needs, twins, free, missing, notes, problem }
 }
 
 /// Lo que pega una persona o contesta una IA suele venir con algo alrededor.
@@ -1734,22 +1861,35 @@ pub fn settle(
             c.default = v.clone();
         }
     }
+    let r = r.lean();
     Ok((r, memory))
 }
 
-/// La que ya tienes con el mismo nombre o el mismo contenido.
-fn twin(r: &Routine) -> Option<Twin> {
+/// La que ya tienes con el mismo contenido o, si no hay ninguna, todas las que se llaman igual.
+fn twins(r: &Routine, mine: &[Routine]) -> Vec<Twin> {
     // Se compara sin lo de cada equipo: una tuya que compartiste y vuelve sigue siendo la misma.
     let bare = |r: &Routine| {
         let packed = pack(Routine { id: String::new(), ..r.clone() }, None, &[]);
         packed.map(|e| e.text).unwrap_or_else(|_| text(r))
     };
-    let mine: Vec<Routine> = all().into_iter().filter_map(|s| s.routine).collect();
-    let ours = bare(r);
+    let one = |m: &Routine, same| Twin {
+        id: m.id.clone(),
+        name: m.name.clone(),
+        about: m.about.clone(),
+        place: m.repo.as_ref().or(m.folder.as_ref()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+        same,
+    };
+    let (whole, ours) = (text(r), bare(r));
     let like = |m: &&Routine| plain(m.name.trim()) == plain(r.name.trim());
-    let same = mine.iter().find(|m| text(m) == text(r)).or_else(|| mine.iter().find(|m| bare(m) == ours));
-    let found = same.or_else(|| mine.iter().find(like))?;
-    Some(Twin { id: found.id.clone(), name: found.name.clone(), same: same.is_some(), free: free(&r.name, &mine) })
+    // Entre varias iguales, mejor la que además se llama así.
+    let same = |same: &dyn Fn(&Routine) -> bool| {
+        mine.iter().filter(like).find(|m| same(m)).or_else(|| mine.iter().find(|m| same(m)))
+    };
+    let near = |m: &Routine| m.steps.len() == r.steps.len() && m.finally.len() == r.finally.len();
+    match same(&|m| text(m) == whole).or_else(|| same(&|m| near(m) && bare(m) == ours)) {
+        Some(m) => vec![one(m, true)],
+        None => mine.iter().filter(like).map(|m| one(m, false)).collect(),
+    }
 }
 
 fn free(name: &str, mine: &[Routine]) -> String {
@@ -1771,6 +1911,7 @@ pub fn receive(
     r.id.clear();
     let memory = memory.map(|m| Memory { trusted: Vec::new(), ..m });
     r.check()?;
+    r.clashes()?;
     let as_text = |m: &Memory| serde_json::to_string_pretty(m).map_err(|e| e.to_string());
     match replace {
         None => {
@@ -1794,8 +1935,10 @@ pub fn receive(
                 return Err("La que quieres reemplazar dejó algo por recoger. Ábrela, recógelo o descártalo, y vuelve a intentarlo.".into());
             }
             r.name = r.name.trim().into();
-            let new = as_text(&memory.unwrap_or(Memory { trusted: Vec::new(), ..super::memory(id) }))?;
-            swap(id, &path, &r, &new)?;
+            let mut new = memory.unwrap_or(Memory { trusted: Vec::new(), ..super::memory(id) });
+            // Lo que se recuerda de la anterior puede ser de una opción que en la nueva es una contraseña.
+            new.keep_only(&r);
+            swap(id, &path, &r, &as_text(&new)?)?;
             Ok(id.into())
         }
     }
@@ -1813,6 +1956,7 @@ fn swap(id: &str, path: &Path, r: &Routine, new: &str) -> Result<(), String> {
     };
     // Las dos quedan ya en el disco: después basta con cambiarles el nombre, que no falla por falta de sitio.
     let old = fs::read_to_string(path).map_err(|e| format!("No pude leer la que quieres reemplazar: {e}"))?;
+    super::keep_unread(id)?;
     store::write(&aside("previa"), &old)
         .and_then(|()| store::write(&aside("nueva"), &text(r)))
         .inspect_err(|_| clear())?;
@@ -1820,7 +1964,7 @@ fn swap(id: &str, path: &Path, r: &Routine, new: &str) -> Result<(), String> {
     let _turn = REMEMBERING.lock().unwrap_or_else(PoisonError::into_inner);
     let memory = store::read(&remembered);
     // También las que quedaran con el nombre de una opción de la nueva.
-    let mut ids: Vec<String> = get(id).map(|r| r.secret_ids()).unwrap_or_default();
+    let mut ids = super::credentials(path);
     ids.extend(r.secret_ids());
     ids.sort();
     ids.dedup();
@@ -1902,6 +2046,11 @@ pub fn validate(text: &str) -> Result<String, String> {
     let a = arrive(text)?;
     if let Some(e) = a.problem {
         return Err(e);
+    }
+    if let [name, ..] = &written(unwrap(text))[..] {
+        return Err(format!(
+            "La contraseña «{name}» está escrita en el archivo. Déjala vacía: cada persona escribe la suya al ejecutar y se guarda en el almacén de su sistema."
+        ));
     }
     let many = |n: usize, one: &str, more: &str| format!("{n} {}", if n == 1 { one } else { more });
     let r = &a.routine;
@@ -2121,12 +2270,20 @@ fn recibir_no_hereda_nada_y_explica_lo_que_no_entiende() {
         receive(Routine { id: "../otra".into(), ..a.routine.clone() }, Some(trusting.clone()), &none, None).unwrap();
     assert_eq!((id.as_str(), memory(&id).trusted.len(), memory(&id).favorite), ("llegada", 0, true));
     // La misma otra vez: se nota, y si se quiere, se guarda con otro nombre.
-    let twin = arrive(base).unwrap().twin.unwrap();
-    assert_eq!((&*twin.id, twin.same, &*twin.free), ("llegada", true, "Llegada (2)"));
-    let twin = arrive(&base.replace("https://a.b", "https://a.b/c")).unwrap().twin.unwrap();
-    assert!(!twin.same);
+    let of = |text: &str| arrive(text).unwrap().twins.into_iter().map(|t| (t.id, t.same)).collect::<Vec<_>>();
+    assert_eq!((of(base), &*arrive(base).unwrap().free), (vec![("llegada".into(), true)], "Llegada (2)"));
+    let changed = base.replace("https://a.b", "https://a.b/c");
+    assert_eq!(of(&changed), [("llegada".into(), false)]);
     let two = receive(a.routine.clone(), None, &none, None).unwrap();
     assert_eq!((&*two, &*get(&two).unwrap().name), ("llegada-2", "Llegada (2)"));
+    // Con dos que se llaman igual no se elige por nadie: se ofrecen las dos. Si una es la misma, solo esa.
+    save(Routine { about: "la segunda".into(), name: "Llegada".into(), ..get(&two).unwrap() }).unwrap();
+    let mut both = of(&changed);
+    both.sort();
+    assert_eq!(both, [("llegada".into(), false), ("llegada-2".into(), false)]);
+    assert_eq!(of(base), [("llegada".into(), true)]);
+    let about = arrive(&changed).unwrap().twins.into_iter().find(|t| t.id == two).unwrap().about;
+    assert_eq!(about, "la segunda");
 
     // Con un hueco se guarda, pero no se ejecuta; al rellenarlo, sí.
     let a = arrive(EXAMPLE).unwrap();
@@ -2193,7 +2350,7 @@ fn la_referencia_y_el_esquema_dicen_lo_mismo_que_el_programa() {
     let pairs = [
         (sorted(own), listed(&schema)),
         (sorted(fields::<super::Control>()), listed(&of("opcion"))),
-        (sorted(fields::<Step>()), listed(&of("paso"))),
+        (sorted(fields::<super::Step>()), listed(&of("paso"))),
         (sorted(fields::<super::Choice>()), listed(&of("opcion")["properties"]["options"]["items"])),
         (sorted(fields::<super::When>()), listed(&of("paso")["properties"]["when"]["items"])),
     ];
@@ -2273,6 +2430,8 @@ fn lo_que_se_llama_como_una_contrasena_sale_sea_como_sea() {
             "7742",
             "7743",
             "7744",
+            // Es media contraseña: `MIXTA_CLAVE={usuario}-m3`.
+            "\"ana\"",
         ] {
             assert!(!e.text.contains(gone), "respaldo {backup}: se escapa «{gone}»:\n{}", e.text);
             assert!(!e.taken.iter().any(|t| t.was.contains(gone)), "{:#?}", e.taken);
@@ -2284,7 +2443,6 @@ fn lo_que_se_llama_como_una_contrasena_sale_sea_como_sea() {
             "$OTRA",
             "/run/token",
             r#""default": "true""#,
-            "\"ana\"",
         ] {
             assert!(e.text.contains(stays), "respaldo {backup}: falta «{stays}»:\n{}", e.text);
         }

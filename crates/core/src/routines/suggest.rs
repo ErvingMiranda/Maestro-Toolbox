@@ -98,7 +98,10 @@ fn of(what: &str, part: &str) -> String {
 /// Un puerto con nombre propio para cada parte que sirve páginas.
 fn port(r: &mut Routine, part: &str, usual: u16) -> String {
     let plain: String = crate::plain(part).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    let name = if plain.is_empty() { "web".into() } else { plain };
+    let base = if plain.is_empty() { "web".into() } else { plain };
+    // `api-web` y `api_web` se quedan en lo mismo, y cada uno necesita el suyo.
+    let name = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}_{n}") });
+    let name = name.into_iter().find(|n| !r.ports.contains_key(n)).unwrap_or_default();
     r.ports.insert(name.clone(), usual);
     format!("{{puerto.{name}}}")
 }

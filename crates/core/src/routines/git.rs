@@ -8,7 +8,6 @@ use super::steps::{STOPPED, Stop, capture, locate, stopped};
 use crate::file_name;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     env,
@@ -262,11 +261,8 @@ impl Repo {
         }
         let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
         let common = PathBuf::from(ask(git(path)?.args(args), LOCAL, None)?.trim());
-        // Windows no distingue mayúsculas; en los demás son dos proyectos.
-        let name = common.to_string_lossy();
-        let id = Sha256::digest(if cfg!(windows) { name.to_lowercase() } else { name.into_owned() });
-        let hex: String = id.iter().take(5).map(|b| format!("{b:02x}")).collect();
-        Ok(Self { path: path.into(), common, mirror: super::envs::root().join("git").join(format!("{hex}.git")) })
+        let mirror = super::envs::root().join("git").join(format!("{}.git", super::short(&common)));
+        Ok(Self { path: path.into(), common, mirror })
     }
 
     fn read(&self, args: &[&str]) -> Result<String, String> {
@@ -331,7 +327,9 @@ impl Repo {
 
     fn fetch(&self, from: &str, refs: &[&str], stop: Stop) -> Result<(), String> {
         // La dirección la pone el repositorio: sin `--`, una que empiece por guion sería una orden para Git.
-        let mut args = vec!["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--prune", "--", from];
+        // Con una copia superficial (`--depth 1`), sin `--update-shallow` Git no trae lo nuevo y dice que todo fue bien.
+        let mut args = vec!["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--prune", "--update-shallow"];
+        args.extend(["--", from]);
         args.extend(refs);
         self.own(&args, NETWORK, stop).map(drop)
     }
@@ -448,8 +446,16 @@ impl Repo {
             c.env("GIT_INDEX_FILE", &index).env("GIT_OBJECT_DIRECTORY", self.mirror.join("objects")).args(args);
             ask(&mut c, NETWORK, stop)
         };
-        let id =
-            there(&["read-tree", head]).and_then(|_| there(&["add", "--all"])).and_then(|_| there(&["write-tree"]));
+        // Lo que Git ignora no entra con `add --all`, aunque lo añadieras a propósito.
+        let mut c = git(tree)?;
+        let forced = ask(c.args(["diff", "--cached", "--name-only", "--diff-filter=A", "-z", head]), LOCAL, stop)?;
+        let there_is = |p: &&str| !p.is_empty() && tree.join(p).symlink_metadata().is_ok();
+        let forced: Vec<&str> = forced.split('\0').filter(there_is).collect();
+        let force = |some: &[&str]| there(&[&["--literal-pathspecs", "add", "--force", "--"], some].concat()).map(drop);
+        let id = there(&["read-tree", head])
+            .and_then(|_| there(&["add", "--all"]))
+            .and_then(|_| forced.chunks(100).try_for_each(force))
+            .and_then(|_| there(&["write-tree"]));
         let _ = fs::remove_file(&index);
         let _ = fs::remove_file(index.with_extension("lock"));
         let id = id?;
@@ -503,6 +509,9 @@ impl Repo {
         match source {
             Source::Remote { name } => {
                 let online = self.fetch_remote(stop);
+                if stopped(stop) {
+                    return Err(STOPPED.into());
+                }
                 let at = format!("refs/remotes/origin/{name}");
                 let tip = self.describe(&at);
                 match (online, tip) {
@@ -519,19 +528,32 @@ impl Repo {
             }
             Source::Local { name, dirty } => {
                 let from = self.common.to_string_lossy().into_owned();
-                let kept = format!("refs/maestro/local/{name}");
-                self.fetch(&from, &[&format!("+refs/heads/{name}:{kept}")], stop)
-                    .map_err(|_| format!("No encuentro la rama «{name}» en tu repositorio. Elige otra."))?;
-                let mut v = version(name.clone(), "Local", self.describe(&kept)?, None);
+                // Siempre la misma: con el nombre de la rama, `fix` no dejaría sitio después a `fix/login`.
+                let kept = "refs/maestro/rama";
+                let there =
+                    || self.read(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}^{{commit}}")]);
+                there().map_err(|_| format!("No encuentro la rama «{name}» en tu repositorio. Elige otra."))?;
+                self.fetch(&from, &[&format!("+refs/heads/{name}:{kept}")], stop)?;
+                let tip = self.describe(kept)?;
+                // Que Git termine bien no garantiza que la trajera.
+                if there()?.trim() != tip.sha {
+                    return Err(format!("No pude traer lo último de «{name}». Vuelve a intentarlo."));
+                }
+                let mut v = version(name.clone(), "Local", tip, None);
                 let branch = self.branches()?.into_iter().find(|b| b.name == *name);
-                let (behind, tree) = branch.map_or((0, None), |b| (b.behind, b.worktree));
+                let (behind, tree) = branch.map_or((0, None), |b| (b.behind, b.worktree.filter(|t| t.is_dir())));
+                if *dirty && tree.is_none() {
+                    notes.push(format!(
+                        "«{name}» no está abierta en ninguna carpeta, así que no hay cambios sin confirmar que incluir."
+                    ));
+                }
                 if behind > 0 {
                     notes.push(format!(
                         "Tu rama local va {} por detrás de la remota.",
                         count(behind as usize, "commit")
                     ));
                 }
-                if let Some(tree) = tree.filter(|t| t.is_dir()) {
+                if let Some(tree) = tree {
                     let state = status(&tree)?;
                     if *dirty && state.conflicts > 0 {
                         return Err(format!(
@@ -590,7 +612,7 @@ impl Repo {
                 let full = full.map_err(|_| missing.clone())?.trim().to_string();
                 if self.describe(&full).is_err() {
                     self.fetch(&self.common.to_string_lossy(), &[&format!("+{full}:refs/maestro/commit")], stop)
-                        .map_err(|_| missing)?;
+                        .map_err(|e| if e == STOPPED { e } else { missing })?;
                 }
                 let v = version(full[..7].into(), "Commit", self.describe(&full)?, page(format!("commit/{full}")));
                 // Un commit suelto puede venir de cualquier parte: se da por propio si está en alguna rama.
@@ -654,6 +676,16 @@ impl Repo {
             let _ = git(mirror).and_then(|mut c| ask(c.args(args), NETWORK, None));
         }
     }
+}
+
+/// ¿Están en la copia tal como en su versión? Lo que trajo o cambió otro paso no se ve al mirar solo el commit.
+pub(super) fn untouched(dir: &Path, inputs: &[String], outputs: &[String]) -> bool {
+    let list = |how: &str, l: &[String]| -> Vec<String> {
+        l.iter().map(|p| format!(":({how}){}", p.replace('\\', "/"))).collect()
+    };
+    let which = [list("literal", inputs), list("exclude,literal", outputs)].concat();
+    let args = ["status", "--porcelain", "--ignored", "--untracked-files=normal", "--"];
+    git(dir).and_then(|mut c| ask(c.args(args).args(which), LOCAL, None)).is_ok_and(|out| out.is_empty())
 }
 
 #[derive(Default)]

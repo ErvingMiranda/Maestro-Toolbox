@@ -61,11 +61,11 @@ Cada elemento de `controls` es algo que se elige junto al botón de ejecutar.
 
 | Campo | Tipo | Qué es |
 | --- | --- | --- |
-| `id` | texto, **obligatorio** | Cómo se nombra en los pasos. Minúsculas sin tilde, números y guiones bajos, sin repetir. No puede ser un [marcador de Maestro](#marcadores) |
+| `id` | texto, **obligatorio** | Cómo se nombra en los pasos. Minúsculas sin tilde, números y guiones bajos, con alguna letra y sin repetir. No puede ser un [marcador de Maestro](#marcadores) ni, si hay un puerto `web`, `puerto_web` |
 | `label` | texto, **obligatorio** | Lo que se lee |
 | `help` | texto | Una explicación debajo |
 | `kind` | texto | Uno de los de abajo. Si falta, `switch` |
-| `default` | texto | Con qué empieza. **Siempre entre comillas**: `"true"`, no `true` |
+| `default` | texto | Con qué empieza. **Siempre entre comillas**: `"true"`, no `true`. Si la opción no puede valer eso, Maestro lo quita y lo dice |
 | `options` | lista | Lo que ofrece una `choice`: `{ "value": "es", "label": "Español" }` |
 | `personal` | sí o no | Da acceso a datos de quien la ejecuta. Con código de otras personas se apaga sola, y al compartir se quita el `default` de un texto, un archivo o una carpeta |
 
@@ -76,7 +76,7 @@ Cada elemento de `controls` es algo que se elige junto al botón de ejecutar.
 | `text` | Un campo | Lo escrito |
 | `file` | Un archivo | Su ruta |
 | `folder` | Una carpeta | Su ruta |
-| `secret` | Una contraseña | Lo que la persona guardó en el almacén de su sistema. No admite `default` y nunca se escribe en el archivo |
+| `secret` | Una contraseña | Lo que la persona guardó en el almacén de su sistema. No admite `default` y nunca se escribe en el archivo. No sirve para una [condición](#condiciones) |
 
 Si un paso usa un archivo, una carpeta o un secreto y no se ha elegido, la rutina no empieza y dice cuál falta.
 
@@ -90,6 +90,8 @@ Estos campos valen en todos los pasos:
 | `kind` | texto | `run`, `serve`, `copy` u `open`. Si falta, `run` |
 | `when` | lista | Las [condiciones](#condiciones) para hacerlo |
 | `optional` | sí o no | Con `true`, si falla la rutina sigue |
+
+Cada tipo tiene además los suyos. Uno que no use, como `target` en un paso `run`, se quita al guardar.
 
 ### `run`: ejecutar un programa
 
@@ -114,13 +116,15 @@ Espera a que termine. Si acaba con un código distinto de 0, falla y la rutina s
 
 El programa puede ser un nombre que esté en el PATH, una ruta completa o una ruta dentro del proyecto, como `.venv/Scripts/python.exe`. Un archivo `.py`, `.js`, `.mjs`, `.cjs`, `.ps1` o `.sh` se abre con su intérprete, sin que lo indiques.
 
-`inputs` y `outputs` sirven para no instalar dependencias cada vez. Solo cuentan en los pasos `run` de `steps`: en los demás no hacen nada. Son rutas dentro del proyecto, sin `..`, y `inputs` necesita `outputs`:
+`inputs` y `outputs` sirven para no instalar dependencias cada vez. Solo cuentan en los pasos `run` de `steps`: en los demás no hacen nada. Son rutas dentro del proyecto, sin `..` ni `./` delante, y `inputs` necesita `outputs`:
 
 ```json
 { "label": "Instalar", "cmd": ["npm", "ci"], "inputs": ["package-lock.json"], "outputs": ["node_modules"] }
 ```
 
 El paso se repite si cambia uno de esos archivos, la orden o el valor de algo que use: una opción, `{rama}`, `{commit}`, un puerto o su variable `MAESTRO_…`. Con `{datos}`, `{ejecucion}`, `{ahora}` o `{azar…}` se repite siempre. Si un script que está en un archivo lee esas variables, Maestro no lo ve: pásalas en `env` para que cuenten.
+
+Tampoco se salta si falta algo de `outputs`, si falló o se cortó la vez anterior, si otro paso anterior acaba de rehacer esa misma carpeta o si uno de esta rutina modificó sus `inputs`.
 
 ### `serve`: dejar un programa funcionando
 
@@ -146,7 +150,7 @@ Maestro cierra al terminar todo lo que abrió, con sus descendientes. No añadas
 | `from` | texto, **obligatorio** | Un archivo o una carpeta |
 | `to` | texto, **obligatorio** | La ruta de la copia, con su nombre |
 
-El original no se toca. Si `to` ya existe, falla en lugar de reemplazarlo: añade `{ahora}` para que sea distinto cada vez.
+El original no se toca. Si `to` ya existe, falla en lugar de reemplazarlo: añade `{ahora}` para que sea distinto cada vez. `to` no puede estar dentro de `from`. Los enlaces a otras carpetas o archivos no se copian, y la rutina dice cuáles eran.
 
 ### `open`: abrir
 
@@ -162,7 +166,7 @@ Es como hacer doble clic: Maestro no espera ni lo cierra después. Para un progr
 "when": [{ "control": "demo", "is": "true" }, { "control": "idioma", "is": "es" }]
 ```
 
-El paso se hace si **todas** se cumplen. `control` es el `id` de una opción, e `is`, el valor exacto que debe tener, siempre entre comillas. No hay «o»: para eso, escribe dos pasos.
+El paso se hace si **todas** se cumplen. `control` es el `id` de una opción que no sea una contraseña, e `is`, el valor exacto que debe tener, siempre entre comillas. Tiene que ser uno que pueda valer: `"true"` o `"false"` en un interruptor, o un `value` de la lista. No hay «o»: para eso, escribe dos pasos.
 
 ### Pasos finales
 
@@ -187,7 +191,7 @@ Entre llaves, Maestro pone su valor:
 
 Funcionan en `cmd`, los valores de `env`, `dir`, `ready`, `from`, `to` y `target`. En los demás campos son texto normal.
 
-Un nombre que no exista es un error. `{"a":1}`, `{}` y `${HOME}` no parecen marcadores y se quedan como están. Para escribir `{algo}` tal cual, dobla las llaves: `{{algo}}`.
+Un nombre que no exista es un error. `{"a":1}`, `{}`, `{3}` y `${HOME}` no parecen marcadores y se quedan como están, igual que uno que empiece por un número, si ninguna opción se llama así. Para escribir `{algo}` tal cual, dobla las llaves: `{{algo}}`.
 
 ### Scripts
 
@@ -201,7 +205,7 @@ Con `script`, el primer texto de `cmd` dice con qué se interpreta: `python`, `p
 }
 ```
 
-Dentro de un script **no se rellenan marcadores**. Los mismos valores llegan como variables de entorno, en mayúsculas y con guion bajo en lugar de punto: `MAESTRO_CARPETA`, `MAESTRO_DATOS`, `MAESTRO_PUERTO_WEB` o `MAESTRO_DEMO`. Los secretos y `{azar…}` no llegan solos, y en los registros se tapan. Si el script los necesita, pásalos tú: `"env": { "CLAVE": "{mi_secreto}" }`.
+Dentro de un script **no se rellenan marcadores**. Los mismos valores llegan como variables de entorno, en mayúsculas y con guion bajo en lugar de punto: `MAESTRO_CARPETA`, `MAESTRO_DATOS`, `MAESTRO_PUERTO_WEB` o `MAESTRO_DEMO`. Los secretos y `{azar…}` no llegan solos, y en los registros se tapan. Si el script los necesita, pásalos tú: `"env": { "CLAVE": "{mi_secreto}" }`. `MAESTRO_HOME` y `MAESTRO_UI_LOG` son del propio Maestro: una opción con ese nombre solo llega como marcador.
 
 `node` lo ejecuta como módulo (`import`, no `require`). Elige `python` o `node` si quieres que funcione en Windows, macOS y Linux.
 
@@ -235,7 +239,7 @@ Para algo que se elige a menudo, mejor una opción de tipo `file` o `folder` sin
 
 ## Lo que no se puede
 
-- Escribir contraseñas. Usa una opción `secret`.
+- Escribir contraseñas. Usa una opción `secret`. Con código de otras personas no se entrega, y una escrita tal cual en un paso sí le llegaría.
 - Repetir pasos en bucle, hacer dos a la vez o que un paso lea el resultado de otro. Para compartir algo entre pasos, déjalo en un archivo dentro de `{datos}`.
 - Contestar preguntas: los programas no tienen teclado. Pásales la opción para no preguntar, como `--yes`.
 - Ver el progreso de una barra que se redibuja. En el registro queda cada línea.

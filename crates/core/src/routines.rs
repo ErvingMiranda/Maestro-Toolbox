@@ -16,22 +16,24 @@ pub use envs::{
 };
 pub use git::{Branch, Overview, Pull, Source, Tip, Version, changes, overview, pull_number, pulls, refresh};
 pub use run::{
-    Link, Mark, RunView, State, StepView, active, answer, clean, clear_history, forget, history, log, quit, run_open,
-    start, stop, view,
+    Link, Mark, RunView, State, StepView, active, answer, clean, cleaning, clear_history, forget, history, log, quit,
+    run_open, start, stop, view,
 };
 pub use share::{
-    Arrival, EXAMPLE, Export, Gap, Need, SCHEMA, Taken, Twin, adapt, adapted, arrive, export, for_ai, guide, receive,
-    settle, validate,
+    Arrival, EXAMPLE, Export, Gap, Need, SCHEMA, Taken, Twin, adapt, adapted, arrive, dropped, export, for_ai, guide,
+    receive, settle, validate,
 };
 pub use suggest::suggest;
 
 use crate::store;
+use regex::Regex;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    env, fs, io,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{LazyLock, Mutex, PoisonError},
     time::SystemTime,
 };
 
@@ -77,6 +79,17 @@ pub struct Control {
     pub options: Vec<Choice>,
     /// Da acceso a datos tuyos: no se puede activar con código de fuera.
     pub personal: bool,
+}
+
+impl Control {
+    /// ¿Puede valer eso? Un interruptor solo dice sí o no, y una lista, lo que hay en ella.
+    fn admits(&self, value: &str) -> bool {
+        match self.kind {
+            ControlKind::Switch => ["true", "false"].contains(&value),
+            ControlKind::Choice => self.options.iter().any(|o| o.value == value),
+            _ => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -186,6 +199,20 @@ pub struct Memory {
     pub trusted: Vec<String>,
 }
 
+impl Memory {
+    /// Cambia los valores recordados: los últimos y los de cada configuración guardada.
+    fn each(&mut self, mut change: impl FnMut(&mut BTreeMap<String, String>)) {
+        change(&mut self.last.values);
+        self.presets.iter_mut().for_each(|p| change(&mut p.setup.values));
+    }
+
+    /// Solo lo que se puede recordar de esa rutina: ni opciones que ya no tiene, ni contraseñas.
+    fn keep_only(&mut self, r: &Routine) {
+        let fits = |id: &String| r.controls.iter().any(|c| c.id == *id && c.kind != ControlKind::Secret);
+        self.each(|v| v.retain(|id, _| fits(id)));
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Preset {
     pub name: String,
@@ -201,6 +228,66 @@ const DIR: &str = "rutinas";
 const BUILT_IN: [&str; 7] = ["carpeta", "datos", "ejecucion", "rama", "commit", "hoy", "ahora"];
 
 impl Routine {
+    /// Sin lo que no usa: al cambiar un paso o una opción de tipo quedan restos, y ni se comprueban, ni se ejecutan, ni
+    /// se guardan. De una contraseña, tampoco el valor: ese va al almacén.
+    fn lean(mut self) -> Self {
+        if self.repo.is_some() {
+            self.folder = None;
+        }
+        for c in &mut self.controls {
+            if c.kind != ControlKind::Choice {
+                c.options.clear();
+            }
+            if c.kind == ControlKind::Secret || !c.admits(&c.default) {
+                c.default.clear();
+            }
+        }
+        for s in self.steps.iter_mut().chain(&mut self.finally) {
+            *s = std::mem::take(s).lean();
+        }
+        self
+    }
+
+    /// Lo que no se admite al guardar una rutina. Aparte de `check`: una que ya tenías guardada se sigue abriendo.
+    fn clashes(&self) -> Result<(), String> {
+        let texts: Vec<String> =
+            self.steps.iter().chain(&self.finally).flat_map(Step::texts).map(|t| t.replace("{{", "")).collect();
+        for c in &self.controls {
+            let mark = format!("{{{}}}", c.id);
+            if !c.id.contains(|c: char| c.is_ascii_lowercase()) && texts.iter().any(|t| t.contains(&mark)) {
+                return Err(format!(
+                    "{mark} se quedaría escrito tal cual: ponle alguna letra al identificador de «{}».",
+                    c.label
+                ));
+            }
+            // Así recibe cada programa las opciones y los puertos, y con el mismo nombre uno taparía al otro.
+            let var = run::variable(&c.id);
+            if let Some(p) = self.ports.keys().find(|p| run::variable(&format!("puerto.{p}")) == var) {
+                return Err(format!(
+                    "La opción «{}» y el puerto «{p}» llegarían a los programas con el mismo nombre, {var}. Cambia el identificador de uno de los dos.",
+                    c.label
+                ));
+            }
+        }
+        // Una condición que nunca se cumple parece un paso que se hace, y no se hace.
+        for (s, w) in self.steps.iter().chain(&self.finally).flat_map(|s| s.when.iter().map(move |w| (s, w))) {
+            let Some(c) = self.controls.iter().find(|c| c.id == w.control) else { continue };
+            if c.kind == ControlKind::Secret {
+                return Err(format!(
+                    "«{}» depende de la contraseña «{}», y su valor quedaría escrito en la rutina. Usa un interruptor para decidirlo.",
+                    s.label, c.label
+                ));
+            }
+            if !c.admits(&w.is) {
+                return Err(format!(
+                    "«{}» solo se hace si «{}» vale «{}», y no puede valer eso: no se haría nunca. Corrige su condición.",
+                    s.label, c.label, w.is
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Dice qué falta o sobra, en palabras y con el paso donde está.
     pub fn check(&self) -> Result<(), String> {
         if self.name.trim().is_empty() {
@@ -236,7 +323,7 @@ impl Routine {
             let i = n.entry(group).or_insert(0);
             *i += 1;
             let at = |e: String| format!("En el {group} {i}, «{}»: {e}", step.label);
-            step.check(self).map_err(at)?;
+            step.clone().lean().check(self).map_err(at)?;
             if group == "paso final" && step.kind == Kind::Serve {
                 return Err(at("al terminar no se puede dejar nada funcionando.".into()));
             }
@@ -260,27 +347,39 @@ impl Routine {
     /// Lo elegido, completado con los valores de cada opción y sin restos de versiones anteriores.
     fn values(&self, given: &BTreeMap<String, String>) -> BTreeMap<String, String> {
         let pick = |c: &Control| {
-            let valid = |v: &&String| match c.kind {
-                ControlKind::Switch => ["true", "false"].contains(&v.as_str()),
-                ControlKind::Choice => c.options.iter().any(|o| o.value == **v),
-                _ => true,
-            };
             let fallback = || match c.kind {
                 ControlKind::Switch if c.default != "true" => "false".into(),
-                ControlKind::Choice if !c.options.iter().any(|o| o.value == c.default) => {
+                ControlKind::Choice if !c.admits(&c.default) => {
                     c.options.first().map(|o| o.value.clone()).unwrap_or_default()
                 }
                 _ => c.default.clone(),
             };
-            given.get(&c.id).filter(valid).cloned().unwrap_or_else(fallback)
+            given.get(&c.id).filter(|v| c.admits(v)).cloned().unwrap_or_else(fallback)
         };
         self.controls.iter().filter(|c| c.kind != ControlKind::Secret).map(|c| (c.id.clone(), pick(c))).collect()
     }
 }
 
 impl Step {
-    /// Todo texto donde puede haber marcadores. Solo cuenta lo que usa este tipo de paso: al cambiarlo de tipo
-    /// quedan restos del anterior, por si te arrepientes.
+    /// Solo los campos que usa este tipo de paso.
+    fn lean(self) -> Self {
+        let Step { label, kind, when, optional, limit, retries, .. } = self;
+        let base = Step { label, kind, when, optional, ..Step::default() };
+        match kind {
+            Kind::Copy => Step { from: self.from, to: self.to, ..base },
+            Kind::Open => Step { target: self.target, ..base },
+            Kind::Run | Kind::Serve => {
+                let (cmd, script, dir, env) = (self.cmd, self.script, self.dir, self.env);
+                let both = Step { cmd, script, dir, env, limit, retries, ..base };
+                match kind {
+                    Kind::Serve => Step { ready: self.ready, ..both },
+                    _ => Step { inputs: self.inputs, outputs: self.outputs, ..both },
+                }
+            }
+        }
+    }
+
+    /// Todo texto donde puede haber marcadores, en los campos que usa este tipo de paso.
     fn texts(&self) -> Vec<&String> {
         match self.kind {
             Kind::Run => [&self.dir].into_iter().chain(&self.cmd).chain(self.env.values()).collect(),
@@ -288,6 +387,14 @@ impl Step {
             Kind::Copy => vec![&self.from, &self.to],
             Kind::Open => vec![&self.target],
         }
+    }
+
+    /// ¿Depende de esa opción? Por su marcador, por una condición o porque un programa lee su variable.
+    fn uses(&self, id: &str) -> bool {
+        let var = run::variable(id);
+        self.when.iter().any(|w| w.control == id)
+            || self.script.contains(&var)
+            || self.texts().iter().any(|t| t.contains(&var) || steps::names(t).is_ok_and(|n| n.contains(&id)))
     }
 
     fn check(&self, r: &Routine) -> Result<(), String> {
@@ -311,9 +418,7 @@ impl Step {
             let c = r.controls.iter().find(|c| c.id == w.control);
             need(c.is_some(), &format!("depende de «{}», que no es una opción de esta rutina.", w.control))?;
         }
-        // Solo se salta lo que termina. En otro tipo de paso son restos.
-        let cached = self.kind == Kind::Run;
-        for p in self.inputs.iter().chain(&self.outputs).filter(|_| cached) {
+        for p in self.inputs.iter().chain(&self.outputs) {
             let plain = Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(_)));
             need(plain && !p.is_empty(), &format!("«{p}» tiene que ser una ruta dentro del proyecto."))?;
         }
@@ -324,7 +429,7 @@ impl Step {
         need(self.retries <= 10, "repetirlo más de 10 veces no lo va a arreglar.")?;
         // Sin saber qué deja, tampoco se sabría si sigue ahí.
         need(
-            !cached || self.inputs.is_empty() || !self.outputs.is_empty(),
+            self.inputs.is_empty() || !self.outputs.is_empty(),
             "para poder saltarlo hace falta decir también qué deja preparado.",
         )?;
         for name in self.env.keys() {
@@ -333,7 +438,7 @@ impl Step {
         for t in self.texts() {
             for name in steps::names(t)? {
                 need(
-                    r.known(name),
+                    r.known(name) || !steps::surely(name),
                     &format!("no conozco {{{name}}}. Si querías escribir llaves, dóblalas: {{{{{name}}}}}."),
                 )?;
             }
@@ -361,6 +466,21 @@ fn slug(name: &str) -> String {
     if s.is_empty() { "rutina".into() } else { s.trim_end_matches('-').into() }
 }
 
+/// Un resumen corto de una ruta, para dar nombre a algo suyo.
+fn short(path: &Path) -> String {
+    // Windows no distingue mayúsculas; en los demás son dos sitios.
+    let name = path.to_string_lossy();
+    let id = Sha256::digest(if cfg!(windows) { name.to_lowercase() } else { name.into_owned() });
+    id.iter().take(5).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Distingue esta carpeta de datos de las de otros Maestro, estén en este equipo o en otro con el que comparte un disco.
+fn home_id() -> String {
+    let home = steps::future(&store::home()).unwrap_or_else(|_| store::home());
+    let machine = env::var("COMPUTERNAME").or_else(|_| fs::read_to_string("/etc/hostname")).unwrap_or_default();
+    short(&home.join(machine.trim()))
+}
+
 fn is_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
@@ -373,8 +493,12 @@ fn file(id: &str) -> String {
 #[derive(Debug, Clone, Serialize)]
 pub struct Saved {
     pub id: String,
+    /// Aunque no se pueda leer lo demás: así se sabe cuál es, y nadie la confunde con otra.
+    pub name: String,
     pub routine: Option<Routine>,
     pub error: Option<String>,
+    /// Si se entiende pero algo en ella no vale, para corregirla en el editor en vez de darla por perdida.
+    pub draft: Option<Routine>,
     pub memory: Memory,
 }
 
@@ -387,17 +511,25 @@ pub fn all() -> Vec<Saved> {
         .flatten()
         .filter_map(|e| e.file_name().to_str()?.strip_suffix(".json").map(String::from))
         .filter(|id| is_id(id))
-        .map(|id| {
-            let (routine, error) = match get(&id) {
-                Ok(r) => (Some(r), None),
-                Err(e) => (None, Some(e)),
-            };
-            Saved { memory: memory(&id), routine, error, id }
-        })
+        .map(saved)
         .collect();
-    let name = |s: &Saved| crate::plain(s.routine.as_ref().map_or(&s.id, |r| &r.name));
-    list.sort_by_key(|s| (!s.memory.favorite, name(s)));
+    list.sort_by_key(|s| (!s.memory.favorite, crate::plain(&s.name)));
     list
+}
+
+fn saved(id: String) -> Saved {
+    let (routine, error) = match get(&id) {
+        Ok(r) => (Some(r), None),
+        Err(e) => (None, Some(e)),
+    };
+    let text = if routine.is_none() { store::read(&file(&id)) } else { String::new() };
+    let written = || {
+        let doc: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+        Some(doc["name"].as_str()?.trim().to_string()).filter(|n| !n.is_empty())
+    };
+    let name = routine.as_ref().map(|r| r.name.clone()).or_else(written).unwrap_or_else(|| id.clone());
+    let draft = parse(&text).ok().map(|r| Routine { id: id.clone(), ..r });
+    Saved { memory: memory(&id), name, routine, error, draft, id }
 }
 
 /// Las que también están en Inicio.
@@ -424,7 +556,7 @@ pub fn parse(text: &str) -> Result<Routine, String> {
     let mut r: Routine = serde_json::from_str(text).map_err(share::explain)?;
     // El identificador es de este equipo. Uno que llegue escrito reemplazaría a la tuya y usaría sus secretos.
     r.id.clear();
-    Ok(r)
+    Ok(r.lean())
 }
 
 /// Tal como se guarda: con el número del formato y sin lo que está vacío.
@@ -433,28 +565,95 @@ pub fn text(r: &Routine) -> String {
 }
 
 /// Guarda una rutina nueva, sin `id`, o los cambios de una que ya existe. Devuelve su identificador.
-pub fn save(mut r: Routine) -> Result<String, String> {
+pub fn save(r: Routine) -> Result<String, String> {
+    save_renamed(r, &BTreeMap::new())
+}
+
+/// Como `save`, si al editarla alguna opción cambió de identificador: `renamed` lleva de cada una el de antes y el de
+/// ahora. Lo que tenía guardado, contraseña incluida, se va con ella.
+pub fn save_renamed(r: Routine, renamed: &BTreeMap<String, String>) -> Result<String, String> {
+    let mut r = r.lean();
     r.name = r.name.trim().into();
     r.check()?;
+    r.clashes()?;
     if r.id.is_empty() {
-        let base = slug(&r.name);
-        let taken = |id: &str| store::home().join(file(id)).exists();
-        r.id = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|i| !taken(i)).unwrap();
-    } else {
-        let path = get_file(&r.id)?;
-        let (old, kept) = (fs::read_to_string(path).unwrap_or_default(), r.secret_ids());
-        // Si no se entiende lo que había, no se sabe cuáles sobran: se quedan todas.
-        let had = parse(&old).map_or_else(|_| kept.clone(), |r| r.secret_ids());
-        // Las que ya no pide, y las que quedaran de otra que se llamaba así y alguien borró a mano.
-        let mut gone: Vec<String> = had.iter().filter(|c| !kept.contains(c)).cloned().collect();
-        gone.extend(kept.iter().filter(|c| !had.contains(c)).cloned());
-        // Primero se guarda: si no se puede, sus contraseñas siguen donde estaban.
-        store::write(&file(&r.id), &text(&r))?;
-        take_secrets(&r.id, &gone).inspect_err(|_| {
-            let _ = store::write(&file(&r.id), &old);
-        })?;
-        return Ok(r.id);
+        return create(r);
     }
+    let id = r.id.clone();
+    let before = fs::read_to_string(get_file(&id)?).unwrap_or_default();
+    // Si no se entiende lo que había, no se sabe qué sobra: cada opción sigue siendo la misma.
+    let old = parse(&before).ok();
+    let secret = |id: &String| old.as_ref().is_none_or(|o| o.secret_ids().contains(id));
+    // De qué opción de antes sale lo guardado de cada una de ahora.
+    let from = |id: &String| match renamed.iter().find(|(_, now)| *now == id) {
+        Some((was, _)) => Some(was.clone()),
+        None => (!renamed.contains_key(id)).then(|| id.clone()),
+    };
+    let texts: BTreeSet<String> = old
+        .iter()
+        .flat_map(|o| &o.controls)
+        .filter(|c| c.kind == ControlKind::Text && r.secret_ids().iter().any(|n| from(n).as_ref() == Some(&c.id)))
+        .map(|c| c.id.clone())
+        .collect();
+    // Lo que está en marcha o quedó por recoger cuenta con los nombres y los valores que tenía.
+    if !(texts.is_empty() && renamed.is_empty()) && active().iter().any(|v| v.routine == id) {
+        return Err(
+            "Está en marcha. Detenla antes de cambiar el identificador de una opción o de hacerla contraseña.".into()
+        );
+    }
+    if !texts.is_empty() && history().iter().any(|v| v.routine == id && v.can_clean) {
+        return Err(
+            "Una ejecución anterior dejó algo por recoger y puede necesitar lo que escribiste en esa opción. Recógela o descártala antes de hacerla contraseña."
+                .into(),
+        );
+    }
+
+    let wanted = r.secret_ids();
+    let moves: Vec<(String, String)> =
+        wanted.iter().filter_map(|c| Some((from(c).filter(secret)?, c.clone()))).collect();
+    let stays = |c: &String| moves.iter().any(|(was, now)| was == c && now == c);
+    // Las que ya no pide, las que cambian de nombre y las que quedaran de otra que se llamaba así y alguien borró a mano.
+    let mut touched: Vec<String> = old.as_ref().map(|o| o.secret_ids()).unwrap_or_default();
+    touched.extend(moves.iter().map(|(was, _)| was.clone()).chain(wanted));
+    touched.retain(|c| !stays(c));
+    touched.sort();
+    touched.dedup();
+
+    let _turn = REMEMBERING.lock().unwrap_or_else(PoisonError::into_inner);
+    let (remembered, known) = (store::read(&memory_file(&id)), memory(&id));
+    let mut new = known.clone();
+    new.each(|v| {
+        let had = std::mem::take(v);
+        let value = |c: &Control| had.get(&from(&c.id)?).cloned();
+        let mine = r.controls.iter().filter(|c| old.is_none() || !from(&c.id).is_some_and(|w| secret(&w)));
+        v.extend(mine.filter_map(|c| Some((c.id.clone(), value(c)?))));
+    });
+    new.keep_only(&r);
+    let remember = |m: &Memory| store::write(&memory_file(&id), &serde_json::to_string_pretty(m).unwrap_or_default());
+    // Las contraseñas, al final: si algo de lo anterior no se puede guardar, siguen donde estaban.
+    let done = store::write(&file(&id), &text(&r))
+        .and_then(|()| if new == known { Ok(()) } else { remember(&new) })
+        .and_then(|()| move_secrets(&id, &touched, &moves));
+    if let Err(e) = done {
+        let _ = store::write(&file(&id), &before);
+        let _ = match remembered.is_empty() {
+            true => fs::remove_file(store::home().join(memory_file(&id))).map_err(|e| e.to_string()),
+            false => store::write(&memory_file(&id), &remembered),
+        };
+        return Err(e);
+    }
+    if !(texts.is_empty() && renamed.is_empty()) {
+        run::revise(&id, renamed, &texts);
+    }
+    Ok(id)
+}
+
+fn create(mut r: Routine) -> Result<String, String> {
+    let base = slug(&r.name);
+    // Ni el de otra, ni el de una que alguien borró a mano y dejó ejecuciones: las recogería con los pasos de esta.
+    let past: BTreeSet<String> = history().into_iter().map(|v| v.routine).collect();
+    let taken = |id: &str| store::home().join(file(id)).exists() || past.contains(id);
+    r.id = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|i| !taken(i)).unwrap();
     // Si alguien borró a mano otra que se llamaba así, tampoco hereda sus contraseñas.
     for c in r.secret_ids() {
         vault::set(&r.id, &c, None).map_err(|_| {
@@ -488,15 +687,25 @@ pub fn delete(id: &str) -> Result<(), String> {
             format!("Antes de eliminarla tengo que recoger lo que dejó, y no pude. {e} Si ya no importa, descarta esa ejecución y vuelve a intentarlo.")
         })?;
     }
-    let secrets = get(id).map(|r| r.secret_ids()).unwrap_or_default();
-    trash::delete(&path).map_err(|e| format!("No pude enviarla a la Papelera: {e}"))?;
+    // Antes que el archivo: después nadie sabría qué contraseñas buscar.
+    let taken = take_secrets(id, &credentials(&path)).map_err(|e| {
+        format!("No la eliminé, porque sus contraseñas se quedarían guardadas. {e} Ábrelo y vuelve a intentarlo.")
+    })?;
+    if let Err(e) = trash::delete(&path)
+        && path.exists()
+    {
+        let lost = if give_secrets(id, &taken) { "" } else { LOST };
+        return Err(format!("No pude enviarla a la Papelera: {e} {lost}").trim_end().into());
+    }
     for e in envs().into_iter().filter(|e| e.routine == id) {
         let _ = drop_env(&e.name);
     }
-    for c in secrets {
-        let _ = vault::set(id, &c, None);
-    }
     let _ = fs::remove_file(store::home().join(memory_file(id)));
+    for n in 1.. {
+        if fs::remove_file(store::home().join(aside_file(id, n))).is_err() {
+            break;
+        }
+    }
     // Si no, otra rutina con el mismo nombre heredaría su historial.
     for v in past() {
         let _ = forget(&v.id);
@@ -504,8 +713,39 @@ pub fn delete(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Las contraseñas que puede tener guardadas el archivo de una rutina. Se buscan en el texto, porque también hay que
+/// quitar las de una que ya no se puede leer. De más no importa: con ese nombre solo puede haber algo suyo.
+fn credentials(path: &Path) -> Vec<String> {
+    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""id"\s*:\s*"([a-z0-9_]+)""#).expect("regex fija"));
+    let text = fs::read(path).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    // Sin ninguna no hace falta el almacén, que en algunos sistemas ni existe.
+    let any = text.contains(r#""secret""#);
+    ID.captures_iter(&text).filter(|_| any).map(|c| c[1].to_string()).collect()
+}
+
 fn memory_file(id: &str) -> String {
     format!("{DIR}/memoria/{id}.json")
+}
+
+fn aside_file(id: &str, n: u32) -> String {
+    format!("{DIR}/memoria/{id}.previa-{n}.json")
+}
+
+/// Antes de escribir encima de lo que se recuerda de una rutina. Si no se entiende, porque lo escribió un Maestro más
+/// nuevo o alguien lo retocó, se aparta: ahí hay configuraciones y permisos que nadie ha pedido borrar.
+fn keep_unread(id: &str) -> Result<(), String> {
+    let at = store::home().join(memory_file(id));
+    match fs::read_to_string(&at) {
+        Ok(t) if t.trim().is_empty() || serde_json::from_str::<Memory>(&t).is_ok() => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() != io::ErrorKind::InvalidData => {
+            return Err(format!("No pude leer lo que recordaba de esta rutina: {e}"));
+        }
+        _ => {}
+    }
+    let to = (1..).map(|n| store::home().join(aside_file(id, n))).find(|to| !to.exists()).unwrap();
+    fs::rename(&at, to).map_err(|e| format!("No entiendo lo que recordaba de esta rutina y no pude apartarlo: {e}"))
 }
 
 pub fn memory(id: &str) -> Memory {
@@ -522,49 +762,58 @@ pub fn remember(id: &str, change: impl FnOnce(&mut Memory)) -> Result<Memory, St
     // Se lee, se cambia y se escribe: dos a la vez perderían uno de los cambios.
     let _turn = REMEMBERING.lock().unwrap_or_else(PoisonError::into_inner);
     get_file(id)?;
+    keep_unread(id)?;
     let mut m = memory(id);
     change(&mut m);
+    if let Ok(r) = get(id) {
+        m.keep_only(&r);
+    }
     store::write(&memory_file(id), &serde_json::to_string_pretty(&m).map_err(|e| e.to_string())?)?;
     Ok(m)
 }
 
-/// La que mejor encaja con lo escrito, para la bandeja y los comandos.
-pub fn find(query: &str) -> Option<Routine> {
+/// Las que encajan con lo escrito, para la bandeja y los comandos: las que se llaman justo así o, si no hay ninguna, las
+/// que lo llevan en el nombre o en su identificador. Si sale más de una, no se elige por nadie.
+/// `id:ensayo` nombra una sola, aunque haya otra que se llame igual. Da el identificador y el nombre de cada una.
+///
+/// Las que no se pueden leer también cuentan: al ejecutarla se dirá por qué no, en vez de lanzar otra que se le parece.
+pub fn matching(query: &str) -> Vec<(String, String)> {
     let q = crate::plain(query.trim());
     if q.is_empty() {
-        return None;
+        return Vec::new();
     }
-    let list: Vec<Routine> = all().into_iter().filter_map(|s| s.routine).collect();
-    let rank = |r: &Routine| {
-        let n = crate::plain(&r.name);
-        let at = n.find(&q)?;
-        Some((n != q && r.id != q, at != 0, n.chars().count()))
-    };
-    list.iter()
-        .find(|r| r.id == q)
-        .cloned()
-        .or_else(|| list.into_iter().filter_map(|r| Some((rank(&r)?, r))).min_by_key(|(k, _)| *k).map(|(_, r)| r))
+    let mut list = all();
+    let whole = |s: &Saved| crate::plain(&s.name) == q || (s.routine.is_none() && s.id == slug(&q));
+    if let Some(id) = q.strip_prefix("id:") {
+        list.retain(|s| s.id == id.trim());
+    } else if list.iter().any(whole) {
+        list.retain(whole);
+    } else {
+        list.retain(|s| s.id == q || crate::plain(&s.name).contains(&q));
+    }
+    list.into_iter().map(|s| (s.id, s.name)).collect()
 }
 
-/// La que se llama exactamente así. Se consulta con cada tecla, así que solo se releen los nombres si la carpeta cambió.
-pub fn exact(name: &str) -> Option<Routine> {
+/// Las que se llaman exactamente así. Se consulta con cada tecla, así que solo se releen los nombres si la carpeta cambió.
+pub fn exact(name: &str) -> Vec<(String, String)> {
     /// Cuándo cambió la carpeta, y el nombre y el identificador de cada una.
     type Names = (Option<SystemTime>, Vec<(String, String)>);
     static NAMES: Mutex<Names> = Mutex::new((None, Vec::new()));
     let q = crate::plain(name.trim());
     if !(2..=60).contains(&q.chars().count()) {
-        return None;
+        return Vec::new();
     }
-    let changed = fs::metadata(store::home().join(DIR)).and_then(|m| m.modified()).ok()?;
-    let id = {
+    let changed = fs::metadata(store::home().join(DIR)).and_then(|m| m.modified()).ok();
+    let ids: Vec<String> = {
         let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
-        if names.0 != Some(changed) {
-            let read = |s: Saved| Some((crate::plain(&s.routine?.name), s.id));
-            *names = (Some(changed), all().into_iter().filter_map(read).collect());
+        if names.0 != changed || changed.is_none() {
+            *names = (changed, all().into_iter().map(|s| (crate::plain(&s.name), s.id)).collect());
         }
-        names.1.iter().find(|(n, _)| *n == q).map(|(_, id)| id.clone())?
+        names.1.iter().filter(|(n, _)| *n == q).map(|(_, id)| id.clone()).collect()
     };
-    get(&id).ok()
+    // Lo leído puede ser de un instante antes de que le cambiaran el nombre.
+    let now = ids.into_iter().filter(|id| get_file(id).is_ok()).map(saved);
+    now.filter(|s| crate::plain(&s.name) == q).map(|s| (s.id, s.name)).collect()
 }
 
 /// Guarda o borra un secreto de la rutina.
@@ -597,9 +846,29 @@ fn take_secrets(id: &str, controls: &[String]) -> Result<Vec<(String, String)>, 
 }
 const LOST: &str = "Alguna de sus contraseñas se perdió: escríbelas otra vez.";
 
+/// Quita las contraseñas de `touched` y pone cada una de `moves` donde dice. O todo, o nada.
+fn move_secrets(id: &str, touched: &[String], moves: &[(String, String)]) -> Result<(), String> {
+    let taken = take_secrets(id, touched)?;
+    let of = |was: &String| taken.iter().find(|(c, _)| c == was).map(|(_, v)| v.as_str());
+    let moved: Vec<_> = moves.iter().filter_map(|(was, now)| Some((now, of(was)?))).collect();
+    let Err(e) = moved.iter().try_for_each(|(now, v)| vault::set(id, now, Some(v))) else { return Ok(()) };
+    for (now, _) in &moved {
+        let _ = vault::set(id, now, None);
+    }
+    Err(if give_secrets(id, &taken) { e } else { format!("{e} {LOST}") })
+}
+
 /// Las pone donde estaban. Intenta todas aunque falle alguna.
 fn give_secrets(id: &str, taken: &[(String, String)]) -> bool {
     taken.iter().filter(|(c, v)| vault::set(id, c, Some(v)).is_err()).count() == 0
+}
+
+/// Cómo se llama una contraseña en el almacén, que es uno para todo el sistema. Con otra carpeta de datos (`home`) lleva
+/// delante de cuál es: probar ahí una rutina no puede leer, cambiar ni borrar las contraseñas de siempre.
+#[cfg_attr(test, allow(dead_code))]
+fn credential(home: Option<PathBuf>, id: &str, control: &str) -> String {
+    let of = home.map(|h| format!("{}/", short(&steps::future(&h).unwrap_or(h))));
+    format!("{}{id}/{control}", of.unwrap_or_default())
 }
 
 #[cfg(not(test))]
@@ -607,7 +876,8 @@ mod vault {
     const SERVICE: &str = "ErvingMiranda.Maestro.Rutinas";
 
     fn entry(id: &str, control: &str) -> keyring::Result<keyring::Entry> {
-        let name = format!("{id}/{control}");
+        let other = std::env::var_os("MAESTRO_HOME").is_some_and(|v| !v.is_empty());
+        let name = super::credential(other.then(crate::store::home), id, control);
         if cfg!(windows) {
             keyring::Entry::new_with_target(&format!("{SERVICE}/{name}"), SERVICE, &name)
         } else {

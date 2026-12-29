@@ -53,6 +53,8 @@ pub enum Thing {
         id: String,
         name: String,
     },
+    /// Varias encajan con lo escrito, y elegir por su cuenta podría ejecutar la que no es. Identificador y nombre.
+    WhichRoutine(Vec<(String, String)>),
     /// Qué ocupa una carpeta. Sin ruta, el disco del sistema.
     Space(Option<PathBuf>),
     Update,

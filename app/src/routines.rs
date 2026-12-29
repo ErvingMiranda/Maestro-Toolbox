@@ -71,9 +71,10 @@ pub fn routine_forget(id: String) {
 
 // --- Crear y editar ---
 
+/// `renamed` dice de cada opción que cambió de identificador cuál tiene ahora; vacío si se quitó y otra usa el suyo.
 #[tauri::command(async)]
-pub fn routine_save(routine: Routine) -> Result<String, String> {
-    core::save(routine)
+pub fn routine_save(routine: Routine, renamed: BTreeMap<String, String>) -> Result<String, String> {
+    core::save_renamed(routine, &renamed)
 }
 
 #[tauri::command(async)]
@@ -81,10 +82,10 @@ pub fn routine_delete(id: String) -> Result<(), String> {
     core::delete(&id)
 }
 
-/// Lo que se escribió o se importó. Puede estar a medias: se revisa al guardar.
+/// Lo que se escribió, y lo que hubo que quitarle. Puede estar a medias: se revisa al guardar.
 #[tauri::command]
-pub fn routine_parse(text: String) -> Result<Routine, String> {
-    core::parse(&text)
+pub fn routine_parse(text: String) -> Result<(Routine, Vec<String>), String> {
+    Ok((core::parse(&text)?, core::dropped(&text)))
 }
 
 #[tauri::command]
@@ -285,10 +286,10 @@ pub fn routine_envs_move(path: Option<PathBuf>) -> Result<(), String> {
 #[derive(Default)]
 pub struct Closing(AtomicBool);
 
-/// Con algo en marcha, pregunta antes de cerrar. Si se insiste, se cierra y `leaving` detiene lo que quede.
+/// Con algo en marcha, o recogiéndose, pregunta antes de cerrar. Si se insiste, se cierra y `leaving` detiene lo que quede.
 pub fn closing(window: &Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event
-        && !core::active().is_empty()
+        && (!core::active().is_empty() || core::cleaning())
         && !window.state::<Closing>().0.swap(true, Relaxed)
     {
         api.prevent_close();

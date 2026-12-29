@@ -24,6 +24,7 @@ pub fn describe(t: &Thing) -> (&'static str, String) {
         Thing::Machine => ("Tu equipo", "Enter para ver procesador, memoria y discos.".into()),
         Thing::Routines => ("Tus rutinas", "Enter para verlas.".into()),
         Thing::Routine { name, .. } => ("Una rutina", name.clone()),
+        Thing::WhichRoutine(list) => ("Varias rutinas encajan", say::which(list)),
         Thing::Space(None) => ("Espacio en disco", "Enter para medir qué lo ocupa.".into()),
         Thing::Space(Some(p)) => ("Una carpeta", format!("Enter para medir qué ocupa {}", p.display())),
         Thing::Update => ("Actualizar", "Enter para ver la última versión.".into()),
@@ -105,7 +106,7 @@ pub fn run(t: &Thing) -> Result<String, String> {
         Thing::Update => {
             system::open_url(RELEASES).map(|_| format!("Tienes la {}. Abriendo {RELEASES}", env!("CARGO_PKG_VERSION")))
         }
-        Thing::MissingDoc(_) | Thing::BadJson | Thing::Unknown(..) => {
+        Thing::MissingDoc(_) | Thing::BadJson | Thing::Unknown(..) | Thing::WhichRoutine(_) => {
             let (title, body) = describe(t);
             Err(format!("{title}: {body}"))
         }

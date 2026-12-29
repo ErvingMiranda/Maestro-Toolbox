@@ -79,8 +79,8 @@ pub fn detect(raw: &str) -> Thing {
                 let new = || apps::App { id: String::new(), name: rest.into() };
                 return Thing::Launch(apps::best(rest, apps::known()).unwrap_or_else(new));
             }
-            "rutina" | "ejecutar" => match routines::find(rest) {
-                Some(r) => return routine(r),
+            "rutina" | "ejecutar" => match routine(routines::matching(rest)) {
+                Some(t) => return t,
                 None if !sentence => return Thing::Unknown(s.into(), Some("rutinas")),
                 None => {}
             },
@@ -129,8 +129,8 @@ pub fn detect(raw: &str) -> Thing {
     if let Some(v) = calc::eval(s) {
         return Thing::Number(v);
     }
-    if let Some(r) = routines::exact(s) {
-        return routine(r);
+    if let Some(t) = routine(routines::exact(s)) {
+        return t;
     }
     if let Some(a) = apps::exact(s) {
         return Thing::Launch(a);
@@ -155,8 +155,11 @@ pub fn detect(raw: &str) -> Thing {
     Thing::Unknown(s.into(), None)
 }
 
-fn routine(r: routines::Routine) -> Thing {
-    Thing::Routine { id: r.id, name: r.name }
+fn routine(mut list: Vec<(String, String)>) -> Option<Thing> {
+    if list.len() > 1 {
+        return Some(Thing::WhichRoutine(list));
+    }
+    list.pop().map(|(id, name)| Thing::Routine { id, name })
 }
 
 /// Una palabra o dos bastan para buscarla luego; una frase entera solo vale si ya se conoce.

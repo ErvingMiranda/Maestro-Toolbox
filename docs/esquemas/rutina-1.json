@@ -43,8 +43,8 @@
     "dentro": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$))",
-      "description": "Una ruta dentro del proyecto, sin .. ni unidad de disco."
+      "pattern": "^(?!\\.?[/\\\\]|\\.$)(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$))",
+      "description": "Una ruta dentro del proyecto, sin .. ni unidad de disco, y sin ./ delante."
     },
     "opcion": {
       "type": "object",
@@ -56,7 +56,7 @@
             { "$ref": "#/definitions/nombre" },
             { "not": { "enum": ["carpeta", "datos", "ejecucion", "rama", "commit", "hoy", "ahora"] } }
           ],
-          "description": "Cómo se nombra en los pasos: {id}."
+          "description": "Cómo se nombra en los pasos: {id}. Con alguna letra, y distinto de puerto_web si hay un puerto web."
         },
         "label": { "type": "string", "pattern": "\\S", "description": "Lo que se lee al ejecutar." },
         "help": { "type": "string", "description": "Una explicación debajo." },
@@ -107,13 +107,17 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["control", "is"],
-            "properties": { "control": { "$ref": "#/definitions/nombre" }, "is": { "type": "string" } }
+            "properties": {
+              "control": { "$ref": "#/definitions/nombre", "description": "El id de una opción que no sea una contraseña." },
+              "is": { "type": "string", "description": "Uno de los valores que puede tener." }
+            }
           }
         },
         "optional": { "type": "boolean", "description": "Si falla, la rutina sigue." },
         "cmd": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": [{ "type": "string", "pattern": "\\S" }],
+          "additionalItems": { "type": "string" },
           "minItems": 1,
           "description": "El programa y cada argumento por separado. No pasa por una terminal."
         },

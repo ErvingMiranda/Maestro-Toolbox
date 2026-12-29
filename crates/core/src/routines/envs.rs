@@ -16,6 +16,10 @@ const KEPT: usize = 2;
 const PENDING: &str =
     "dejó algo por recoger en su copia de trabajo. Ábrela en «Anteriores» y recógelo o descártalo antes.";
 const ROOT_FILE: &str = "rutinas/memoria/entornos.txt";
+/// Dentro de la carpeta que elijas. Con nombre propio, pero puede existir de antes: aquí solo se borra lo de Maestro.
+const OWN: &str = "Entornos de Maestro";
+/// Dentro, de qué carpeta de datos es. Dos equipos o dos Maestro pueden elegir el mismo disco externo.
+const OWNER: &str = ".maestro-de";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -48,9 +52,17 @@ fn busy() -> MutexGuard<'static, Vec<String>> {
 /// Donde viven los entornos. Pesan, así que no van con los ajustes, que Windows puede sincronizar.
 pub fn root() -> PathBuf {
     let chosen = store::read(ROOT_FILE);
-    if !chosen.trim().is_empty() {
-        return PathBuf::from(chosen.trim());
-    }
+    let chosen = PathBuf::from(chosen.trim());
+    // Unos ajustes copiados de otro Maestro traen también su carpeta, y sus copias no son nuestras.
+    if chosen.as_os_str().is_empty() || foreign(&chosen) { usual() } else { chosen }
+}
+
+/// ¿Es de otro Maestro? Sin marca, de nadie.
+fn foreign(root: &Path) -> bool {
+    fs::read_to_string(root.join(OWNER)).is_ok_and(|who| who.trim() != super::home_id())
+}
+
+fn usual() -> PathBuf {
     let var = |k| env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let cache = if env::var_os("MAESTRO_HOME").is_some_and(|v| !v.is_empty()) {
         store::home()
@@ -67,15 +79,23 @@ pub fn root() -> PathBuf {
     cache.join("entornos")
 }
 
-/// Cambia de carpeta. Los entornos de la anterior se borran: se vuelven a preparar solos.
+/// Cambia de carpeta. Los entornos de la anterior se borran: se vuelven a preparar solos. Si la nueva no sirve o algo
+/// falla, se sigue con la de antes.
 pub fn set_root(path: Option<&Path>) -> Result<(), String> {
-    let new = match path {
+    let to = match path {
         Some(p) if !p.is_dir() => return Err(format!("No encuentro la carpeta {}.", p.display())),
-        // Una subcarpeta con nombre propio: así borrar un entorno nunca toca lo que ya tuvieras ahí.
-        Some(p) => p.join("Entornos de Maestro").to_string_lossy().into_owned(),
-        None => String::new(),
+        // La primera que no sea de otro Maestro: ni se ven ni se borran sus copias.
+        Some(p) => (1..)
+            .map(|n| p.join(if n == 1 { OWN.into() } else { format!("{OWN} {n}") }))
+            .find(|to| !foreign(to))
+            .unwrap(),
+        None => usual(),
     };
-    if new == store::read(ROOT_FILE).trim() {
+    let new = if path.is_some() { to.to_string_lossy().into_owned() } else { String::new() };
+    let old = root();
+    // Escrita de otra forma sigue siendo la misma, y soltarla borraría lo recién preparado.
+    let same = fs::canonicalize(&to).is_ok_and(|to| fs::canonicalize(&old).is_ok_and(|old| old == to));
+    if same || (new == store::read(ROOT_FILE).trim() && old == to) {
         return Ok(());
     }
     if !run::ours(true) {
@@ -89,17 +109,67 @@ pub fn set_root(path: Option<&Path>) -> Result<(), String> {
     if let Some(e) = list.iter().find(|e| e.held) {
         return Err(format!("Una ejecución de «{}» {PENDING}", e.routine));
     }
-    for e in list {
-        drop_env(&e.name)?;
+    let made = !to.exists();
+    usable(&to)?;
+    let moved = list.iter().try_for_each(|e| drop_env(&e.name)).and_then(|()| {
+        if path.is_some() {
+            claim(&to);
+        }
+        store::write(ROOT_FILE, &new)
+    });
+    if moved.is_ok() {
+        clear(&old);
+    } else if made {
+        // Vacía sobra: se acaba de crear y no se va a usar.
+        let _ = fs::remove_file(to.join(OWNER));
+        let _ = fs::remove_dir(&to);
     }
-    let stores = root().join("git");
-    for at in fs::read_dir(&stores).into_iter().flatten().flatten().map(|e| e.path()) {
+    moved
+}
+
+/// Deja dicho de quién es una carpeta elegida. Sin poder escribirlo, otro Maestro la vería como libre y nada más.
+fn claim(root: &Path) {
+    if !root.join(OWNER).exists() {
+        let _ = fs::write(root.join(OWNER), super::home_id());
+    }
+}
+
+/// Que se pueda escribir ahí. Mejor saberlo antes de soltar lo que hay en la de ahora.
+fn usable(dir: &Path) -> Result<(), String> {
+    if dir.exists() && !dir.is_dir() {
+        return Err(format!("{} ya existe y no es una carpeta. Cámbiale el nombre o elige otro sitio.", dir.display()));
+    }
+    let made = !dir.exists();
+    let test = dir.join(format!(".maestro-prueba-{}", std::process::id()));
+    let done = fs::create_dir_all(dir).and_then(|_| fs::create_dir(&test)).and_then(|_| fs::remove_dir(&test));
+    done.map_err(|e| {
+        if made {
+            let _ = fs::remove_dir(dir);
+        }
+        format!("No puedo usar {}: {e}", dir.display())
+    })
+}
+
+/// Quita los almacenes de Git que puso Maestro, su marca y las carpetas que queden vacías. Lo demás no es suyo.
+fn clear(root: &Path) {
+    let stores = root.join("git");
+    for at in fs::read_dir(&stores).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| ours(p)) {
         if at.extension().is_some_and(|x| x == "git") {
             Repo::sweep(&at, || true);
         }
+        let _ = fs::remove_dir_all(at.with_extension("tmp"));
+        let _ = fs::remove_file(at.with_extension("turno"));
     }
-    let _ = fs::remove_dir_all(stores);
-    store::write(ROOT_FILE, &new)
+    let _ = fs::remove_file(root.join(OWNER));
+    for dir in [stores, root.join("datos"), root.into()] {
+        let _ = fs::remove_dir(dir);
+    }
+}
+
+/// ¿Es un almacén de Maestro? Los nombres que pone `git` son diez cifras hexadecimales y para qué es.
+fn ours(at: &Path) -> bool {
+    let hex = at.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    hex.len() == 10 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 pub(super) fn dir(name: &str) -> PathBuf {
@@ -121,7 +191,9 @@ fn list(used: &[String]) -> Vec<Env> {
     let read = |p: PathBuf| {
         let name = file_name(&p).strip_suffix(".json")?.to_string();
         let e: Env = serde_json::from_str(&fs::read_to_string(&p).ok()?).ok()?;
-        (e.name == name).then(|| Env { busy: used.contains(&name), held: held.contains(&dir(&name)), ..e })
+        // En una carpeta que ya existía puede haber otros `.json`. El nombre dice si es uno de los suyos.
+        let ours = name.strip_prefix(&format!("{}-", e.routine)).is_some_and(|n| n.parse::<u32>().is_ok());
+        (ours && e.name == name).then(|| Env { busy: used.contains(&name), held: held.contains(&dir(&name)), ..e })
     };
     let mut list: Vec<Env> = files.filter_map(read).collect();
     list.sort_by(|a, b| b.used.cmp(&a.used).then_with(|| a.name.cmp(&b.name)));
@@ -174,6 +246,9 @@ pub(super) fn take(
         Env { name, routine: routine.into(), mirror: mirror.into(), external, ..Default::default() }
     });
     fs::create_dir_all(root()).map_err(|e| format!("No pude crear {}: {e}", root().display()))?;
+    if root() != usual() {
+        claim(&root());
+    }
     save(&e)?;
     used.push(e.name.clone());
     Ok(e)
@@ -219,7 +294,10 @@ pub fn drop_env(name: &str) -> Result<(), String> {
         .and_then(|_| fs::remove_file(meta(name)).map_err(|e| format!("No pude borrar los datos del entorno: {e}")));
     busy().retain(|n| n != name);
     gone?;
-    // Sin copias ni nada en marcha, tampoco hace falta su almacén.
+    // Sin copias ni nada en marcha, tampoco hace falta su almacén. Solo si está donde Maestro los pone.
+    if e.mirror.parent() != Some(&*root().join("git")) || !ours(&e.mirror) {
+        return Ok(());
+    }
     Repo::sweep(&e.mirror, || super::active().is_empty() && !envs().iter().any(|x| x.mirror == e.mirror));
     Ok(())
 }

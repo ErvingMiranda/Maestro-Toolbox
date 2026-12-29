@@ -7,7 +7,7 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     net::{TcpListener, TcpStream, ToSocketAddrs},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering::Relaxed},
     thread,
@@ -31,8 +31,13 @@ pub(super) fn literal(text: &str) -> String {
     text.replace('{', "{{").replace('}', "}}")
 }
 
+/// Un nombre que siempre es un marcador. `{64_x}` solo lo es si hay una opción que se llama así: si no, es un texto.
+pub(super) fn surely(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_lowercase())
+}
+
 /// Los trozos de un texto: literal, o el nombre de un marcador como `{datos}`.
-/// Solo cuenta lo que parece un nombre: `{"a":1}`, `{}` y `${HOME}` se quedan como están. `{{` es una llave.
+/// Solo cuenta lo que parece un nombre: `{"a":1}`, `{}`, `{3}` y `${HOME}` se quedan como están. `{{` es una llave.
 fn pieces(text: &str) -> Result<Vec<(bool, &str)>, String> {
     let mut out = Vec::new();
     let mut rest = text;
@@ -46,7 +51,7 @@ fn pieces(text: &str) -> Result<Vec<(bool, &str)>, String> {
         }
         let body = at[1..].split_once('}').map(|(b, _)| b).filter(|_| at.starts_with('{'));
         let name = body.filter(|b| {
-            b.starts_with(|c: char| c.is_ascii_lowercase())
+            b.contains(|c: char| c.is_ascii_lowercase())
                 && b.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'.')
         });
         match name {
@@ -80,11 +85,12 @@ impl Vars {
     pub fn fill(&self, text: &str) -> Result<String, String> {
         let mut out = String::new();
         for (is_name, piece) in pieces(text)? {
-            out += if is_name {
-                self.map.get(piece).ok_or_else(|| format!("No sé cuánto vale {{{piece}}}."))?
-            } else {
-                piece
-            };
+            match self.map.get(piece).filter(|_| is_name) {
+                Some(v) => out += v,
+                None if !is_name => out += piece,
+                None if surely(piece) => return Err(format!("No sé cuánto vale {{{piece}}}.")),
+                None => out += &format!("{{{piece}}}"),
+            }
         }
         Ok(out)
     }
@@ -325,6 +331,22 @@ pub(super) fn clean_line(line: &str) -> String {
 
 // --- Copiar ---
 
+/// Dónde quedaría algo que quizá no existe todavía: la ruta real de lo que ya hay, y el resto detrás.
+pub(super) fn future(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    for there in path.ancestors() {
+        let Ok(mut real) = fs::canonicalize(there) else { continue };
+        for part in path.strip_prefix(there).unwrap_or(Path::new("")).components() {
+            match part {
+                Component::ParentDir => drop(real.pop()),
+                part => real.push(part),
+            }
+        }
+        return Ok(real);
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
+
 /// Copia sin tocar el original. Fuera de `own`, las carpetas desechables de la ejecución, nunca reemplaza nada.
 pub(super) fn copy(from: &Path, to: &Path, own: &[&Path], stop: Stop) -> Result<String, String> {
     let fail = |e: io::Error| {
@@ -338,24 +360,31 @@ pub(super) fn copy(from: &Path, to: &Path, own: &[&Path], stop: Stop) -> Result<
     let (Some(parent), Some(name)) = (to.parent(), to.file_name()) else {
         return Err("El destino de la copia no es válido.".into());
     };
-    fs::create_dir_all(parent).map_err(fail)?;
     // Con la ruta real: ni un `..` ni un enlace deben hacer pasar por desechable algo que no lo es.
+    let fits = |parent: &Path| {
+        let real = parent.join(name);
+        let inside = own.iter().any(|o| fs::canonicalize(o).is_ok_and(|o| real.starts_with(o)));
+        if parent.starts_with(&source) {
+            return Err("El destino está dentro de lo que se copia.".into());
+        }
+        if real.exists() && !(inside && source.is_file() && real.is_file()) {
+            return Err(format!(
+                "{} ya existe y no voy a reemplazarlo. Cambia el destino; con {{ahora}} será distinto cada vez.",
+                to.display()
+            ));
+        }
+        Ok((real, inside))
+    };
+    // Antes de crear nada, para que una copia que no se hace no deje carpetas. Y otra vez con lo que se creó de verdad.
+    fits(&future(parent).map_err(fail)?)?;
+    fs::create_dir_all(parent).map_err(fail)?;
     let parent = fs::canonicalize(parent).map_err(fail)?;
-    let real = parent.join(name);
-    let inside = own.iter().any(|o| fs::canonicalize(o).is_ok_and(|o| real.starts_with(o)));
-    if real.exists() && !(inside && source.is_file() && real.is_file()) {
-        return Err(format!(
-            "{} ya existe y no voy a reemplazarlo. Cambia el destino; con {{ahora}} será distinto cada vez.",
-            to.display()
-        ));
-    }
-    if parent.starts_with(&source) {
-        return Err("El destino está dentro de lo que se copia.".into());
-    }
+    let (real, inside) = fits(&parent)?;
     // Se copia con otro nombre y se renombra al final: a medias nunca parece terminada.
     let folder = source.is_dir();
     let tmp = reserve(&parent, &crate::file_name(to), folder).map_err(fail)?;
-    let done = if folder { copy_dir(&source, &tmp, stop) } else { copy_file(&source, &tmp) };
+    let mut links = Vec::new();
+    let done = if folder { copy_dir(&source, &tmp, stop, &mut links) } else { copy_file(&source, &tmp) };
     let done = done.and_then(|n| {
         // Renombrar un archivo reemplazaría a otro que hubiera aparecido mientras tanto. Si se puede crear, no lo hay.
         let claimed = !folder && !inside;
@@ -369,7 +398,14 @@ pub(super) fn copy(from: &Path, to: &Path, own: &[&Path], stop: Stop) -> Result<
         let _ = if folder { fs::remove_dir_all(&tmp) } else { fs::remove_file(&tmp) };
     }
     let n = done.map_err(fail)?;
-    Ok(if n == 1 { "1 archivo".into() } else { format!("{n} archivos") })
+    let done = if n == 1 { "1 archivo".into() } else { format!("{n} archivos") };
+    Ok(match &links[..] {
+        [] => done,
+        [one] => format!("{done}. No copié el enlace «{one}», que lleva a otro sitio."),
+        [one, rest @ ..] => {
+            format!("{done}. No copié {} enlaces, que llevan a otro sitio: «{one}» y {} más.", links.len(), rest.len())
+        }
+    })
 }
 
 /// Crea dónde copiar mientras tanto, con un nombre que no tenga nadie: ni otra copia a la vez, ni los restos de una que
@@ -412,7 +448,7 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<u64> {
     Err(io::Error::other("otro programa no deja de escribir en el original"))
 }
 
-fn copy_dir(from: &Path, to: &Path, stop: Stop) -> io::Result<u64> {
+fn copy_dir(from: &Path, to: &Path, stop: Stop, links: &mut Vec<String>) -> io::Result<u64> {
     fs::create_dir_all(to)?;
     let mut n = 0;
     for e in fs::read_dir(from)? {
@@ -421,11 +457,13 @@ fn copy_dir(from: &Path, to: &Path, stop: Stop) -> io::Result<u64> {
         }
         let e = e?;
         let kind = e.file_type()?;
-        // Un enlace podría llevar a cualquier sitio, o a sí mismo.
         if kind.is_dir() {
-            n += copy_dir(&e.path(), &to.join(e.file_name()), stop)?;
+            n += copy_dir(&e.path(), &to.join(e.file_name()), stop, links)?;
         } else if kind.is_file() {
             n += copy_file(&e.path(), &to.join(e.file_name()))?;
+        } else if kind.is_symlink() {
+            // Podría llevar a cualquier sitio, o a sí mismo. No se sigue, y se dice.
+            links.push(e.file_name().to_string_lossy().into_owned());
         }
     }
     Ok(n)
@@ -510,6 +548,9 @@ fn rellena_solo_los_marcadores() {
     assert_eq!(v.fill("awk '{{print}}'").unwrap(), "awk '{print}'");
     assert!(v.fill("{pueto.web}").is_err());
     assert_eq!(names("{a}{{b}}{c.d}").unwrap(), ["a", "c.d"]);
+    // El que empieza por un número solo cuenta si hay una opción que se llama así.
+    let n = Vars { map: [("64_x".into(), "sí".into())].into(), secrets: Vec::new() };
+    assert_eq!(n.fill(r"{64_x} {65_x} {{64_x}} \d{3}").unwrap(), r"sí {65_x} {64_x} \d{3}");
     assert_eq!(v.fill(&literal("C:/{datos}/{{x}}")).unwrap(), "C:/{datos}/{{x}}");
     assert_eq!(v.hide("x clave-larga 9z 9"), "x ••• ••• 9");
     // Uno dentro de otro, dos que se pisan, uno que se repite y uno igual que lo que lo tapa: no asoma ningún trozo.
@@ -543,6 +584,12 @@ fn copia_sin_reemplazar_nada_ajeno() {
     assert!(copy(&from.join("b.txt"), &dir.join("mio.txt"), &[&own], None).is_err());
     assert_eq!(fs::read_to_string(dir.join("mio.txt")).unwrap(), "mío");
     assert!(copy(&from, &from.join("sub/otra"), &[&own], None).unwrap_err().contains("dentro"));
+    // Y si no se copia, no queda ni una carpeta de más: ni dentro del original ni donde ya había algo.
+    for to in [from.join("nueva/otra"), dir.join("nueva/../original/nueva/otra")] {
+        assert!(copy(&from, &to, &[&own], None).unwrap_err().contains("dentro"));
+    }
+    assert!(copy(&from, &dir.join("otra/../copia"), &[&own], None).unwrap_err().contains("ya existe"));
+    assert!(!from.join("nueva").exists() && !dir.join("nueva").exists() && !dir.join("otra").exists());
     // En la carpeta desechable sí: es de esta ejecución.
     copy(&from.join("b.txt"), &own.join("x.txt"), &[&own], None).unwrap();
     copy(&from.join("sub/a.txt"), &own.join("x.txt"), &[&own], None).unwrap();
@@ -568,6 +615,36 @@ fn copia_sin_reemplazar_nada_ajeno() {
     };
     assert_eq!(partial(), [""; 0]);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Un enlace a otra carpeta. En Windows, una unión, que no pide permisos de administrador.
+#[cfg(test)]
+fn link(to: &Path, at: &Path) {
+    #[cfg(windows)]
+    {
+        let done = Command::new("cmd").args(["/c", "mklink", "/J"]).arg(at).arg(to).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, at).unwrap();
+}
+
+#[test]
+fn una_copia_dice_que_enlaces_no_siguio() {
+    let dir = crate::store::test_home().join("copiar-enlaces");
+    let _ = fs::remove_dir_all(&dir);
+    let (from, other) = (dir.join("origen"), dir.join("otro disco"));
+    fs::create_dir_all(from.join("sub")).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    fs::write(from.join("a.txt"), "a").unwrap();
+    fs::write(other.join("b.txt"), "b").unwrap();
+    link(&other, &from.join("Tesis"));
+    let said = copy(&from, &dir.join("una"), &[], None).unwrap();
+    assert_eq!(said, "1 archivo. No copié el enlace «Tesis», que lleva a otro sitio.");
+    link(&other, &from.join("sub").join("Fotos"));
+    let said = copy(&from, &dir.join("dos"), &[], None).unwrap();
+    assert!(said.contains("2 enlaces") && !dir.join("dos/Tesis").exists(), "{said}");
+    assert!(other.join("b.txt").exists());
 }
 
 #[test]
