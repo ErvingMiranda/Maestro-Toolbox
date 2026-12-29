@@ -66,7 +66,7 @@ Cada elemento de `controls` es algo que se elige junto al botón de ejecutar.
 | `help` | texto | Una explicación debajo |
 | `kind` | texto | Uno de los de abajo. Si falta, `switch` |
 | `default` | texto | Con qué empieza. **Siempre entre comillas**: `"true"`, no `true`. Si la opción no puede valer eso, Maestro lo quita y lo dice |
-| `options` | lista | Lo que ofrece una `choice`: `{ "value": "es", "label": "Español" }` |
+| `options` | lista | Lo que ofrece una `choice`: `{ "value": "es", "label": "Español" }`. Cada `value` debe ser distinto |
 | `personal` | sí o no | Da acceso a datos de quien la ejecuta. Con código de otras personas se apaga sola, y al compartir se quita el `default` de un texto, un archivo o una carpeta |
 
 | `kind` | Qué muestra | Qué vale |
@@ -124,7 +124,17 @@ El programa puede ser un nombre que esté en el PATH, una ruta completa o una ru
 
 El paso se repite si cambia uno de esos archivos, la orden o el valor de algo que use: una opción, `{rama}`, `{commit}`, un puerto o su variable `MAESTRO_…`. Con `{datos}`, `{ejecucion}`, `{ahora}` o `{azar…}` se repite siempre. Si un script que está en un archivo lee esas variables, Maestro no lo ve: pásalas en `env` para que cuenten.
 
-Tampoco se salta si falta algo de `outputs`, si falló o se cortó la vez anterior, si otro paso anterior acaba de rehacer esa misma carpeta o si uno de esta rutina modificó sus `inputs`.
+Tampoco se salta si falta algo de `outputs`, si falló o se cortó la vez anterior o si uno de esta rutina modificó sus `inputs`.
+
+Varios pasos pueden dejar cosas en la misma carpeta, como instalar primero y añadir algo después. Van uno encima de otro:
+
+- Si repites el de abajo, se repiten también los de encima.
+- Si solo cambia el de encima y deja lo suyo en una carpeta propia, como `node_modules/.cliente`, se rehace solo ese.
+- Si lo que hay lo puso un paso que cambió, o que esta vez no toca por sus condiciones, la carpeta se vacía y se prepara desde cero. Así no queda nada de una opción que apagaste.
+
+Por eso conviene escribir `outputs` también en los pasos que se repiten siempre, si dejan algo ahí.
+
+Los nombres de `inputs` cuentan con sus mayúsculas. Si uno no existe en esa versión, la rutina sigue y te avisa: no podría enterarse de sus cambios.
 
 ### `serve`: dejar un programa funcionando
 
@@ -191,7 +201,7 @@ Entre llaves, Maestro pone su valor:
 
 Funcionan en `cmd`, los valores de `env`, `dir`, `ready`, `from`, `to` y `target`. En los demás campos son texto normal.
 
-Un nombre que no exista es un error. `{"a":1}`, `{}`, `{3}` y `${HOME}` no parecen marcadores y se quedan como están, igual que uno que empiece por un número, si ninguna opción se llama así. Para escribir `{algo}` tal cual, dobla las llaves: `{{algo}}`.
+Los nombres van en minúsculas: `{Curso}` es un error si hay una opción `curso`. Uno que no exista también. `{"a":1}`, `{}`, `{3}` y `${HOME}` no parecen marcadores y se quedan como están, igual que uno que empiece por un número, si ninguna opción se llama así. Para escribir `{algo}` tal cual, dobla las llaves: `{{algo}}`.
 
 ### Scripts
 

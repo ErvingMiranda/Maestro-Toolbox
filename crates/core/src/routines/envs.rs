@@ -5,7 +5,7 @@ use super::{git::Repo, run};
 use crate::{file_name, space, store, when};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -91,7 +91,7 @@ pub fn set_root(path: Option<&Path>) -> Result<(), String> {
             .unwrap(),
         None => usual(),
     };
-    let new = if path.is_some() { to.to_string_lossy().into_owned() } else { String::new() };
+    let new = if path.is_some() { to.to_string_lossy() } else { "".into() };
     let old = root();
     // Escrita de otra forma sigue siendo la misma, y soltarla borraría lo recién preparado.
     let same = fs::canonicalize(&to).is_ok_and(|to| fs::canonicalize(&old).is_ok_and(|old| old == to));
@@ -101,28 +101,32 @@ pub fn set_root(path: Option<&Path>) -> Result<(), String> {
     if !run::ours(true) {
         return Err(run::OTHER.into());
     }
-    // Una que se está preparando todavía no tiene su copia, pero ya usa esta carpeta.
-    if !super::active().is_empty() || !busy().is_empty() {
-        return Err("Hay rutinas en marcha. Detenlas antes de cambiar la carpeta.".into());
+    // Borrar tarda, y una que empezara mientras tanto prepararía su copia donde ya no debe.
+    run::still(|| change(&old, &to, path.is_some()))
+}
+
+fn change(old: &Path, to: &Path, chosen: bool) -> Result<(), String> {
+    if !busy().is_empty() {
+        return Err("Alguna copia de trabajo está en uso. Espera a que termine y vuelve a intentarlo.".into());
     }
     let list = envs();
     if let Some(e) = list.iter().find(|e| e.held) {
         return Err(format!("Una ejecución de «{}» {PENDING}", e.routine));
     }
     let made = !to.exists();
-    usable(&to)?;
+    usable(to)?;
     let moved = list.iter().try_for_each(|e| drop_env(&e.name)).and_then(|()| {
-        if path.is_some() {
-            claim(&to);
+        if chosen {
+            claim(to);
         }
-        store::write(ROOT_FILE, &new)
+        store::write(ROOT_FILE, &if chosen { to.to_string_lossy() } else { "".into() })
     });
     if moved.is_ok() {
-        clear(&old);
+        clear(old);
     } else if made {
         // Vacía sobra: se acaba de crear y no se va a usar.
         let _ = fs::remove_file(to.join(OWNER));
-        let _ = fs::remove_dir(&to);
+        let _ = fs::remove_dir(to);
     }
     moved
 }
@@ -224,20 +228,14 @@ pub(super) fn save(e: &Env) -> Result<(), String> {
 ///
 /// El código de fuera tiene los suyos, uno por commit: pudo cambiar lo instalado, y ni tú ni el siguiente
 /// deben heredarlo. Al revés tampoco: en los tuyos puede quedar algo personal.
-pub(super) fn take(
-    routine: &str,
-    mirror: &Path,
-    sha: &str,
-    external: bool,
-    wanted: &BTreeMap<usize, String>,
-) -> Result<Env, String> {
+pub(super) fn take(routine: &str, mirror: &Path, sha: &str, external: bool, wanted: &[&String]) -> Result<Env, String> {
     let mut used = busy();
     let all = list(&used);
     let fits = |e: &&Env| e.external == external && (!external || e.sha == sha);
     let mine = all.iter().rev().filter(|e| !e.busy && !e.held && e.routine == routine && e.mirror == mirror);
     let idle: Vec<&Env> = mine.filter(fits).collect();
     let same = idle.iter().find(|e| e.sha == sha);
-    let ready = || idle.iter().rev().find(|e| !wanted.is_empty() && wanted.values().all(|v| e.stamps.contains(v)));
+    let ready = || idle.iter().rev().find(|e| !wanted.is_empty() && wanted.iter().all(|v| e.stamps.contains(*v)));
     let oldest = || if idle.len() >= KEPT { idle.first() } else { None };
     let chosen = same.or_else(ready).or_else(oldest).map(|e| (*e).clone());
     let e = chosen.unwrap_or_else(|| {

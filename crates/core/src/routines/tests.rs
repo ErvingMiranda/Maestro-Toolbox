@@ -271,6 +271,10 @@ fn aparte() {
     assert!(set_envs_root(Some(&dir.join("no existe"))).is_err());
     set_envs_root(None).unwrap();
     assert_eq!((envs_root(), lines(&notes).len()), (first.clone(), 1));
+    // Mientras cambia no empieza ninguna, y aunque el cambio falle, después sí.
+    let busy: Result<(), String> = run::still(|| start(&id, Setup::default()).map(drop));
+    assert!(busy.unwrap_err().contains("cambiando de sitio"));
+    assert_eq!(finish(&start(&id, Setup::default()).unwrap()).state, State::Done);
     assert!(!dir.join("Entornos de Maestro").exists(), "se fue y no dejó nada");
 
     // Donde ya hay algo con ese nombre, solo se quita lo que puso Maestro.
@@ -1712,40 +1716,36 @@ fn lo_que_se_rehace_a_medias_no_se_da_por_hecho() {
         outputs: vec![output.into()],
         ..step(label, "guion", &[("ARCHIVO", &dir.join(label).to_string_lossy()), ("GUION", script)])
     };
-    // Los tres escriben en la misma carpeta, como dos instalaciones en un mismo `.venv`.
+    // Los dos escriben en la misma carpeta, como dos instalaciones en un mismo `.venv`.
     let turns =
         "escribe dep/b=entero;escribe dep/b=parcial|falla;escribe dep/b=parcial|duerme 60000;escribe dep/b=entero";
     let steps = vec![
-        make("siempre", &[], "dep", "escribe dep/s=uno"),
-        make("primero", &["deps.lock"], "Dep", "escribe dep/a=uno"),
+        // Donde da igual, también se reconoce escrita con mayúscula.
+        make("primero", &["deps.lock"], if cfg!(target_os = "linux") { "dep" } else { "Dep" }, "escribe dep/a=uno"),
         make("segundo", &["deps.lock"], "dep/b", turns),
     ];
     let id = save(Routine { name: "Rehacer".into(), repo: Some(repo), steps, ..Routine::default() }).unwrap();
     let go = || start(&id, remote("develop")).unwrap();
-    let marks = |v: &RunView| ["siempre", "primero", "segundo"].map(|l| state(v, l));
+    let marks = |v: &RunView| ["primero", "segundo"].map(|l| state(v, l));
     let v = finish(&go());
-    assert_eq!((v.state, marks(&v)), (State::Done, [Mark::Done; 3]), "{v:#?}");
+    assert_eq!((v.state, marks(&v)), (State::Done, [Mark::Done; 2]), "{v:#?}");
     let made = envs_root().join(&envs().into_iter().find(|e| e.routine == id).unwrap().name).join("dep/b");
     let read = || fs::read_to_string(&made).unwrap_or_default();
-    // Nada cambió: el que se repite siempre no obliga a rehacer los demás.
-    assert_eq!(marks(&finish(&go())), [Mark::Done, Mark::Skipped, Mark::Skipped]);
+    assert_eq!(marks(&finish(&go())), [Mark::Skipped; 2]);
     // Falta lo que dejó, y al rehacerlo falla: la siguiente vez no se da por bueno, ni eso ni lo que hay al lado.
     fs::remove_file(&made).unwrap();
     let v = finish(&go());
-    assert_eq!(
-        (v.state, marks(&v), read()),
-        (State::Failed, [Mark::Done, Mark::Skipped, Mark::Failed], "parcial".into())
-    );
+    assert_eq!((v.state, marks(&v), read()), (State::Failed, [Mark::Skipped, Mark::Failed], "parcial".into()));
     // Y si se detiene a mitad, tampoco.
     fs::remove_file(&made).unwrap();
     let run = go();
     until(&run, "escribir a medias", |_| read() == "parcial");
     stop(&run);
     let v = finish(&run);
-    assert_eq!((v.state, marks(&v)), (State::Stopped, [Mark::Done, Mark::Done, Mark::Stopped]));
+    assert_eq!((v.state, marks(&v)), (State::Stopped, [Mark::Done, Mark::Stopped]));
     let v = finish(&go());
-    assert_eq!((marks(&v), read()), ([Mark::Done; 3], "entero".into()), "{v:#?}");
-    assert_eq!(marks(&finish(&go())), [Mark::Done, Mark::Skipped, Mark::Skipped]);
+    assert_eq!((marks(&v), read()), ([Mark::Done; 2], "entero".into()), "{v:#?}");
+    assert_eq!(marks(&finish(&go())), [Mark::Skipped; 2]);
 }
 
 #[test]
@@ -1795,7 +1795,7 @@ fn reabrir_un_servicio_espera_como_la_primera_vez() {
     // Lo que depende de él no sigue hasta que está abierto otra vez, y si no lo está, no se hace.
     let dir = place("reabrir-con-otro");
     let (times, marker) = (dir.join("veces"), dir.join("siguiente"));
-    let script = [("ARCHIVO", &*times.to_string_lossy()), ("GUION", "duerme 1800|falla;duerme 700|falla")];
+    let script = [("ARCHIVO", &*times.to_string_lossy()), ("GUION", "duerme 1800|falla;duerme 100|falla")];
     let steps = vec![
         Step { kind: Kind::Serve, retries: 1, ..step("Servicio", "guion", &script) },
         step("Preparar", "durar", &[("MS", "2000")]),
@@ -2218,7 +2218,7 @@ fn recoger_y_ejecutar_no_se_cruzan() {
         thread::spawn(move || clean(&a))
     };
     let began = Instant::now();
-    while !super::cleaning() {
+    while !run::collecting(&id) {
         assert!(began.elapsed().as_secs() < 20);
         thread::sleep(Duration::from_millis(5));
     }
@@ -2512,4 +2512,828 @@ fn quitar_una_opcion_y_dar_su_nombre_a_otra_no_las_confunde() {
     // Quitar una y añadir otra que se llama igual: la nueva empieza vacía.
     save_renamed(r, &[("token".to_string(), String::new()), ("sitio".into(), String::new())].into()).unwrap();
     assert_eq!((vault::get(&id, "token"), memory(&id).last.values.len()), (None, 0));
+}
+
+// --- Lo que encontró la revisión independiente ---
+
+/// Todo lo que queda escrito de una ejecución.
+fn written(run: &str) -> String {
+    let past = store::home().join("rutinas/historial").join(run);
+    fs::read_dir(past).unwrap().map(|f| fs::read_to_string(f.unwrap().path()).unwrap_or_default()).collect()
+}
+
+#[test]
+fn una_contrasena_dentro_de_un_texto_mas_largo_no_viaja() {
+    place("alimenta-dentro");
+    let make = |name: &str, s: Step| {
+        let controls = vec![
+            control("dato", ControlKind::Text, "Ejemplo4763"),
+            control("sitio", ControlKind::Text, "servidor-comun"),
+        ];
+        get(&save(Routine { name: name.into(), controls, steps: vec![s], ..Routine::default() }).unwrap()).unwrap()
+    };
+    let script = |program: &str, text: &str| Step {
+        label: "P".into(),
+        cmd: vec![program.into()],
+        script: text.into(),
+        ..Step::default()
+    };
+    let taken = [
+        ("python", r#"abrir(f"postgres://ana:{os.environ['MAESTRO_DATO']}@{os.environ['MAESTRO_SITIO']}/bd")"#),
+        ("python", r#"abrir("postgres://ana:" + os.getenv("MAESTRO_DATO") + "@" + os.getenv("MAESTRO_SITIO"))"#),
+        ("node", "abrir(`postgres://ana:${process.env.MAESTRO_DATO}@${process.env.MAESTRO_SITIO}/bd`)"),
+        ("powershell", r#"abrir "postgres://ana:$($env:MAESTRO_DATO)@$($env:MAESTRO_SITIO)/bd""#),
+    ];
+    for (n, (program, text)) in taken.iter().enumerate() {
+        let r = make(&format!("Dentro {n}"), script(program, text));
+        assert_eq!(share::secretive(&r), ["dato"], "{text}");
+        let e = export(&r.id, false, &[]).unwrap();
+        assert!(!e.text.contains("Ejemplo4763") && e.text.contains("servidor-comun"), "{text}: {}", e.text);
+    }
+    // Puesta con un formato no se puede seguir: se avisa, y al código de fuera no se le da.
+    let r = make("Formato", script("python", "d = os.environ['MAESTRO_DATO']\nabrir('postgres://ana:%s@casa' % d)"));
+    assert_eq!(share::secretive(&r), ["dato"]);
+    let notes = export(&r.id, false, &[]).unwrap().notes;
+    assert!(notes.iter().any(|n| n.contains("Aquí se usan contraseñas")), "{notes:?}");
+    // Con el marcador de una contraseña no hay duda, y lo demás de ese paso sigue siendo tuyo.
+    let cmd = |c: &[&str]| c.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+    let mut r = make("Bien puesta", Step { label: "P".into(), cmd: cmd(&["programa"]), ..Step::default() });
+    r.controls.push(control("clave", ControlKind::Secret, ""));
+    r.steps[0].cmd = cmd(&["programa", "postgres://ana:{clave}@casa", "{sitio}"]);
+    save(r.clone()).unwrap();
+    assert_eq!((share::secretive(&r), export(&r.id, false, &[]).unwrap().notes), (Vec::<String>::new(), Vec::new()));
+}
+
+#[test]
+fn una_credencial_de_verdad_no_viaja_aunque_solo_sea_uno_de_sus_valores() {
+    place("inconfundible");
+    let known = format!("ghp_{}", "aB3dE5gH7jK9".repeat(3));
+    // En una que se llama como una contraseña, y en otra que acaba siendo una.
+    for (id, name) in [("token", "TOKEN"), ("dato", "DB_PASSWORD")] {
+        let env = [(name.to_string(), format!("{{{id}}}"))].into();
+        let steps = vec![Step { label: "P".into(), cmd: vec!["programa".into()], env, ..Step::default() }];
+        let controls = vec![control(id, ControlKind::Text, "demo")];
+        let r = save(Routine { name: format!("Inconfundible {id}"), controls, steps, ..Routine::default() }).unwrap();
+        remember(&r, |m| m.last = with(&[(id, &known)])).unwrap();
+        for keep in [vec![], vec![0], vec![0, 1, 2]] {
+            let e = export(&r, true, &keep).unwrap();
+            assert!(!e.text.contains(&known), "{id} {keep:?}: {}", e.text);
+        }
+    }
+    // Una condición sobre un texto que acaba en una contraseña también la dice, aunque el texto empiece vacío.
+    let env = [("DB_PASSWORD".to_string(), "{dato}".to_string())].into();
+    let when = vec![When { control: "dato".into(), is: "Ejemplo4763".into() }];
+    let steps = vec![Step { label: "P".into(), cmd: vec!["programa".into()], env, when, ..Step::default() }];
+    let controls = vec![control("dato", ControlKind::Text, "")];
+    let r = save(Routine { name: "Condición".into(), controls, steps, ..Routine::default() }).unwrap();
+    let e = export(&r, false, &[]).unwrap();
+    assert!(!e.text.contains("Ejemplo4763") && !e.taken.is_empty(), "{}", e.text);
+}
+
+#[test]
+fn lo_que_valia_se_olvida_venga_de_donde_venga() {
+    let notes = place("olvidar").join("notas.txt");
+    let options =
+        ["ficticio-1", "ficticio-2"].map(|v| Choice { value: v.into(), label: v.replace("ficticio", "opción") });
+    let env = [("ARCHIVO", &*notes.to_string_lossy()), ("TEXTO", "va {dato}")];
+    let make = |name: &str, c: Control| Routine {
+        name: name.into(),
+        controls: vec![c],
+        steps: vec![step("Usar", "anotar", &env)],
+        ..Routine::default()
+    };
+    let list = Control { options: options.to_vec(), ..control("dato", ControlKind::Choice, "ficticio-1") };
+    let kinds = [
+        ("Lista", list),
+        ("Carpeta", control("dato", ControlKind::Folder, "")),
+        ("Texto", control("dato", ControlKind::Text, "")),
+    ];
+    for (name, c) in kinds {
+        for replace in [false, true] {
+            let r = make(&format!("Olvidar {name} {replace}"), c.clone());
+            let id = save(r.clone()).unwrap();
+            let run = finish(&start(&id, with(&[("dato", "ficticio-2")])).unwrap()).id;
+            assert!(written(&run).contains("ficticio-2"));
+            let new = Routine { id: id.clone(), controls: vec![control("dato", ControlKind::Secret, "")], ..r };
+            if replace {
+                // La versión nueva llega en un archivo, y con otro nombre para la opción.
+                let mut new = new;
+                new.controls[0].id = "clave".into();
+                new.steps[0].env.insert("TEXTO".into(), "va {clave}".into());
+                let names = [("dato".to_string(), "clave".to_string())].into();
+                share::receive_renamed(new, None, &BTreeMap::new(), Some(&id), &names).unwrap();
+            } else {
+                save(new).unwrap();
+            }
+            let left = written(&run) + &store::read(&memory_file(&id));
+            assert!(!left.contains("ficticio-2"), "{name} {replace}: {left}");
+        }
+    }
+}
+
+#[test]
+fn corregir_una_que_dejo_algo_no_repite_ni_mezcla() {
+    let notes = place("corregir").join("notas.txt");
+    let note =
+        |label: &str, text: &str| step(label, "anotar", &[("ARCHIVO", &notes.to_string_lossy()), ("TEXTO", text)]);
+    let r = Routine {
+        name: "Corregir".into(),
+        controls: vec![control("sitio", ControlKind::Text, "defecto"), control("clave", ControlKind::Secret, "")],
+        steps: vec![step("Crear", "durar", &[("MS", "1")])],
+        finally: vec![
+            note("Enviar", "envío {sitio}"),
+            Step { env: [("PASE".to_string(), "{clave}".to_string())].into(), ..step("Cerrar", "fallar", &[]) },
+        ],
+        ..Routine::default()
+    };
+    let id = save(r).unwrap();
+    set_secret(&id, "clave", Some("inventada-1")).unwrap();
+    let run = finish(&start(&id, with(&[("sitio", "x")])).unwrap()).id;
+    assert_eq!(lines(&notes), ["envío x"]);
+    // Cambiar el nombre de una opción no hace que se envíe otra vez lo que ya se envió.
+    let mut r = get(&id).unwrap();
+    r.controls[0].id = "lugar".into();
+    r.finally[0] = note("Enviar", "envío {lugar}");
+    save_renamed(r.clone(), &[("sitio".to_string(), "lugar".to_string())].into()).unwrap();
+    assert!(clean(&run).is_err());
+    assert_eq!(lines(&notes), ["envío x"]);
+    // Sin la contraseña que necesita el paso que falta, no se hace a medias.
+    let env = [("ARCHIVO", &*notes.to_string_lossy()), ("TEXTO", "clave {clave}")];
+    r.finally[1] = Step { label: "Cerrar".into(), ..step("Cerrar", "anotar", &env) };
+    save(r.clone()).unwrap();
+    set_secret(&id, "clave", None).unwrap();
+    assert!(clean(&run).unwrap_err().contains("Opción clave"));
+    assert!(view(&run).unwrap().can_clean && lines(&notes).len() == 1);
+    set_secret(&id, "clave", Some("inventada-1")).unwrap();
+    // Y mientras se recoge no se le cambian los nombres.
+    r.finally.push(step("Despacio", "durar", &[("MS", "1500")]));
+    save(r.clone()).unwrap();
+    let cleaning = {
+        let run = run.clone();
+        thread::spawn(move || clean(&run))
+    };
+    let began = Instant::now();
+    while !run::collecting(&id) {
+        assert!(began.elapsed().as_secs() < 20);
+        thread::sleep(Duration::from_millis(5));
+    }
+    r.controls[0].id = "otro".into();
+    r.finally[0] = note("Enviar", "envío {otro}");
+    let names = [("lugar".to_string(), "otro".to_string())].into();
+    assert!(save_renamed(r.clone(), &names).unwrap_err().contains("recogiendo"));
+    cleaning.join().unwrap().unwrap();
+    save_renamed(r, &names).unwrap();
+    assert_eq!(lines(&notes), ["envío x", "clave inventada-1"]);
+    assert_eq!(view(&run).unwrap().setup, with(&[("otro", "x")]));
+}
+
+#[test]
+fn recoger_a_medias_con_los_pasos_corregidos_no_da_nada_por_hecho() {
+    let dir = place("recoger-cortado");
+    let (notes, off) = (dir.join("notas.txt"), dir.join("apagado"));
+    let note = step("Avisar", "anotar", &[("ARCHIVO", &notes.to_string_lossy()), ("TEXTO", "aviso")]);
+    let script = format!("duerme 2500|escribe {}=sí", off.join("ya").to_string_lossy());
+    let slow = step("Apagar", "guion", &[("ARCHIVO", &dir.join("veces").to_string_lossy()), ("GUION", &script)]);
+    let r = Routine {
+        name: "Recoger cortado".into(),
+        folder: Some(dir.clone()),
+        steps: vec![step("Crear", "durar", &[("MS", "1")])],
+        finally: vec![Step { dir: "falta".into(), ..slow.clone() }],
+        ..Routine::default()
+    };
+    let id = save(r.clone()).unwrap();
+    let old = finish(&start(&id, Setup::default()).unwrap()).id;
+    // Como si Maestro se hubiera cortado antes de intentar recogerla.
+    let file = store::home().join("rutinas/historial").join(&old).join("pendiente.json");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, text.replace("\"tried\":true", "\"tried\":false").replace("\"dir\":\"falta\",", "")).unwrap();
+    // Se añade otro paso delante. La siguiente ejecución empieza por recoger la anterior, y se detiene a mitad.
+    save(Routine { id: id.clone(), finally: vec![note, slow], ..r }).unwrap();
+    let next = start(&id, Setup::default()).unwrap();
+    until(&next, "recoger", |_| lines(&dir.join("veces")).len() == 1);
+    stop(&next);
+    finish(&next);
+    let _ = clean(&old);
+    assert!(off.join("ya").exists(), "{:#?}", view(&old));
+}
+
+#[test]
+fn quien_escribe_encima_obliga_a_rehacer() {
+    let (dir, repo) = alone("encima");
+    let make = |label: &str, inputs: bool, script: &str| Step {
+        inputs: if inputs { vec!["deps.lock".into()] } else { Vec::new() },
+        outputs: vec!["deps".into()],
+        ..step(label, "guion", &[("ARCHIVO", &dir.join("veces").to_string_lossy()), ("GUION", script)])
+    };
+    let only = |s: Step| Step { when: vec![When { control: "pide".into(), is: "true".into() }], ..s };
+    let (crear, instalar) =
+        (|v: &str| format!("escribe deps/python={v}|escribe deps/paquete=vacío"), "escribe deps/paquete=puesto");
+    let go = |name: &str, steps: Vec<Step>, turns: &[&str]| {
+        let notes = dir.join(format!("{name}.txt"));
+        let steps = steps.into_iter().chain([see("Usar", &notes, "deps/paquete")]).collect();
+        let r = Routine {
+            name: name.into(),
+            repo: Some(repo.clone()),
+            controls: vec![switch("pide", false)],
+            steps,
+            ..Routine::default()
+        };
+        let id = save(r).unwrap();
+        for t in turns {
+            let v = finish(&start(&id, Setup { values: with(&[("pide", t)]).values, ..local("main", false) }).unwrap());
+            assert_eq!(v.state, State::Done, "{v:#?}");
+        }
+        (id, lines(&notes))
+    };
+    // Uno que se repite siempre y vacía la carpeta, o que la vacía solo cuando se pide.
+    let (id, said) = go(
+        "Vaciar siempre",
+        vec![make("Crear", false, &crear("3.12")), make("Instalar", true, instalar)],
+        &["false"; 2],
+    );
+    assert_eq!(said, ["puesto"; 2]);
+    let mut r = get(&id).unwrap();
+    r.steps[0].env.insert("GUION".into(), crear("3.13"));
+    save(r).unwrap();
+    assert_eq!(finish(&start(&id, local("main", false)).unwrap()).state, State::Done);
+    assert_eq!(lines(&dir.join("Vaciar siempre.txt")), ["puesto"; 3]);
+    let steps = vec![only(make("Crear", false, &crear("3"))), make("Instalar", true, instalar)];
+    assert_eq!(go("Vaciar si se pide", steps, &["false", "true"]).1, ["puesto"; 2]);
+    // Lo que puso encima una opción que ya se apagó, sepa Maestro o no de qué depende.
+    for inputs in [true, false] {
+        let steps = vec![make("Instalar", true, instalar), only(make("Beta", inputs, "escribe deps/paquete=beta"))];
+        assert_eq!(go(&format!("Encima {inputs}"), steps, &["true", "false", "false"]).1, ["beta", "puesto", "puesto"]);
+    }
+    // Un archivo de `inputs` que no existe no deja enterarse de los cambios, y hay que decirlo.
+    let bad = Step { inputs: vec!["Deps.lok".into()], ..make("Instalar", true, instalar) };
+    let id = go("Mal escrito", vec![bad], &["false"]).0;
+    let v = finish(&start(&id, local("main", false)).unwrap());
+    assert!(v.notes.iter().any(|n| n.contains("«Deps.lok»") && n.contains("«Instalar»")), "{:?}", v.notes);
+}
+
+#[test]
+fn los_servicios_no_se_estorban() {
+    let dir = place("estorbar");
+    let go = |name: &str, steps: Vec<Step>| {
+        let r = Routine { name: name.into(), folder: Some(dir.clone()), steps, ..Routine::default() };
+        start(&save(r).unwrap(), Setup::default()).unwrap()
+    };
+    let serve = |label: &str, script: &str, more: Step| {
+        let base = step(label, "guion", &[("ARCHIVO", &dir.join(label).to_string_lossy()), ("GUION", script)]);
+        Step { kind: Kind::Serve, cmd: base.cmd, env: base.env, label: base.label, ..more }
+    };
+    let again = |limit| Step { retries: 1, limit, ..Step::default() };
+    let times = |label: &str| lines(&dir.join(label)).len();
+    // Cerrar una ventana mientras se reabre otro servicio sigue siendo cerrar una ventana.
+    let closes = Step { kind: Kind::Serve, ..step("Ventana", "durar", &[("MS", "4500")]) };
+    let a = go("Se cierra una ventana", vec![serve("A", "duerme 3000|falla;duerme 60000", again(0)), closes]);
+    // Lo que tarda en volver uno no se descuenta de la paciencia del que está arrancando.
+    let says = Step { ready: "dice:listo".into(), limit: 4, ..Step::default() };
+    let slow = serve("C", "duerme 2500|di listo|duerme 60000", says);
+    let b = go("Se gasta la paciencia", vec![serve("B", "duerme 2500|falla;duerme 60000", again(0)), slow]);
+    // Uno que cae pronto y se descubre tarde, porque una copia no los vigila, se reabre igual.
+    let big = dir.join("grande");
+    fs::create_dir(&big).unwrap();
+    (0..1500).for_each(|f| fs::write(big.join(f.to_string()), "x").unwrap());
+    let copy =
+        Step { kind: Kind::Copy, label: "Copiar".into(), from: "grande".into(), to: "copia".into(), ..Step::default() };
+    let c = go("Se descubre tarde", vec![serve("D", "duerme 1800|falla;duerme 60000", again(3)), copy]);
+    let up = |run: &str, ok: &dyn Fn(&RunView) -> bool| {
+        let v = until(run, "seguir en marcha", |v| v.state.over() || (v.state == State::Ready && ok(v)));
+        assert_eq!(v.state, State::Ready, "{v:#?}");
+        stop(run);
+        finish(run);
+    };
+    up(&a, &|v| state(v, "Ventana") == Mark::Done && state(v, "A") == Mark::Ready && times("A") == 2);
+    up(&b, &|_| times("B") == 2);
+    up(&c, &|_| times("D") == 2);
+}
+
+#[test]
+fn el_registro_no_ensena_media_contrasena_ni_confunde_la_orden() {
+    let dir = place("registro");
+    let repo = dir.join("app");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    // En una sola línea larguísima, como un JSON sin saltos, el corte puede caer en mitad de la contraseña.
+    let script = format!("di {}{{clave}} fin", "x".repeat(7980));
+    let long = step("Volcar", "guion", &[("ARCHIVO", &dir.join("v").to_string_lossy()), ("GUION", &script)]);
+    // Y el corte de una letra de dos bytes no estropea el resto: `é` empieza justo en el último que cabe.
+    let odd = step(
+        "Acentos",
+        "guion",
+        &[("ARCHIVO", &dir.join("w").to_string_lossy()), ("GUION", &format!("di é{}é", "x".repeat(7997)))],
+    );
+    let cmd = ["git", "rev-parse", "--verify", "--quiet", "no\nexiste"].map(String::from).to_vec();
+    let quiet = Step { label: "Callado".into(), cmd, ..Step::default() };
+    let r = Routine {
+        name: "Registro".into(),
+        folder: Some(repo),
+        controls: vec![control("clave", ControlKind::Secret, "")],
+        steps: vec![long, odd, quiet],
+        ..Routine::default()
+    };
+    let id = save(r).unwrap();
+    set_secret(&id, "clave", Some("ClaveMuyPrivada-1234567890")).unwrap();
+    let v = finish(&start(&id, Setup::default()).unwrap());
+    let said = log(&v.id, 1);
+    assert!(said.contains("xxx") && !said.contains("Clave"), "{}", said.lines().last().unwrap_or_default().len());
+    let said = log(&v.id, 2);
+    assert!(
+        said.contains("éxxx") && !said.contains('Ã'),
+        "{:?}",
+        said.chars().filter(|c| !c.is_ascii()).collect::<String>()
+    );
+    // Lo que se cita como lo último que dijo es suyo, no un trozo de la orden.
+    let why = v.problem.unwrap();
+    assert!(why.contains("«Callado»") && !why.contains("Lo último que dijo"), "{why}");
+}
+
+#[test]
+fn lo_que_anadiste_y_luego_renombraste_tambien_llega() {
+    let (dir, repo) = alone("renombrado");
+    let notes = dir.join("notas.txt");
+    commit(&repo, "base.local", "ajuste largo para que se reconozca\nuno\ndos\n", "Ajuste");
+    commit(&repo, ".gitignore", "*.local\n", "Ignorar");
+    git(&repo, &["mv", "base.local", "nuevo.local"]);
+    let steps = vec![see("Usar", &notes, "nuevo.local"), see("El de antes", &notes, "base.local")];
+    let r = Routine { name: "Renombrado".into(), repo: Some(repo), steps, ..Routine::default() };
+    assert_eq!(finish(&start(&save(r).unwrap(), local("main", true)).unwrap()).state, State::Done);
+    let said = lines(&notes);
+    assert!(said[0].starts_with("ajuste") && said.last().unwrap() == "(no está)", "{said:?}");
+}
+
+#[test]
+fn lo_que_retocas_a_mano_se_ve_y_se_protege() {
+    place("a-mano");
+    let named = |name: &str| {
+        let env = [("K".to_string(), "{clave}".to_string())].into();
+        let steps = vec![Step { label: "P".into(), cmd: vec!["git".into()], env, ..Step::default() }];
+        save(Routine {
+            name: name.into(),
+            controls: vec![control("clave", ControlKind::Secret, "")],
+            steps,
+            ..Routine::default()
+        })
+        .unwrap()
+    };
+    let (a, b) = (named("Retocada zq"), named("Otra zq"));
+    assert_eq!(exact("retocada zq").len(), 1);
+    // Cambiar el nombre dentro del archivo no toca la fecha de la carpeta.
+    let path = get_file(&b).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(&path, text.replace("Otra zq", "Retocada zq")).unwrap();
+    assert_eq!(exact("retocada zq").len(), 2);
+    // Una que dejó de valer sigue diciendo qué contraseñas guarda: al corregirla se podría perder una.
+    set_secret(&a, "clave", Some("inventada")).unwrap();
+    let path = get_file(&a).unwrap();
+    fs::write(&path, fs::read_to_string(&path).unwrap().replace(r#""git""#, r#""git", "{nadie}""#)).unwrap();
+    assert!(get(&a).is_err());
+    assert_eq!(secrets(&a), ["clave"]);
+}
+
+#[test]
+fn no_se_guarda_lo_que_haria_otra_cosa_sin_decirlo() {
+    place("avisar");
+    let copy = |to: &str| Step {
+        kind: Kind::Copy,
+        label: "Copiar".into(),
+        from: "a".into(),
+        to: to.into(),
+        ..Step::default()
+    };
+    let r = |to: &str| Routine {
+        name: "Mayúscula".into(),
+        controls: vec![control("destino", ControlKind::Folder, "")],
+        steps: vec![copy(to)],
+        ..Routine::default()
+    };
+    // Con mayúscula no es un marcador: se copiaría en una carpeta llamada `{Destino}`.
+    assert!(save(r("{Destino}/a")).unwrap_err().contains("{destino}"));
+    for fine in ["{destino}/a", "{{Destino}}/a", "{Otra}/a"] {
+        save(r(fine)).unwrap();
+    }
+    // Dos opciones de una lista que valen lo mismo son la primera, se elija la que se elija.
+    let list = |options: &str| {
+        format!(
+            r#"{{"maestro":1,"name":"Lista","controls":[{{"id":"entorno","label":"Entorno","kind":"choice","options":[{options}]}}],"steps":[{{"label":"P","cmd":["git","{{entorno}}"]}}]}}"#
+        )
+    };
+    let two = arrive(&list(r#"{"label":"Pruebas"},{"label":"Producción"}"#)).unwrap();
+    assert!(two.problem.as_ref().unwrap().contains("«Entorno»"), "{:?}", two.problem);
+    assert!(share::receive(two.routine, None, &BTreeMap::new(), None).is_err());
+    assert!(save(parse(&list(r#"{"value":"x","label":"A"},{"value":"x","label":"B"}"#)).unwrap()).is_err());
+    // Con una sola se puede guardar, pero quizá no era eso. Si el vacío está escrito, es a propósito.
+    let one = arrive(&list(r#"{"value":"p","label":"Pruebas"},{"label":"Producción"}"#)).unwrap();
+    assert!(one.problem.is_none() && one.notes.iter().any(|n| n.contains("«Producción»")), "{:?}", one.notes);
+    let blank = arrive(&list(r#"{"value":"p","label":"Pruebas"},{"value":"","label":"Todas"}"#)).unwrap();
+    assert!(blank.problem.is_none() && blank.notes.is_empty(), "{:?}", blank.notes);
+}
+
+#[test]
+fn lo_que_se_contesta_al_importar_es_lo_que_se_usa() {
+    let dir = place("contestar");
+    let (old, new) = (dir.join("vieja"), dir.join("nueva"));
+    [&old, &new].iter().for_each(|d| fs::create_dir(d).unwrap());
+    let r = Routine {
+        name: "Contestar".into(),
+        folder: Some(dir.clone()),
+        controls: vec![control("destino", ControlKind::Folder, ""), switch("borrar", true)],
+        steps: vec![
+            Step { kind: Kind::Open, label: "Abrir".into(), target: "{destino}".into(), ..Step::default() },
+            Step {
+                when: vec![When { control: "borrar".into(), is: "true".into() }],
+                ..step("Borrar", "durar", &[("MS", "1")])
+            },
+        ],
+        ..Routine::default()
+    };
+    // La carpeta de antes sigue existiendo aquí, así que solo se pregunta por la opción.
+    let was = with(&[("destino", &old.to_string_lossy()), ("borrar", "false")]);
+    let id = save(r).unwrap();
+    remember(&id, |m| {
+        (m.last, m.presets) = (was.clone(), vec![Preset { name: "Sin borrar".into(), setup: was.clone() }])
+    })
+    .unwrap();
+    let mut a = arrive(&export(&id, true, &[]).unwrap().text).unwrap();
+    a.memory.as_mut().unwrap().last = was.clone();
+    let answers: BTreeMap<String, String> = [("@destino".to_string(), new.to_string_lossy().into_owned())].into();
+    let last = |id: &str| memory(id).last.values["destino"].clone();
+    let direct = share::receive(a.routine.clone(), a.memory.clone(), &answers, None).unwrap();
+    // Y por el editor, que recibe la rutina ya contestada, cambiando allí el nombre de la otra opción.
+    let (mut r, m) = settle(a.routine, a.memory, &answers).unwrap();
+    r.controls[1].id = "vaciar".into();
+    r.steps[1].when[0].control = "vaciar".into();
+    let names: BTreeMap<String, String> = [("borrar".to_string(), "vaciar".to_string())].into();
+    let edited = share::receive_renamed(r.clone(), m, &BTreeMap::new(), None, &names).unwrap();
+    assert_eq!((last(&direct), last(&edited)), (new.to_string_lossy().into(), new.to_string_lossy().into()));
+    // «No borrar» sigue siendo no borrar, también en la configuración guardada.
+    let m = memory(&edited);
+    assert_eq!((&*m.last.values["vaciar"], &*m.presets[0].setup.values["vaciar"]), ("false", "false"));
+    // En lugar de una tuya, sin traer nada recordado: lo tuyo se conserva con el nombre nuevo.
+    share::receive_renamed(r, None, &BTreeMap::new(), Some(&id), &names).unwrap();
+    let m = memory(&id);
+    assert_eq!((&*m.last.values["vaciar"], m.presets.len()), ("false", 1));
+}
+
+// --- Lo que encontró la segunda revisión ---
+
+/// Un paso que instala: qué mira, dónde lo deja y qué hace.
+fn install(dir: &Path, label: &str, input: &str, output: &str, script: &str) -> Step {
+    Step {
+        inputs: vec![input.into()],
+        outputs: vec![output.into()],
+        ..step(label, "guion", &[("ARCHIVO", &dir.join("veces").to_string_lossy()), ("GUION", script)])
+    }
+}
+
+fn only(s: Step, control: &str, is: &str) -> Step {
+    Step { when: vec![When { control: control.into(), is: is.into() }], ..s }
+}
+
+/// La ejecuta en `main` con esas opciones y dice cómo fue cada uno de esos pasos.
+fn marks(id: &str, values: &[(&str, &str)], labels: &[&str]) -> Vec<Mark> {
+    let v = finish(&start(id, Setup { values: with(values).values, ..local("main", false) }).unwrap());
+    assert_eq!(v.state, State::Done, "{v:#?}");
+    labels.iter().map(|l| state(&v, l)).collect()
+}
+
+#[test]
+fn lo_que_puso_una_opcion_apagada_no_se_queda() {
+    use Mark::{Done, Skipped};
+    let (dir, repo) = alone("apagada");
+    let notes = dir.join("notas.txt");
+    let list = dir.join("lista.txt");
+    fs::write(&list, "extra").unwrap();
+    let make = |name: &str, controls: Vec<Control>, steps: Vec<Step>| {
+        let _ = fs::remove_file(&notes);
+        save(Routine { name: name.into(), repo: Some(repo.clone()), controls, steps, ..Routine::default() }).unwrap()
+    };
+    // Un instalador que no vacía su carpeta trabajaría encima de lo que ya no se pide.
+    let base = install(&dir, "Instalar", "deps.lock", "deps", "escribe deps/base=1");
+    let extra = install(&dir, "Extras", "deps.lock", "deps", "escribe deps/extra=beta");
+    let steps = vec![base.clone(), only(extra, "pide", "true"), see("Usar", &notes, "deps/extra")];
+    let id = make("Extras", vec![switch("pide", false)], steps);
+    let run = |on: &str| marks(&id, &[("pide", on)], &["Instalar", "Extras"]);
+    assert_eq!(
+        ["false", "true", "true", "false", "false"].map(run),
+        [[Done, Skipped], [Skipped, Done], [Skipped, Skipped], [Done, Skipped], [Skipped, Skipped]]
+    );
+    assert_eq!(lines(&notes), ["(no está)", "beta", "beta", "(no está)", "(no está)"]);
+    // Igual entre dos alternativas.
+    let all = install(&dir, "Todo", "deps.lock", "deps", "escribe deps/a=1|escribe deps/b=1");
+    let some = install(&dir, "Mínimo", "deps.lock", "deps", "escribe deps/a=1");
+    let steps = vec![only(all, "todo", "true"), only(some, "todo", "false"), see("Usar", &notes, "deps/b")];
+    let id = make("Alternativas", vec![switch("todo", true)], steps);
+    let _ = ["true", "false"].map(|on| marks(&id, &[("todo", on)], &[]));
+    assert_eq!(lines(&notes), ["1", "(no está)"]);
+    // O si el paso pasa a hacer otra cosa.
+    let extra = |script| install(&dir, "Extras", "deps.lock", "deps", script);
+    let look = see("Usar", &notes, "deps/uno");
+    let id = make("Cambia", vec![], vec![base.clone(), extra("escribe deps/uno=1"), look.clone()]);
+    marks(&id, &[], &[]);
+    let steps = vec![base.clone(), extra("escribe deps/dos=1"), look];
+    save(Routine { id: id.clone(), name: "Cambia".into(), repo: Some(repo.clone()), steps, ..Routine::default() })
+        .unwrap();
+    assert_eq!(marks(&id, &[], &["Instalar", "Extras"]), [Done, Done]);
+    assert_eq!(lines(&notes), ["1", "(no está)"]);
+    // Y si lo suyo depende de algo que trae otro paso, y por eso nunca se da por hecho.
+    let bring = Step {
+        kind: Kind::Copy,
+        label: "Traer".into(),
+        from: list.to_string_lossy().into(),
+        to: "lista.txt".into(),
+        ..Step::default()
+    };
+    let beta = install(&dir, "Beta", "lista.txt", "deps", "escribe deps/extra=beta");
+    let steps = vec![base, bring, only(beta, "pide", "true"), see("Usar", &notes, "deps/extra")];
+    let id = make("Traída", vec![switch("pide", false)], steps);
+    let _ = ["true", "false"].map(|on| marks(&id, &[("pide", on)], &[]));
+    assert_eq!(lines(&notes), ["beta", "(no está)"]);
+    // El mismo paso escrito dos veces, porque hace falta con «web» y con «api», es el mismo.
+    let twin =
+        |is: &str| only(install(&dir, &format!("Instalar {is}"), "deps.lock", "deps", "escribe deps/x=1"), "modo", is);
+    let id = make("Gemelos", vec![control("modo", ControlKind::Text, "web")], vec![twin("web"), twin("api")]);
+    let run = |on: &str| marks(&id, &[("modo", on)], &[&format!("Instalar {on}")]);
+    assert_eq!(["web", "web", "api"].map(run), [[Done], [Skipped], [Skipped]]);
+}
+
+#[test]
+fn cambiar_lo_de_encima_no_rehace_lo_de_debajo() {
+    use Mark::{Done, Skipped};
+    let (dir, repo) = alone("capas");
+    let notes = dir.join("notas.txt");
+    commit(&repo, "esquema.txt", "1", "Esquema");
+    let base = install(&dir, "Instalar", "deps.lock", "deps", "escribe deps/base=1");
+    let mut layer = install(&dir, "Generar", "esquema.txt", "deps/.cliente", "escribe deps/.cliente/c=1");
+    let make = |name: &str, layer: &Step| Routine {
+        name: name.into(),
+        repo: Some(repo.clone()),
+        ports: [("db".to_string(), 0)].into(),
+        steps: vec![base.clone(), layer.clone(), see("Usar", &notes, "deps/base")],
+        ..Routine::default()
+    };
+    let both = ["Instalar", "Generar"];
+    let id = save(make("Capas", &layer)).unwrap();
+    // Se guardan dos copias de trabajo: la tercera versión ya usa una de ellas.
+    for n in ["2", "3"] {
+        assert_eq!(marks(&id, &[], &both), [Done, Done]);
+        commit(&repo, "esquema.txt", n, "Otro esquema");
+    }
+    assert_eq!([(); 2].map(|()| marks(&id, &[], &both)), [[Skipped, Done], [Skipped, Skipped]]);
+    // Al revés sí: lo de encima se hizo sobre algo que ya no está.
+    commit(&repo, "deps.lock", "2", "Otras dependencias");
+    assert_eq!([(); 2].map(|()| marks(&id, &[], &both)), [[Done, Done], [Skipped, Skipped]]);
+    // Un puerto que cambia cada vez solo rehace el paso que lo usa.
+    layer.env.insert("DIRECCION".into(), "http://localhost:{puerto.db}".into());
+    let id = save(make("Capas con puerto", &layer)).unwrap();
+    assert_eq!([(); 2].map(|()| marks(&id, &[], &both)), [[Done, Done], [Skipped, Done]]);
+    assert_eq!(lines(&notes), ["1"; 8]);
+}
+
+#[test]
+fn lo_que_se_recorto_tampoco_ensena_media_contrasena() {
+    let dir = place("recortado");
+    let say = |label: &str, n: usize, more: &str| {
+        let script = format!("di {}{{dato}} fin{more}", "-".repeat(n));
+        step(label, "guion", &[("ARCHIVO", &dir.join(label).to_string_lossy()), ("GUION", &script)])
+    };
+    let r = Routine {
+        name: "Recortado".into(),
+        controls: vec![control("dato", ControlKind::Text, "")],
+        steps: vec![
+            say("Detalle", 170, ""),
+            Step { optional: true, retries: 1, ..say("Falla", 230, "|falla") },
+            say("Larga", 7985, ""),
+        ],
+        ..Routine::default()
+    };
+    let id = save(r.clone()).unwrap();
+    let run = finish(&start(&id, with(&[("dato", "ClaveMuyPrivada-1234567890")])).unwrap()).id;
+    assert!(written(&run).contains("ClaveMuy"));
+    save(Routine { id, controls: vec![control("dato", ControlKind::Secret, "")], ..r }).unwrap();
+    let left = written(&run);
+    let around = |i: usize| left[i..].chars().take(40).collect::<String>();
+    assert!(!left.contains("Clave"), "{:?}", left.match_indices("Clave").map(|(i, _)| around(i)).collect::<Vec<_>>());
+}
+
+#[test]
+fn quien_deja_de_escribir_no_se_ha_cerrado() {
+    let Some(python) = ["python", "python3"].into_iter().find(|p| steps::locate(p, None).is_some()) else { return };
+    let times = place("calla").join("veces");
+    // Cierra su salida nada más abrirse, y se cae cuando ya llevaba un rato funcionando.
+    let script = "import os, time\nopen(os.environ['ARCHIVO'], 'a').write('x\\n')\nos.close(1)\nos.close(2)\ntime.sleep(4)\nos._exit(1)";
+    let s = Step {
+        kind: Kind::Serve,
+        label: "Servicio".into(),
+        cmd: vec![python.into()],
+        script: script.into(),
+        env: [("ARCHIVO".to_string(), times.to_string_lossy().into_owned())].into(),
+        retries: 1,
+        limit: 2,
+        ..Step::default()
+    };
+    let id = save(Routine { name: "Calla".into(), steps: vec![s], ..Routine::default() }).unwrap();
+    let v = finish(&start(&id, Setup::default()).unwrap());
+    assert_eq!((v.state, lines(&times).len()), (State::Failed, 1), "{v:#?}");
+}
+
+#[test]
+fn recoger_no_repite_por_un_cambio_de_nombre_y_dice_lo_que_falta() {
+    let notes = place("recoger-nombre").join("notas.txt");
+    let note =
+        |label: &str, text: &str| step(label, "anotar", &[("ARCHIVO", &notes.to_string_lossy()), ("TEXTO", text)]);
+    let r = Routine {
+        name: "Recoger con otro nombre".into(),
+        steps: vec![step("Crear", "durar", &[("MS", "1")])],
+        finally: vec![note("Enviar", "envío"), step("Cerrar", "fallar", &[])],
+        ..Routine::default()
+    };
+    let id = save(r.clone()).unwrap();
+    let run = finish(&start(&id, Setup::default()).unwrap()).id;
+    let mut now = Routine { id, ..r };
+    now.finally[0].label = "Enviar el correo".into();
+    (now.finally[0].limit, now.finally[0].retries) = (90, 2);
+    save(now).unwrap();
+    let _ = clean(&run);
+    assert_eq!((lines(&notes), state(&view(&run).unwrap(), "Enviar el correo")), (vec!["envío".into()], Mark::Done));
+}
+
+#[test]
+fn el_aviso_de_inputs_no_se_equivoca() {
+    let (dir, repo) = alone("aviso-inputs");
+    let mine = dir.join("mis-datos.txt");
+    fs::write(&mine, "enero").unwrap();
+    let bring = Step {
+        kind: Kind::Copy,
+        label: "Traer".into(),
+        from: mine.to_string_lossy().into(),
+        to: "entrada.txt".into(),
+        ..Step::default()
+    };
+    let make = |input: &str| {
+        let work = install(&dir, "Procesar", input, "salida", "escribe salida/x=1");
+        let r = Routine {
+            name: input.into(),
+            repo: Some(repo.clone()),
+            steps: vec![bring.clone(), work],
+            ..Routine::default()
+        };
+        finish(&start(&save(r).unwrap(), local("main", false)).unwrap()).notes
+    };
+    // Lo trae otro paso: sí se notan sus cambios. Con una errata, o con otras mayúsculas, no.
+    assert_eq!(make("entrada.txt"), [""; 0]);
+    assert!(make("Deps.lock").iter().any(|n| n.contains("«Deps.lock»")));
+}
+
+#[test]
+fn reemplazar_con_los_nombres_de_la_mia_conserva_lo_mio() {
+    let notes = place("nombres-mios").join("notas.txt");
+    let text = [("ARCHIVO", &*notes.to_string_lossy()), ("TEXTO", "va {dato}")];
+    let make = |kind| Routine {
+        name: "Nombres míos".into(),
+        controls: vec![control("dato", kind, ""), switch("borrar", true)],
+        steps: vec![step("Usar", "anotar", &text), only(step("Borrar", "durar", &[("MS", "1")]), "borrar", "true")],
+        ..Routine::default()
+    };
+    // Llegó con otros nombres, y en el editor se le ponen los que ya usaba la mía.
+    let names: BTreeMap<String, String> =
+        [("salida", "dato"), ("limpiar", "borrar")].map(|(a, b)| (a.to_string(), b.to_string())).into();
+    let mine = with(&[("dato", "ficticio-2"), ("borrar", "false")]);
+    let id = save(make(ControlKind::Text)).unwrap();
+    let preset = Preset { name: "Sin borrar".into(), setup: mine.clone() };
+    remember(&id, |m| (m.last, m.presets) = (mine.clone(), vec![preset])).unwrap();
+    let run = finish(&start(&id, mine.clone()).unwrap()).id;
+    let replace = |r: Routine| share::receive_renamed(r, None, &BTreeMap::new(), Some(&id), &names).unwrap();
+    replace(make(ControlKind::Text));
+    let m = memory(&id);
+    assert_eq!((&m.last.values, &m.presets[0].setup.values), (&mine.values, &mine.values));
+    // Si la nueva lo pide como contraseña, de lo que valía no queda nada.
+    assert!(written(&run).contains("ficticio-2"));
+    replace(make(ControlKind::Secret));
+    assert!(!written(&run).contains("ficticio-2") && !memory(&id).last.values.contains_key("dato"));
+    assert_eq!(memory(&id).last.values["borrar"], "false");
+}
+
+#[test]
+fn pedir_una_contrasena_para_alguien_no_es_escribirla() {
+    place("pedir-para");
+    let check = |n: usize, program: &str, text: &str, found: &[&str], warns: bool| {
+        let mut place = control("entorno", ControlKind::Choice, "pruebas");
+        place.options = ["pruebas", "produccion"].map(|v| Choice { value: v.into(), label: v.into() }).to_vec();
+        let controls = vec![
+            control("dato", ControlKind::Text, "Ejemplo4763"),
+            control("usuario", ControlKind::Text, "servidor-comun"),
+            place,
+            control("clave", ControlKind::Secret, ""),
+        ];
+        let step = Step {
+            label: "P".into(),
+            cmd: vec![program.into()],
+            script: text.into(),
+            env: [("DB_PASSWORD".to_string(), "{clave}".to_string())].into(),
+            ..Step::default()
+        };
+        let r = Routine { name: format!("Pedir {n}"), controls, steps: vec![step], ..Routine::default() };
+        let id = save(r).unwrap();
+        let e = export(&id, false, &[]).unwrap();
+        let noted = e.notes.iter().any(|n| n.contains("Aquí se usan contraseñas"));
+        assert_eq!(share::secretive(&get(&id).unwrap()), found, "{program}: {text}");
+        assert!(!warns || noted || !e.text.contains("Ejemplo4763"), "{program}: {text}: {:?}", e.notes);
+        // Un respaldo tampoco le cambia nada a lo que no es una contraseña.
+        let kept = arrive(&export(&id, true, &[]).unwrap().text).unwrap().routine;
+        assert_eq!(
+            (kept.controls[1].kind, &*kept.controls[1].default),
+            (ControlKind::Text, "servidor-comun"),
+            "{text}"
+        );
+    };
+    // Quién la pide, dónde o en qué entorno: nada de eso es la contraseña.
+    let fine = [
+        ("bash", "PGPASSWORD=$(pedir-token --user \"$MAESTRO_USUARIO\") psql"),
+        ("bash", "TOKEN=$(curl -s \"$MAESTRO_USUARIO/login\" | jq -r .t)"),
+        ("bash", "TOKEN=$(az account get-access-token --tenant \"$MAESTRO_ENTORNO\")"),
+        ("bash", "curl -H \"Authorization: Bearer $(gh auth token --user $MAESTRO_USUARIO)\" x"),
+        ("powershell", "$env:PGPASSWORD = $(Get-Pase -User $env:MAESTRO_USUARIO)"),
+        ("python", "headers = {'Authorization': f\"Bearer {pedir(os.environ['MAESTRO_USUARIO'])}\"}"),
+        ("node", "const token = `${await pedir(process.env.MAESTRO_USUARIO)}`"),
+        // Una contraseña bien puesta, guardada antes en una variable del script, o creada allí mismo.
+        ("powershell", "$pase = $env:DB_PASSWORD; abrir \"postgres://app:${pase}@$($env:MAESTRO_USUARIO)/bd\""),
+        (
+            "python",
+            "c = os.environ['DB_PASSWORD']\ns = os.environ['MAESTRO_USUARIO']\nabrir(f'postgres://app:{c}@{s}/bd')",
+        ),
+    ];
+    for (n, (program, text)) in fine.iter().enumerate() {
+        check(n, program, text, &[], false);
+    }
+    // Lo mismo escrito de otra forma sí lo es: o se quita, o se avisa, y nunca llega a un código de fuera.
+    let node = "const d = process.env.MAESTRO_DATO\n";
+    let py = "d = os.environ['MAESTRO_DATO']\n";
+    let open = [
+        ("python", format!("{py}abrir(f'postgres://ana:{{d}}@casa')")),
+        ("python", format!("{py}abrir(f'postgres://ana:{{quote_plus(d)}}@casa')")),
+        (
+            "python",
+            format!("{py}e = quote_plus(d)\nabrir(f'postgres://{{os.environ[\"MAESTRO_USUARIO\"]}}:{{e}}@casa')"),
+        ),
+        ("python", format!("{py}abrir('postgres://ana:' + d + '@casa')")),
+        ("python", "abrir('postgres://ana:' + quote_plus(os.environ['MAESTRO_DATO']) + '@casa')".into()),
+        ("node", format!("{node}abrir(`postgres://ana:${{encodeURIComponent(d)}}@casa`)")),
+        ("node", format!("{node}abrir('postgres://ana:' + d + '@casa')")),
+        ("node", "abrir(`postgres://ana:${encodeURIComponent(process.env.MAESTRO_DATO)}@casa`)".into()),
+        ("powershell", "$d = $env:MAESTRO_DATO\nabrir \"postgres://ana:$($d)@casa\"".into()),
+        ("powershell", "abrir \"postgres://ana:$([uri]::EscapeDataString($env:MAESTRO_DATO))@casa\"".into()),
+        ("bash", "d=\"$MAESTRO_DATO\"\nabrir \"postgres://ana:${d}@casa\"".into()),
+        ("bash", "abrir \"postgres://ana:$(codificar \"$MAESTRO_DATO\")@casa\"".into()),
+        ("bash", "TOKEN=$(printf %s \"$MAESTRO_DATO\")".into()),
+    ];
+    for (n, (program, text)) in open.iter().enumerate() {
+        check(100 + n, program, text, &["dato"], true);
+    }
+    // Si no se ve de dónde sale, a un código de fuera no se le da nada de lo que usa ese paso.
+    check(199, "bash", "CLAVE=$(./clave.sh)\necho $MAESTRO_USUARIO\nabrir ftp://a:$CLAVE@x", &["usuario"], true);
+    let lost = "def leer():\n    return os.environ['MAESTRO_DATO']\nd = leer()\nabrir(f'postgres://ana:{d}@casa')";
+    check(200, "python", lost, &["dato"], true);
+}
+
+#[test]
+fn quitar_el_valor_de_una_condicion_se_dice() {
+    place("condicion-quitada");
+    let env = [("DB_PASSWORD".to_string(), "{dato}".to_string())].into();
+    let s = Step { label: "Subir".into(), cmd: vec!["git".into()], env, ..Step::default() };
+    let steps = vec![only(s, "dato", "Ejemplo4763")];
+    let controls = vec![control("dato", ControlKind::Text, "")];
+    let id = save(Routine { name: "Condición quitada".into(), controls, steps, ..Routine::default() }).unwrap();
+    for backup in [false, true] {
+        let e = export(&id, backup, &[]).unwrap();
+        assert!(!e.text.contains("Ejemplo4763"));
+        assert!(e.notes.iter().any(|n| n.contains("«Opción dato»") && n.contains("condición")), "{:?}", e.notes);
+    }
+}
+
+#[test]
+fn un_marcador_con_mayusculas_se_ve_este_donde_este() {
+    let dir = place("mayusculas");
+    let make = |to: &str| Routine {
+        name: "Mayúsculas".into(),
+        folder: Some(dir.clone()),
+        controls: vec![control("curso", ControlKind::Text, "algebra")],
+        ports: [("web".to_string(), 0)].into(),
+        steps: vec![Step {
+            kind: Kind::Copy,
+            label: "C".into(),
+            from: "a.txt".into(),
+            to: to.into(),
+            ..Step::default()
+        }],
+        ..Routine::default()
+    };
+    for bad in ["{hoy}{Curso}.txt", "{Puerto.web}.txt", "x{Curso}"] {
+        let e = save(make(bad)).unwrap_err();
+        assert!(e.contains("minúsculas") && e.contains("{{"), "{bad}: {e}");
+    }
+    for good in ["{hoy}{curso}.txt", "{{Curso}}.txt", "${Curso}.txt", "{Otra}.txt"] {
+        delete(&save(make(good)).unwrap()).unwrap();
+    }
 }

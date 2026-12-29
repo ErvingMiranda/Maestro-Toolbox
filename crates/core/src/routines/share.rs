@@ -916,6 +916,8 @@ struct Place {
     choice: Option<(String, Gap)>,
     /// La opción de texto que lo tiene de valor.
     typed_in: Option<String>,
+    /// La opción de texto con la que se compara, en una condición.
+    asks: Option<String>,
     /// La opción dice que esto es de quien la usa, y cómo se llama.
     own: Option<String>,
     folder: bool,
@@ -968,6 +970,7 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
         name: name.into(),
         choice: None,
         typed_in: None,
+        asks: None,
         own: None,
         folder: false,
         made: false,
@@ -1068,7 +1071,8 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                         Some(c) if is_text(c) => called(&id, &label),
                         _ => "",
                     };
-                    new(Spot::Value, &format!("{at}: cuándo se hace"), name)
+                    let asks = control.is_some_and(is_text).then_some(id.clone());
+                    Place { asks, ..new(Spot::Value, &format!("{at}: cuándo se hace"), name) }
                 }
                 "dir" | "ready" | "from" | "target" => new(Spot::Marks, &at, ""),
                 _ => new(Spot::Value, &at, ""),
@@ -1169,6 +1173,21 @@ fn written(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Las opciones de una lista que no dicen cuánto valen. Con más de una no se puede guardar; con una, el paso recibiría
+/// un texto vacío, y quien la escribió puede no saberlo.
+fn unsaid(text: &str) -> Vec<String> {
+    let doc: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
+    let lists = doc["controls"].as_array().into_iter().flatten().filter(|c| c["kind"] == "choice");
+    let one = |c: &Value| {
+        let o = c["options"].as_array()?.iter().find(|o| o.get("value").is_none())?;
+        let (list, it) = (c["label"].as_str()?, o["label"].as_str()?);
+        Some(format!(
+            "En la lista «{list}», a «{it}» le falta su `value`. Si la eliges, los pasos reciben un texto vacío."
+        ))
+    };
+    lists.filter_map(one).collect()
+}
+
 /// Los valores iniciales que no sirven y se quitan al leer el archivo: la opción empezaría de otra forma sin decirlo.
 fn odd(text: &str) -> Vec<String> {
     let doc: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
@@ -1193,7 +1212,7 @@ pub fn dropped(text: &str) -> Vec<String> {
             "La contraseña «{name}» no se guarda en la rutina, así que la quité. Escríbela en su campo antes de ejecutarla."
         )
     };
-    written(text).into_iter().map(secret).chain(odd(text)).collect()
+    written(text).into_iter().map(secret).chain(odd(text)).chain(unsaid(text)).collect()
 }
 
 /// ¿Es de una versión que se entiende? Se mira antes que nada: lo que no se conoce no debe parecer un error de quien la escribió.
@@ -1301,7 +1320,8 @@ pub fn export(id: &str, backup: bool, keep: &[usize]) -> Result<Export, String> 
 
 /// Las opciones cuyo valor acaba siendo una contraseña, aunque no se llamen así: `DB_PASSWORD={dato}`. Se escribe algo
 /// reconocible en su lugar y se mira si parece una.
-/// ponytail: sigue el dato hasta la variable de su paso. Si un script lo guarda antes en otra, queda el aviso de siempre.
+/// ponytail: sigue el dato hasta la variable de su paso. Si un script lo guarda antes en otra, o lo pone con `%s`, solo se
+/// avisa (`hollow`).
 fn feeds(r: &Routine, doc: &Value) -> Vec<String> {
     const HERE: &str = "sondaDeMaestro0";
     let mut out: Vec<String> = Vec::new();
@@ -1335,12 +1355,29 @@ fn feeds(r: &Routine, doc: &Value) -> Vec<String> {
                 format!(r"(?i)\$(?:env:)?(?:{names})\b|\$\{{(?:env:)?(?:{names})\b[^{{}}]*\}}|%(?:{names})%|!(?:{names})!"),
             ]
             .map(|re| Regex::new(&re).expect("nombres de variables"));
+            // Dentro de un texto: `{…}` y `${…}` de un programa, `$(…)` de una consola, o entre dos trozos con `+`. Tal cual
+            // o solo escrita de otra forma: en `$(pedir "$X")`, X es a quién se le pide, no la contraseña.
+            let one = format!("(?:{}|{})", reads[0], reads[1]);
+            let same =
+                r"(?:[\w.:\[\]]*(?:quote|quote_plus|encodeURIComponent|EscapeDataString|UrlEncode|str|String)\s*\(\s*)";
+            let one = format!(r"(?:{same}+{one}\s*\)+|{one})");
+            let inside = format!(
+                r#"["']\s*\+\s*{one}\s*\+\s*["']|\$?\{{\s*{one}[^{{}}]*\}}|\$\(\s*(?:(?:echo|printf)\b[^()|$]*)?{one}[^()]*\)"#
+            );
+            let joined = format!(r#"(["'])\s*\+\s*{one}|{one}\s*\+\s*(["'])"#);
+            let [inside, joined] = [inside, joined].map(|re| Regex::new(&re).expect("nombres de variables"));
+            let within = inside.replace_all(&base, like);
+            let within = joined.replace_all(&within, |m: &regex::Captures| match (m.get(1), m.get(2)) {
+                (Some(q), _) => format!("{like}{}", q.as_str()),
+                (_, q) => format!("{}{like}", q.map_or("", |q| q.as_str())),
+            });
             // Suelta puede hacer falta entre comillas para que se lea como un valor; dentro de un texto, no.
-            for shown in [like.to_string(), format!("\"{like}\"")] {
-                let new = reads[0].replace_all(&base, format!("\"{like}\"")).into_owned();
-                let new = reads[1].replace_all(&new, shown.as_str()).into_owned();
+            let quoted = format!("\"{like}\"");
+            for (text, shown) in [(&*within, like), (&*base, like), (&*base, &*quoted)] {
+                let new = reads[0].replace_all(text, &*quoted).into_owned();
+                let new = reads[1].replace_all(&new, shown).into_owned();
                 let hit = |h: &Hit| matches!(h.what, What::Secret { .. }) && new[h.at.clone()].contains(like);
-                found |= new != *text && scan(&new, at.spot, &at.name).iter().any(hit);
+                found |= new.contains(like) && scan(&new, at.spot, &at.name).iter().any(hit);
             }
         });
         if found {
@@ -1355,7 +1392,82 @@ pub(super) fn secretive(r: &Routine) -> Vec<String> {
     let named = r.controls.iter().filter(|c| {
         matches!(c.kind, ControlKind::Text | ControlKind::Choice) && sensitive(called(&c.id, &c.label), &c.default)
     });
-    named.map(|c| c.id.clone()).chain(feeds(r, &document(r, None))).collect()
+    let mut out: Vec<String> = named.map(|c| c.id.clone()).chain(feeds(r, &document(r, None))).collect();
+    // `postgres://ana:%s@…`: ahí va una contraseña y no se ve cuál. Ante la duda, a un código de fuera no se le da ninguna
+    // de las que usa ese paso.
+    for s in r.steps.iter().chain(&r.finally) {
+        for found in s.cmd.iter().map(|t| hollow(r, t, true)).chain([hollow(r, &s.script, false)]).flatten() {
+            let all = r.controls.iter().filter(|c| found.is_empty() && c.kind == ControlKind::Text && s.uses(&c.id));
+            out.extend(all.map(|c| c.id.clone()).chain(found.clone()));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Las opciones a la vista que le llegan a un programa con ese nombre. `None` si no es un nombre de Maestro ni del paso.
+fn carried(r: &Routine, name: &str, marks: bool) -> Option<Vec<String>> {
+    let is = |n: &str| n.eq_ignore_ascii_case(name);
+    let mut from: Vec<&str> = Vec::new();
+    let mut known = name.to_uppercase().starts_with(&run::variable(""));
+    for c in r.controls.iter().filter(|c| marks && c.id == name || is(&run::variable(&c.id))) {
+        from.push(&c.id);
+    }
+    for (_, v) in r.steps.iter().chain(&r.finally).flat_map(|s| &s.env).filter(|(k, _)| is(k)) {
+        known = true;
+        from.extend(steps::names(v).unwrap_or_default());
+    }
+    if from.is_empty() && !known && !(marks && r.known(name)) {
+        return None;
+    }
+    let shown = r.controls.iter().filter(|c| matches!(c.kind, ControlKind::Text | ControlKind::Choice));
+    Some(shown.map(|c| c.id.clone()).filter(|id| from.contains(&id.as_str())).collect())
+}
+
+/// Mira si lleva una dirección con usuario cuya contraseña se pone después, y qué opciones pueden acabar ahí: una lista
+/// vacía si no hay forma de saberlo. Nada si se ve que ya es una contraseña o que no sale de la rutina.
+/// ponytail: sigue las asignaciones que caben en una línea, no el programa entero.
+fn hollow(r: &Routine, text: &str, marks: bool) -> Option<Vec<String>> {
+    static HOLE: LazyLock<Regex> = LazyLock::new(|| {
+        let user = r#"(?:\$\([^()\n]*\)|\{[^{}\n]*\}|["']\s*\+[^+\n]+\+\s*["']|[^\s/@:"'{])*"#;
+        let kinds = [
+            r"%s",
+            r"%\((\w+)\)s",
+            r"\$?\{([^{}\n]*)\}",
+            r"\$\(((?:[^()\n]|\([^()\n]*\))*)\)",
+            r"\$(?:env:)?(\w+)",
+            r"[%!](\w+)[%!]",
+            r#"["']\s*\+\s*([^\n]+?)\s*\+\s*[a-zA-Z]?["'`]"#,
+        ];
+        Regex::new(&format!("://{user}:(?:{})@", kinds.join("|"))).expect("regex fija")
+    });
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z_]\w*").expect("regex fija"));
+    let (mut found, mut lost) = (Vec::new(), false);
+    for hole in HOLE.captures_iter(text) {
+        let put = hole.iter().skip(1).flatten().next().map_or("", |m| m.as_str());
+        let mut words: Vec<&str> = WORD.find_iter(put).map(|m| m.as_str()).collect();
+        // Si nada de lo que la forma sale de la rutina, como lo que devuelve una función, no se sabe qué es.
+        let (mut seen, mut at) = (false, 0);
+        while let Some(&word) = words.get(at) {
+            at += 1;
+            if let Some(ids) = carried(r, word, marks) {
+                (seen, found) = (true, [found, ids].concat());
+                continue;
+            }
+            let set = format!(r"(?im)(?:^|[^\w.]){word}\s*(?::\s*\w+\s*)?=\s*([^=\s][^\n;]*)");
+            for c in Regex::new(&set).expect("un nombre").captures_iter(text) {
+                let value = c.get(1).map_or("", |m| m.as_str());
+                let new: Vec<&str> = WORD.find_iter(value).map(|m| m.as_str()).filter(|w| !words.contains(w)).collect();
+                words.extend(new);
+            }
+        }
+        lost |= !seen;
+    }
+    if lost {
+        return Some(Vec::new());
+    }
+    Some(found).filter(|f| !f.is_empty())
 }
 
 fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, String> {
@@ -1378,15 +1490,21 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
         (at.spot == Spot::Marks).then(|| ODD.replace_all(text, put).into_owned())
     });
     let fed = feeds(&r, &doc);
+    // De una opción se quitan todos sus valores o ninguno, así que basta con que uno sea sin duda una credencial.
+    let mut certain: Vec<String> = Vec::new();
+    walk(&mut doc, &mut |at, text| {
+        certain.extend(at.typed_in.clone().filter(|_| KNOWN.is_match(text)));
+        None
+    });
     let mut taken: Vec<Taken> = Vec::new();
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
     // Lo que había de verdad en lo que no se enseña, para ver si se repite en otro sitio. Y las opciones de texto que
     // resultaron ser una contraseña.
     let (mut private, mut hidden) = (Vec::<(usize, String)>::new(), Vec::<String>::new());
-    let mut stays: Vec<String> = Vec::new();
+    let (mut stays, mut conditions) = (Vec::<String>::new(), Vec::<String>::new());
     walk(&mut doc, &mut |at, text| {
         let mut hits = scan(text, at.spot, &at.name);
-        if let Some(id) = at.typed_in.as_ref().filter(|id| fed.contains(id)) {
+        if let Some(id) = at.typed_in.as_ref().or(at.asks.as_ref()).filter(|id| fed.contains(id)) {
             // Todo su valor es la contraseña, no solo lo que se le parezca.
             let sure = KNOWN.is_match(text);
             let name = r.controls.iter().find(|c| c.id == *id).map(|c| c.label.clone()).unwrap_or_default();
@@ -1394,6 +1512,13 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
             hits.retain(|h| matches!(h.what, What::Gap(..)));
             hits.extend(parts.map(|at| Hit { at, what: What::Secret { sure, name: name.clone() } }));
             hits.sort_by_key(|h| h.at.start);
+        }
+        if at.typed_in.as_ref().is_some_and(|id| certain.contains(id)) {
+            for h in &mut hits {
+                if let What::Secret { sure, .. } = &mut h.what {
+                    *sure = true;
+                }
+            }
         }
         let of = |f: fn(&What) -> bool| hits.iter().any(|h| f(&h.what));
         let known = of(|w| matches!(w, What::Gap(..) | What::Secret { .. }));
@@ -1469,6 +1594,10 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
             });
             let t = &mut taken[n];
             t.by_hand |= t.kind == Gap::Secret && matches!(at.spot, Spot::Script(_));
+            if let Some(id) = at.asks.as_ref().filter(|_| t.kind == Gap::Secret && !t.kept) {
+                let name = r.controls.iter().find(|c| c.id == *id).map_or(id, |c| &c.label);
+                conditions.push(format!("Un paso solo se hace según cuánto valga «{name}», y ese valor se quita: hasta que alguien elija otra condición en el editor, la rutina no se podrá ejecutar. {}.", at.said));
+            }
             if !t.places.contains(&at.said) {
                 t.places.push(at.said.clone());
             }
@@ -1490,7 +1619,7 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
         // Una opción sin valor ya se pide al ejecutar: no hace falta un hueco.
         Some(if cleared { String::new() } else { new })
     });
-    let mut notes = Vec::new();
+    let mut notes = conditions;
     if !backup {
         let who = people();
         walk(&mut doc, &mut |at, text| {
@@ -1558,7 +1687,12 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
                 || FETCH.is_match(text) && FETCH_BY.is_match(text)
                 || GIVEN.is_match(text)
         };
-        if order && (named() || keyed()) {
+        let open = match at.spot {
+            Spot::Marks => hollow(&r, text, true).is_some(),
+            Spot::Script(_) => hollow(&r, text, false).is_some(),
+            _ => false,
+        };
+        if open || order && (named() || keyed()) {
             seen.push(at.said.clone());
         }
         None
@@ -1694,6 +1828,7 @@ pub fn arrive(text: &str) -> Result<Arrival, String> {
             format!("Traía escrita la contraseña «{name}» y la quité. Se pide aparte y se guarda en el almacén de tu sistema. Si era de verdad, cámbiala: estaba a la vista en el archivo.")
         })
         .chain(odd(unwrap(text)))
+        .chain(unsaid(unwrap(text)))
         .collect();
     // Al abrirla, Git la buscaría en ese otro equipo. Se vuelve a elegir.
     let far =
@@ -1825,6 +1960,7 @@ pub fn settle(
         answers.iter().map(|(k, v)| (k, clean(v))).filter(|(_, v)| !v.is_empty()).collect();
     let id = r.id.clone();
     let mut doc = document(&r, memory.as_ref());
+    let before = memory.map(|m| m.last.values).unwrap_or_default();
     let mut wrong = None;
     walk(&mut doc, &mut |at, text| {
         Some(rewrite(text, &scan(text, at.spot, ""), |h, was| {
@@ -1853,12 +1989,19 @@ pub fn settle(
     if let Some(e) = wrong {
         return Err(e);
     }
-    let (mut r, memory) = read(doc)?;
+    let (mut r, mut memory) = read(doc)?;
     r.id = id;
-    // Una opción que llegó sin valor no tiene nada que reemplazar.
-    for c in r.controls.iter_mut().filter(|c| c.default.is_empty()) {
-        if let Some(v) = answers.get(&format!("@{}", c.id)) {
+    for c in &mut r.controls {
+        let Some(v) = answers.get(&format!("@{}", c.id)) else { continue };
+        // Una opción que llegó sin valor no tiene nada que reemplazar.
+        if c.default.is_empty() {
             c.default = v.clone();
+        }
+        // Y lo último elegido manda sobre el valor inicial: si no, lo contestado no serviría de nada.
+        if let Some(last) = memory.as_mut().and_then(|m| m.last.values.get_mut(&c.id))
+            && before.get(&c.id) == Some(&*last)
+        {
+            *last = v.clone();
         }
     }
     let r = r.lean();
@@ -1906,7 +2049,22 @@ pub fn receive(
     answers: &BTreeMap<String, String>,
     replace: Option<&str>,
 ) -> Result<String, String> {
-    let (mut r, memory) = settle(r, memory, answers)?;
+    receive_renamed(r, memory, answers, replace, &BTreeMap::new())
+}
+
+/// Como `receive`, si antes de guardarla alguna opción cambió de identificador en el editor.
+pub fn receive_renamed(
+    r: Routine,
+    memory: Option<Memory>,
+    answers: &BTreeMap<String, String>,
+    replace: Option<&str>,
+    renamed: &BTreeMap<String, String>,
+) -> Result<String, String> {
+    let now = |mut m: Memory| {
+        m.rename(renamed);
+        m
+    };
+    let (mut r, memory) = settle(r, memory.map(now), answers)?;
     // Ni el identificador ni los permisos llegan de fuera, los mande quien los mande.
     r.id.clear();
     let memory = memory.map(|m| Memory { trusted: Vec::new(), ..m });
@@ -1925,6 +2083,11 @@ pub fn receive(
         }
         Some(id) => {
             let path = get_file(id)?;
+            let old = parse(&fs::read_to_string(&path).unwrap_or_default());
+            // Los nombres de antes son los de la que llega. En la mía, uno que no tenía no es de ninguna opción.
+            let had = |was: &String| old.as_ref().is_ok_and(|o| o.controls.iter().any(|c| c.id == *was));
+            let renamed: BTreeMap<String, String> =
+                renamed.iter().filter(|(was, _)| had(was)).map(|(was, now)| (was.clone(), now.clone())).collect();
             if !run::ours(true) {
                 return Err(run::OTHER.into());
             }
@@ -1935,10 +2098,19 @@ pub fn receive(
                 return Err("La que quieres reemplazar dejó algo por recoger. Ábrela, recógelo o descártalo, y vuelve a intentarlo.".into());
             }
             r.name = r.name.trim().into();
-            let mut new = memory.unwrap_or(Memory { trusted: Vec::new(), ..super::memory(id) });
+            let mut new = memory.unwrap_or_else(|| {
+                let mut m = Memory { trusted: Vec::new(), ..super::memory(id) };
+                m.rename(&renamed);
+                m
+            });
             // Lo que se recuerda de la anterior puede ser de una opción que en la nueva es una contraseña.
             new.keep_only(&r);
+            // Y lo que quedó en su historial, también.
+            let hidden = old.map(|o| super::veiled(&o, &r, &renamed)).unwrap_or_default();
             swap(id, &path, &r, &as_text(&new)?)?;
+            if !(hidden.is_empty() && renamed.is_empty()) {
+                run::revise(id, &renamed, &hidden);
+            }
             Ok(id.into())
         }
     }

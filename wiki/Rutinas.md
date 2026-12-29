@@ -39,7 +39,7 @@ Una opción es algo que eliges cada vez: un interruptor, una lista, un texto, un
 
 Maestro recuerda lo último que elegiste. Si repites varias combinaciones, guárdalas en **Configuraciones guardadas** y cambia de una a otra con un clic.
 
-Puedes cambiar después el texto de una opción sin que nada se pierda. Si cambias su **Nombre dentro de los pasos**, Maestro lo cambia también en los pasos y en los scripts, y conserva su contraseña y lo que tenías elegido. Si quitas una de la que dependía un paso, ese paso no pasa a hacerse siempre por su cuenta: te avisa para que lo decidas tú.
+Puedes cambiar después el texto de una opción sin que nada se pierda. Si cambias su **Nombre dentro de los pasos**, Maestro lo cambia también en los pasos y en los scripts, y conserva su contraseña y lo que tenías elegido. Si quitas una de la que dependía un paso, ese paso no pasa a hacerse siempre por su cuenta: te avisa para que lo decidas tú. Con la rutina en marcha, o mientras se recoge lo de una anterior, ese nombre no se puede cambiar.
 
 ### Datos que rellena Maestro
 
@@ -68,7 +68,7 @@ La bolita marca por dónde va. Pulsa un paso para leer lo que escribió. Puedes 
 - **Reiniciar** la detiene y vuelve a empezar con lo mismo.
 - **Repetir este mismo commit** usa exactamente la misma versión, aunque la rama haya avanzado.
 - Si cierras Maestro con rutinas en marcha, te pregunta antes. Nada queda funcionando por detrás.
-- Si el equipo se apaga a mitad o un paso final falla, la tarjeta dirá **Sin recoger** y verás **Recoger lo que quedó** para hacer los que faltaron. Si falló porque estaba mal escrito, corrígelo antes: se usa la versión nueva. **Descartar** olvida esa ejecución sin hacerlos, y lo que dejara fuera de Maestro sigue ahí.
+- Si el equipo se apaga a mitad o un paso final falla, la tarjeta dirá **Sin recoger** y verás **Recoger lo que quedó** para hacer los que faltaron. Si falló porque estaba mal escrito, corrígelo antes: se usa la versión nueva. Si necesita una contraseña que ya no está guardada, te la pide en lugar de seguir sin ella. **Descartar** olvida esa ejecución sin hacerlos, y lo que dejara fuera de Maestro sigue ahí.
 
 Marca la estrella para tenerla también en Inicio. Desde la terminal, `mst rutina` y parte de su nombre la ejecuta en la ventana, y `mst rutinas` las muestra todas. Si encajan varias, no elige por ti: te dice cuáles son y cómo nombrar cada una.
 

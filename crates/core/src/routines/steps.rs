@@ -97,13 +97,23 @@ impl Vars {
 
     /// Tapa todos los secretos, por cortos que sean y aunque se solapen. Uno de una letra tapará muchas más.
     pub fn hide(&self, text: &str) -> String {
+        self.mask(text, false)
+    }
+
+    /// Lo mismo. Si a `text` le falta el final, y por eso acaba en «…», también el comienzo de uno que quedó a medias.
+    pub fn trimmed(&self, text: &str) -> String {
+        text.strip_suffix('…').map_or_else(|| self.hide(text), |t| self.mask(t, true) + "…")
+    }
+
+    fn mask(&self, text: &str, cut: bool) -> String {
         // Los espacios que se cuelan al pegarlo no cuentan, y el registro va línea a línea.
         let lines = self.secrets.iter().flat_map(|s| s.lines()).map(str::trim);
         let secrets: Vec<&str> = lines.filter(|s| !s.is_empty()).collect();
         let (mut out, mut until) = (String::new(), 0);
         for (i, c) in text.char_indices() {
-            let here = secrets.iter().filter(|s| text[i..].starts_with(**s));
-            if let Some(end) = here.map(|s| i + s.len()).max() {
+            let rest = &text[i..];
+            let here = secrets.iter().filter(|s| rest.starts_with(**s) || cut && s.starts_with(rest));
+            if let Some(end) = here.map(|s| i + s.len().min(rest.len())).max() {
                 if i >= until {
                     out += HIDDEN;
                 }

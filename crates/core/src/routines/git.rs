@@ -448,7 +448,11 @@ impl Repo {
         };
         // Lo que Git ignora no entra con `add --all`, aunque lo añadieras a propósito.
         let mut c = git(tree)?;
-        let forced = ask(c.args(["diff", "--cached", "--name-only", "--diff-filter=A", "-z", head]), LOCAL, stop)?;
+        let forced = ask(
+            c.args(["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z", head]),
+            LOCAL,
+            stop,
+        )?;
         let there_is = |p: &&str| !p.is_empty() && tree.join(p).symlink_metadata().is_ok();
         let forced: Vec<&str> = forced.split('\0').filter(there_is).collect();
         let force = |some: &[&str]| there(&[&["--literal-pathspecs", "add", "--force", "--"], some].concat()).map(drop);

@@ -64,7 +64,7 @@
         "default": { "type": "string", "description": "Siempre un texto: un interruptor vale \"true\" o \"false\"." },
         "options": {
           "type": "array",
-          "description": "Lo que se puede elegir en una `choice`.",
+          "description": "Lo que se puede elegir en una `choice`. Cada `value` debe ser distinto.",
           "items": {
             "type": "object",
             "additionalProperties": false,
