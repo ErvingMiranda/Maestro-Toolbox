@@ -87,6 +87,14 @@ fn ayudante() {
                         fs::create_dir_all(Path::new(file).parent().unwrap()).unwrap();
                         fs::write(file, text).unwrap();
                     }
+                    ("suma", what) => {
+                        let (file, text) = what.split_once('=').unwrap();
+                        fs::create_dir_all(Path::new(file).parent().unwrap()).unwrap();
+                        let was = fs::read_to_string(file).unwrap_or_default();
+                        fs::write(file, was + text).unwrap();
+                    }
+                    // Como `git clone`: falla si la carpeta ya existe.
+                    ("crea", dir) => fs::create_dir(dir).unwrap(),
                     // Deja un archivo con el nombre de lo que dice otro, como quien instala lo que pone una lista.
                     ("instala", what) => {
                         let (list, to) = what.split_once('=').unwrap();
@@ -3303,6 +3311,24 @@ fn pedir_una_contrasena_para_alguien_no_es_escribirla() {
             "const h = { Authorization: `Bearer ${process.env.MAESTRO_USUARIO === 'ana' ? process.env.A : process.env.B}` }",
         ),
         ("python", "h = {'Authorization': f\"Bearer {os.environ['MAESTRO_USUARIO'] == 'ana' and a or b}\"}"),
+        // Con la orden en una carpeta, o buscando la suya en una lista.
+        ("bash", "TOKEN=$(./token.sh \"$MAESTRO_USUARIO\")\n./subir"),
+        ("bash", "PGPASSWORD=\"$(\"$RAIZ/clave.sh\" \"$MAESTRO_USUARIO\")\" psql"),
+        ("bash", "TOKEN=${TOKEN:-$(./token.sh \"$MAESTRO_USUARIO\")}\n./subir"),
+        ("bash", "TOKEN=$(jq -r --arg u \"$MAESTRO_USUARIO\" '.[$u].token' tokens.json)\n./subir"),
+        ("bash", "TOKEN=$(echo \"$R\" | jq -r --arg u \"$MAESTRO_ENTORNO\" '.[$u].token')\n./subir"),
+        ("bash", "TOKEN=$(printenv \"TOKEN_$MAESTRO_ENTORNO\")\n./subir"),
+        ("powershell", "$h = @{ Authorization = \"Bearer $(./token.ps1 -Usuario $env:MAESTRO_USUARIO)\" }"),
+        ("powershell", "$h = @{ Authorization = \"Bearer $((Get-Secret $env:MAESTRO_USUARIO).Token)\" }"),
+        (
+            "powershell",
+            "$h = @{ Authorization = 'Bearer ' + (az account get-access-token --tenant $env:MAESTRO_USUARIO -o tsv) }",
+        ),
+        ("powershell", "$h = @{ Authorization = \"Bearer $($tokens[$env:MAESTRO_ENTORNO])\" }"),
+        ("node", "const h = { Authorization: `Bearer ${tokens.get(process.env.MAESTRO_USUARIO)}` }"),
+        ("node", "const h = { Authorization: `Bearer ${process.env[`TOKEN_${process.env.MAESTRO_ENTORNO}`]}` }"),
+        ("node", "const h = { Authorization: `Bearer ${tokens.get(process.env.MAESTRO_ENTORNO)}` }"),
+        ("python", "h = {'Authorization': 'Bearer ' + os.environ['TOKEN_' + os.environ['MAESTRO_ENTORNO']]}"),
     ];
     for (n, (program, text)) in asks.iter().enumerate() {
         let found: &[&str] = if text.contains("ENTORNO") { &[] } else { &["usuario"] };
@@ -3325,6 +3351,21 @@ fn pedir_una_contrasena_para_alguien_no_es_escribirla() {
     for (n, (program, text)) in fine.iter().enumerate() {
         check(50 + n, program, text, &[], false);
     }
+    // Se ve que sale de la opción de contraseña: lo demás no hace falta quitárselo a nadie.
+    let url = "psql \"postgres://$MAESTRO_USUARIO:$P@casa/bd\"";
+    for (n, value) in [
+        "$(printf %s \"$DB_PASSWORD\" | jq -sRr @uri)",
+        "$(echo \"$DB_PASSWORD\" | sed \"s/@/%40/g; s/:/%3A/g\")",
+        "\"${DB_PASSWORD:-demo}\"",
+        "$(jq -rn --arg x \"$DB_PASSWORD\" '$x|@uri')",
+    ]
+    .iter()
+    .enumerate()
+    {
+        check(60 + n, "bash", &format!("P={value}\n{url}"), &[], false);
+    }
+    let same = "u = os.environ['MAESTRO_USUARIO']\nc = os.environ['DB_PASSWORD']\nx = f'postgres://{u}:{c}@casa'\nprobar(u=u, c=c)";
+    check(70, "python", same, &[], false);
     // Lo mismo escrito de otra forma sí lo es: o se quita, o se avisa, y nunca llega a un código de fuera.
     let node = "const d = process.env.MAESTRO_DATO\n";
     let py = "d = os.environ['MAESTRO_DATO']\n";
@@ -3357,6 +3398,32 @@ fn pedir_una_contrasena_para_alguien_no_es_escribirla() {
         ("bash", "TOKEN=$(base64 <<< \"$MAESTRO_DATO\")".into()),
         ("bash", "curl -H \"Authorization: Basic $(printf '%s' \"ana:$MAESTRO_DATO\" | base64)\" x".into()),
         ("bash", "PGPASSWORD=$(jq -rn --arg x \"$MAESTRO_DATO\" '$x|@uri') psql".into()),
+        // Con algo detrás en la misma línea.
+        ("node", "fetch(u, { headers: { Authorization: 'Bearer ' + process.env.MAESTRO_DATO } }).then(r => r.json())".into()),
+        ("node", "await fetch('https://casa/api?token=' + process.env.MAESTRO_DATO).then(r => r.json())".into()),
+        ("python", "r = requests.get(u, headers={'Authorization': 'Bearer ' + os.environ['MAESTRO_DATO']}).json()".into()),
+        ("python", "h['Authorization'] = 'Bearer ' + os.environ['MAESTRO_DATO'] if privado else ''".into()),
+        // Un trozo de ella, o pasada por otro programa que solo la escribe de otra forma.
+        ("python", "h = {'Authorization': f\"Bearer {os.environ['MAESTRO_DATO'].rstrip()}\"}".into()),
+        ("node", "const h = { Authorization: `Bearer ${process.env.MAESTRO_DATO.split('-')[0]}` }".into()),
+        ("bash", "curl -H \"Authorization: Basic $(echo -n \"$MAESTRO_DATO\" | openssl base64 -A)\" x".into()),
+        ("bash", "TOKEN=$(echo \"$MAESTRO_DATO\" | xargs) ./subir.sh".into()),
+        // Una orden que la recibe.
+        ("bash", "echo \"$MAESTRO_DATO\" | docker login -u ana --password-stdin".into()),
+        ("bash", "echo \"$MAESTRO_DATO\" | gh auth login --with-token".into()),
+        ("powershell", "$env:MAESTRO_DATO | docker login -u ana --password-stdin".into()),
+        ("bash", "aws configure set aws_secret_access_key \"$MAESTRO_DATO\"".into()),
+        ("bash", "npm config set //registry.npmjs.org/:_authToken \"$MAESTRO_DATO\"".into()),
+        ("bash", "gh secret set DEPLOY_KEY --body \"$MAESTRO_DATO\"".into()),
+        // El usuario que va delante, no. Con la clave sola delante, sí es ella.
+        ("bash", "curl -H \"Authorization: Basic $(echo -n \"$MAESTRO_USUARIO:$MAESTRO_DATO\" | base64)\" x".into()),
+        ("bash", "curl -H \"Authorization: Basic $(printf '%s:%s' \"$MAESTRO_USUARIO\" \"$MAESTRO_DATO\" | base64)\" x".into()),
+        ("bash", "curl -H \"Authorization: Basic $(echo -n \"$MAESTRO_DATO:\" | base64)\" x".into()),
+        ("bash", "curl -H \"Authorization: Basic $(echo -n \"$MAESTRO_DATO:api_token\" | base64)\" x".into()),
+        ("node", "const h = { Authorization: `Basic ${btoa(`${process.env.MAESTRO_USUARIO}:${process.env.MAESTRO_DATO}`)}` }".into()),
+        ("node", "const h = { Authorization: 'Basic ' + btoa(process.env.MAESTRO_USUARIO + ':' + process.env.MAESTRO_DATO) }".into()),
+        ("python", "h = {'Authorization': f\"Basic {b64encode(f'{os.environ[\"MAESTRO_USUARIO\"]}:{os.environ[\"MAESTRO_DATO\"]}'.encode()).decode()}\"}".into()),
+        ("powershell", "$h = @{ Authorization = \"Basic $([Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes(\"$($env:MAESTRO_USUARIO):$($env:MAESTRO_DATO)\")))\" }".into()),
         ("powershell", "$h = @{ Authorization = \"Basic $([Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($env:MAESTRO_DATO)))\" }".into()),
     ];
     for (n, (program, text)) in open.iter().enumerate() {
@@ -3380,6 +3447,51 @@ fn pedir_una_contrasena_para_alguien_no_es_escribirla() {
     }
     let both = "def clave_de(u):\n    return os.environ['MAESTRO_DATO']\nu = os.environ['MAESTRO_USUARIO']\nd = clave_de(u)\nabrir(f'postgres://{u}:{d}@casa')";
     check(210, "python", both, &["dato", "usuario"], true);
+}
+
+#[test]
+fn lo_que_va_detras_de_una_contrasena_no_es_parte_de_ella() {
+    place("detras");
+    let own = |id: &str| control(id, ControlKind::Text, "servidor-comun");
+    let try_it = |n: usize, cmd: &[&str], env: &str, script: &str| {
+        let step = Step {
+            label: "P".into(),
+            cmd: cmd.iter().map(|c| c.to_string()).collect(),
+            script: script.into(),
+            env: if env.is_empty() { BTreeMap::new() } else { [("Conexion__Bd".to_string(), env.to_string())].into() },
+            ..Step::default()
+        };
+        let controls = vec![own("servidor"), own("usuario"), control("clave", ControlKind::Secret, "")];
+        let id =
+            save(Routine { name: format!("Detrás {n}"), controls, steps: vec![step], ..Routine::default() }).unwrap();
+        let text = export(&id, true, &[]).unwrap().text;
+        (share::secretive(&get(&id).unwrap()), text)
+    };
+    let cases: [(&[&str], &str); 7] = [
+        (&["pg_dump", "-d", "password={clave} host={servidor} user={usuario}"], ""),
+        (&["dotnet", "run"], "Password={clave};Server={servidor};User Id={usuario}"),
+        (&["curl", "-d", "password={clave}&usuario={usuario}&s={servidor}"], ""),
+        (&["helm", "upgrade", "--set", "bd.password={clave},bd.user={usuario},bd.host={servidor}"], ""),
+        (&["cmd", "/c", "set PGPASSWORD={clave}&& pg_dump -h {servidor} -U {usuario}"], ""),
+        (&["cmd", "/c", "set PGPASSWORD=%CLAVE% && pg_dump -h {servidor} -U {usuario}"], ""),
+        (&["python", "resumir.py", "--max-tokens", "{servidor}", "{usuario}"], ""),
+    ];
+    for (n, (cmd, env)) in cases.iter().enumerate() {
+        let (secret, text) = try_it(n, cmd, env, "");
+        assert!(secret.is_empty(), "{cmd:?} {env}: {secret:?}");
+        assert_eq!(text.matches("servidor-comun").count(), 2, "{text}");
+    }
+    // Pero si la contraseña está escrita ahí, o sigue después, se va entera.
+    let typed: [(&[&str], &str); 5] = [
+        (&["dotnet", "run"], "Password=zeta 9;Server={servidor}"),
+        (&["dotnet", "run"], "Password={clave};Server={servidor};Token=zeta 9"),
+        (&["pg_dump", "-d", "password=zeta9 host={servidor}"], ""),
+        (&["x", "clave={usuario}-zeta9"], ""),
+        (&["x", "clave={usuario};zeta9"], ""),
+    ];
+    for (n, (cmd, env)) in typed.iter().enumerate() {
+        assert!(!try_it(20 + n, cmd, env, "").1.contains("zeta"), "{cmd:?} {env}");
+    }
 }
 
 #[test]
@@ -3608,6 +3720,54 @@ fn lo_que_git_deshace_se_vuelve_a_hacer() {
 }
 
 #[test]
+fn lo_compilado_se_aprovecha_aunque_cambie_lo_de_encima() {
+    let build =
+        |outputs: &[&str], script: &str| Step { inputs: Vec::new(), ..layer("Compilar", "otro.txt", outputs, script) };
+    // Un paso que se repite siempre sigue desde lo que ya hizo, aunque toque también un archivo de la versión.
+    let l = Layers::new("compila-y-toca", &[build(&["x", "otro.txt"], "suma x/objetos=o|escribe otro.txt=2")]);
+    assert_eq!([(); 3].map(|()| l.run(false)), ["o", "oo", "ooo"].map(|o| format!("Compilar: objetos={o}")));
+    // Y lo que se hace encima en su propia carpeta, como un `git clone`, empieza de cero cada vez y se quita suelto.
+    let extra = layer("Recursos", "otro.txt", &["x/r"], "crea x/r|escribe x/r/r=1");
+    let l = Layers::new("compila-y-clona", &[build(&["x"], "suma x/objetos=o"), only(extra, "pide", "true")]);
+    assert_eq!(
+        [true, true, true, false, true].map(|on| l.run(on)),
+        [
+            "Compilar y Recursos: objetos=o r/r=1",
+            "Compilar y Recursos: objetos=oo r/r=1",
+            "Compilar y Recursos: objetos=ooo r/r=1",
+            "Compilar: objetos=oooo",
+            "Compilar y Recursos: objetos=ooooo r/r=1"
+        ]
+    );
+}
+
+#[test]
+fn dentro_de_un_submodulo_tampoco_quedan_restos() {
+    // Git no entra a limpiar un submódulo: lo que un paso dejó dentro hay que quitarlo a mano.
+    let bring = Step {
+        label: "Traer".into(),
+        cmd: ["git", "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q"]
+            .map(String::from)
+            .into(),
+        ..Step::default()
+    };
+    let extra = layer("Ejemplos", "otro.txt", &["lib/datos"], "crea lib/datos|escribe lib/datos/d=1");
+    let l = Layers::new("submodulo-restos", &[bring, only(extra, "pide", "true")]);
+    let lib = l.repo.with_file_name("lib");
+    fs::create_dir(&lib).unwrap();
+    git(&lib, &["init", "-q", "-b", "main"]);
+    commit(&lib, "a.txt", "1", "Lib");
+    git(&l.repo, &["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", &lib.to_string_lossy(), "lib"]);
+    commit(&l.repo, "leeme.txt", "1", "Submódulo");
+    for on in [true, false, true, true, false] {
+        let v = l.start(on);
+        assert_eq!(v.state, State::Done, "{v:#?}");
+        let there = ["lib/a.txt", "lib/datos/d"].map(|f| l.copy().join(f).exists());
+        assert_eq!(there, [true, on]);
+    }
+}
+
+#[test]
 #[cfg(windows)]
 fn lo_que_no_se_pudo_quitar_se_quita_la_proxima_vez() {
     use std::os::windows::fs::OpenOptionsExt;
@@ -3633,4 +3793,10 @@ fn lo_que_no_se_pudo_quitar_se_quita_la_proxima_vez() {
     // Dentro de lo que se conserva, los enlaces siguen aunque la carpeta esté escrita con otras mayúsculas.
     let l = Layers::new("mayusculas-enlace", &[shell("Enlazar", &["X"], link)]);
     assert_eq!([(); 2].map(|()| l.run(false)), ["Enlazar: a/a=hola b/a=hola", ": a/a=hola b/a=hola"]);
+    // O con una barra al final, o dentro de otra: `web/node_modules`.
+    let l = Layers::new("barra-enlace", &[shell("Enlazar", &["x/"], link)]);
+    assert_eq!([(); 2].map(|()| l.run(false)), ["Enlazar: a/a=hola b/a=hola", ": a/a=hola b/a=hola"]);
+    let deep = "mkdir x\\m\\a & echo hola> x\\m\\a\\a & mklink /J x\\m\\b x\\m\\a";
+    let l = Layers::new("subcarpeta-enlace", &[shell("Enlazar", &["x/m"], deep)]);
+    assert_eq!([(); 2].map(|()| l.run(false)), ["Enlazar: m/a/a=hola m/b/a=hola", ": m/a/a=hola m/b/a=hola"]);
 }

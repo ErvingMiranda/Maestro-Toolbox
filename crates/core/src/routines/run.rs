@@ -1293,8 +1293,8 @@ impl Job {
     }
 
     /// De lo anotado en una copia de trabajo: lo que vale tal como está, lo que sobra y las carpetas que hay que quitar a
-    /// mano, porque están dentro de otras que se conservan. Lo demás lo limpia Git. Tiene que quedar lo mismo que saldría
-    /// empezando de cero.
+    /// mano: Git no entra en las que se conservan ni en un submódulo. Lo demás lo limpia él. Tiene que quedar lo mismo que
+    /// saldría empezando de cero.
     fn settled(&self, noted: &BTreeSet<String>, own: &BTreeSet<String>) -> [BTreeSet<String>; 3] {
         let mut good: Vec<(usize, &String)> = Vec::new();
         for (n, v) in &self.wanted {
@@ -1320,11 +1320,7 @@ impl Job {
             let Some(i) = good.iter().rposition(spoilt) else { break };
             left.push(good.remove(i));
         }
-        let loose = |q: &&String| {
-            left.iter().flat_map(|g| made(g)).any(|p| within(p, q))
-                && good.iter().flat_map(|v| made(v)).any(|o| within(q, o))
-                && removable(q, &good)
-        };
+        let loose = |q: &&String| left.iter().flat_map(|g| made(g)).any(|p| within(p, q)) && removable(q, &good);
         let extra = own.iter().filter(loose).cloned().collect();
         [good.into_iter().cloned().collect(), left.into_iter().cloned().collect(), extra]
     }
@@ -1359,6 +1355,12 @@ impl Job {
                 wipe(&self.dir.join(o))?;
             }
         }
+        // Lo que se hizo encima en una carpeta propia se va a repetir: también empieza de cero.
+        let inside = |q: &&String| made(v).any(|o| within(q, o) && !within(o, q));
+        let earlier = |q: &str| self.wanted.range(..n).any(|(_, w)| made(w).any(|p| within(p, q)));
+        for q in e.own.iter().filter(inside).filter(|q| !earlier(q) && real(&self.dir, Path::new(q))) {
+            wipe(&self.dir.join(q))?;
+        }
         let below = |g: &String| self.wanted.range(..n).any(|(_, w)| plain(w) == plain(g));
         e.stamps.retain(|g| !shared(made(g), made(v)) || below(g));
         e.stamps.insert(format!("{AGAIN}{}", plain(v)));
@@ -1384,7 +1386,8 @@ impl Job {
         // Una copia se hace siempre: si es algo nuevo se quita antes, y si reemplazó a otro, basta con volver a hacerlo.
         let sound = match s.kind {
             Kind::Copy => !made(v).any(|o| e.own.contains(o)),
-            _ => missing.is_none() && git::intact(&self.dir, &s.outputs),
+            // Uno que se repite siempre volverá a dejarlo como toca.
+            _ => missing.is_none() && (s.inputs.is_empty() || git::intact(&self.dir, &s.outputs)),
         };
         if !sound {
             return self.again(n);

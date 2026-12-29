@@ -184,13 +184,15 @@ fn python(r: &mut Routine, root: &Path, part: &str) {
 
 fn rust(r: &mut Routine, root: &Path, part: &str) {
     if root.join(part).join("Cargo.toml").is_file() {
-        r.steps.push(Step {
-            label: of("Compilar y ejecutar", part),
-            cmd: words("cargo run"),
+        // En dos pasos: al detener el programa, el que queda a medias no es el que compila.
+        let step = |label: &str, cmd: &str| Step {
+            label: of(label, part),
+            cmd: words(cmd),
             dir: part.into(),
-            outputs: vec![within(part, "target")],
             ..Step::default()
-        });
+        };
+        r.steps.push(Step { outputs: vec![within(part, "target")], ..step("Compilar", "cargo build") });
+        r.steps.push(step("Ejecutar", "cargo run"));
     }
 }
 
@@ -219,6 +221,11 @@ fn propone_pasos_que_se_pueden_guardar() {
     assert_eq!((r.repo, r.folder), (None, Some(dir.join("tienda"))));
     let kind = |f: &str| suggest(&dir.join(f)).unwrap().steps[0].kind;
     assert_eq!((kind("guion.py"), kind("apuntes.pdf")), (Kind::Run, Kind::Open));
+    // Lo que se compila va aparte de lo que se detiene: así se aprovecha la próxima vez.
+    put("saludo/Cargo.toml", "");
+    let r = suggest(&dir.join("saludo")).unwrap();
+    let steps: Vec<_> = r.steps.iter().map(|s| (s.cmd.join(" "), s.outputs.join(" "))).collect();
+    assert_eq!(steps, [("cargo build".into(), "target".into()), ("cargo run".to_string(), String::new())]);
     assert!(suggest(&dir.join("nada")).is_err());
     fs::remove_dir_all(&dir).unwrap();
 }

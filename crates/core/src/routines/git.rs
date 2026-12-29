@@ -157,14 +157,15 @@ fn unlock(dir: &Path) {
 /// Quita los enlaces que dejó una ejecución, sin entrar en ellos. Para Git, una unión de Windows es una carpeta
 /// más: al cambiar de versión escribiría y borraría en la carpeta tuya a la que apunta.
 fn cut_links(dir: &Path, keep: &[PathBuf]) -> io::Result<()> {
+    // Como rutas, no como textos: `web/node_modules/` y `web\node_modules` son la misma.
+    let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    let same = |a: &Path, b: &Path| low(a) == low(b);
     for e in fs::read_dir(dir)? {
         let e = e?;
         let (path, kind) = (e.path(), e.file_type()?);
         if kind.is_symlink() {
             fs::remove_dir(&path).or_else(|_| fs::remove_file(&path))?;
-        } else if kind.is_dir()
-            && !keep.iter().any(|k| k.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase())
-        {
+        } else if kind.is_dir() && !keep.iter().any(|k| same(k, &path)) {
             cut_links(&path, keep)?;
         }
     }
