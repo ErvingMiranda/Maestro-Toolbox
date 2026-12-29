@@ -253,7 +253,7 @@ async function review(arrival, id = null) {
   // Otra que llegó y dejaste a medias solo está aquí.
   if (reviewing && !reviewing.id) {
     const about = `«${reviewing.arrival.routine.name}» todavía no está guardada. Si sigues con otra, tendrás que importarla de nuevo.`,
-      sure = await ask('¿Dejar la que estabas revisando?', [el('p', '', about)], 'Dejarla');
+      sure = await askToLeave('¿Dejar la que estabas revisando?', [el('p', '', about)], 'Dejarla');
     if (!sure) return view('ru-review');
   }
   reviewing = { arrival, id, answers: {}, replace: null, memory: !!arrival.memory };
@@ -448,14 +448,14 @@ const reviewed = rv => ({
 // `still` dice si sigue haciendo falta cuando le llega el turno.
 async function receive(reviewed, replace, still) {
   // En fila: una contraseña que se esté guardando es de la anterior y no puede llegar a la nueva.
-  const go = () => still() && invoke('routine_receive', { reviewed, replace }),
+  const go = async () => (await still()) && invoke('routine_receive', { reviewed, replace }),
     id = await (replace ? inLine(replace, go) : go());
   if (id) unsaved.delete(replace); // era para lo que hacía la anterior
   return id;
 }
 $('rv-save').onclick = async () => {
   const rv = reviewing,
-    still = () => reviewing === rv;
+    still = async () => (await decided(), reviewing === rv);
   $('rv-save').disabled = true;
   try {
     let { id } = rv;
@@ -464,13 +464,13 @@ $('rv-save').onclick = async () => {
     if (!id) return;
     versions.delete(id);
     await readShelf();
-    if (!still()) return;
+    if (!(await still())) return;
     reviewing = null;
     openRoutine(id);
   } catch (e) {
-    if (still()) $('rv-say').textContent = String(e);
+    if (await still()) $('rv-say').textContent = String(e);
   } finally {
-    if (still() || !reviewing) $('rv-save').disabled = false;
+    if ((await still()) || !reviewing) $('rv-save').disabled = false;
   }
 };
 $('rv-edit').onclick = async () => {

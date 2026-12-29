@@ -649,10 +649,16 @@ const whole = r => {
 };
 const changed = () =>
   JSON.stringify(draft) !== original || (!$('ru-text').hidden && $('ru-text').value !== written);
+// Mientras se pregunta si dejar algo, un guardado que esperaba su turno no sigue adelante: depende de la respuesta.
+let leaving = null;
+const askToLeave = (...about) => (leaving = ask(...about));
+async function decided() {
+  for (let last; last !== leaving; ) await (last = leaving);
+}
 const giveUp = () =>
   !draft ||
   !changed() ||
-  ask(
+  askToLeave(
     '¿Salir sin guardar?',
     [
       el(
@@ -663,6 +669,11 @@ const giveUp = () =>
     ],
     'Salir sin guardar',
   );
+// Lo que se cambiara mientras se guarda se perdería, y dos pulsaciones guardarían dos rutinas.
+function saving(on) {
+  for (const id of ['ru-save', 'ru-swap']) $(id).disabled = on;
+  for (const id of ['ru-form', 'ru-text']) $(id).inert = on;
+}
 
 // `from` es lo elegido al revisar una que llegó. Aún no está en ningún sitio, así que dejarla siempre se pregunta.
 async function editRoutine(r, note = '', from = null) {
@@ -675,7 +686,7 @@ async function editRoutine(r, note = '', from = null) {
   view('ru-editor');
   $('ru-etitle').textContent = r.id ? `Editar ${r.name}` : 'Nueva rutina';
   $('ru-say').textContent = note;
-  $('ru-save').disabled = false;
+  saving(false);
   asText(false);
   paintDraft();
   $('ru-form').scrollTop = 0;
@@ -702,10 +713,11 @@ async function takeText() {
   for (const [id, c] of had) {
     const here = draft.controls.includes(c),
       same = now.controls.find(x => x.id === c.id);
-    if (same && (here || (adrift.has(c) && !draft.controls.some(x => x.id === c.id)))) had.set(id, same);
+    if (!here && draft.controls.some(x => x.id === c.id)) adrift.delete(c);
+    if (same && (here || adrift.has(c))) had.set(id, same);
     else if (here) adrift.add(c);
   }
-  draft = now;
+  Object.assign(draft, now); // el mismo objeto: quien esté guardando lo reconoce por él
   written = $('ru-text').value;
   return notes;
 }
@@ -741,10 +753,10 @@ $('ru-swap').onclick = async () => {
 };
 const tellForm = e => ($('ru-say').textContent = String(e));
 $('ru-save').onclick = async () => {
-  $('ru-save').disabled = true; // dos pulsaciones guardarían dos rutinas
-  let mine = draft;
+  saving(true);
+  const mine = draft;
   // Puede esperar su turno, y mientras tanto pudiste salir sin guardar y ponerte con otra.
-  const still = () => draft === mine;
+  const still = async () => (await decided(), draft === mine);
   try {
     const notes = $('ru-text').hidden ? [] : await takeText(),
       gone = (await losing()).map(c => `«${c.label}»`);
@@ -762,11 +774,10 @@ $('ru-save').onclick = async () => {
         'Guardar y borrarla',
       ));
     if (sure) {
-      mine = draft;
-      const routine = { ...draft, folder: draft.folder || null },
+      const routine = structuredClone({ ...draft, folder: draft.folder || null }),
         names = renamed(),
         said = $('ru-say').textContent,
-        save = () => still() && invoke('routine_save', { routine, renamed: names });
+        save = async () => (await still()) && invoke('routine_save', { routine, renamed: names });
       tellForm('Guardando…');
       // En fila: una contraseña que se esté guardando va todavía con el nombre de antes.
       const id = await (arriving
@@ -778,16 +789,16 @@ $('ru-save').onclick = async () => {
       follow(id, names, routine);
       versions.delete(id);
       await readShelf();
-      if (!still()) return;
+      if (!(await still())) return;
       tellForm(said);
       draft = null;
       openRoutine(id);
       if (notes.length) card('Guardada', notes.join(' '));
     }
   } catch (e) {
-    if (still()) tellForm(e);
+    if (await still()) tellForm(e);
   } finally {
-    if (still() || !draft) $('ru-save').disabled = false;
+    if ((await still()) || !draft) saving(false);
   }
 };
 $('ru-cancel').onclick = async () => {

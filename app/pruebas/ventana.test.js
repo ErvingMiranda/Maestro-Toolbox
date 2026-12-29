@@ -94,7 +94,7 @@ function page(answers) {
   };
 }
 const settle = async () => {
-  for (let i = 0; i < 20; i++) await null;
+  for (let i = 0; i < 60; i++) await null;
 };
 
 // Una rutina con dos interruptores, y un disco que guarda lo último que se le mandó.
@@ -1234,4 +1234,124 @@ test('seguir con lo que tenías en el editor no tira la que estabas revisando', 
   p.ids.get('rv-edit').onclick();
   await settle();
   assert.equal(p.run("asked.length + ' ' + draft.name"), '2 Primera');
+});
+
+test('mientras se guarda no se cambia nada', async () => {
+  let open;
+  const controls = [{ ...control('token'), kind: 'secret', label: 'Token' }, control('otro')];
+  const p = await edit({ controls }, { routine_secret: () => new Promise(ok => (open = ok)) });
+  const locked = () => ['ru-form', 'ru-text'].map(id => !!p.ids.get(id).inert);
+  p.run("inLine('web', () => storeSecret('web', 'token', 'nueva'))");
+  await settle();
+  p.ids.get('ru-save').onclick();
+  await settle();
+  assert.deepEqual([locked(), p.ids.get('ru-swap').disabled], [[true, true], true]);
+  // Un cambio que llegara igualmente no va a medias con lo que ya se pidió guardar.
+  p.type(name(p.option(0)), 'clave');
+  open(null);
+  await settle();
+  const { routine, renamed } = p.of('routine_save')[0].args;
+  assert.deepEqual([routine.controls.map(c => c.id), renamed], [['token', 'otro'], {}]);
+  assert.deepEqual([locked(), p.ids.get('ru-swap').disabled], [[false, false], false]);
+});
+
+test('preguntar si salir detiene lo que esperaba su turno', async () => {
+  // Con cada respuesta: si sales, no se guarda; si te quedas, sí, y no queda un editor sin nada detrás.
+  for (const sure of [true, false]) {
+    let open, say;
+    const p = await edit({}, { routine_secret: () => new Promise(ok => (open = ok)) });
+    p.run("inLine('web', () => storeSecret('web', 'clave', 'nueva')); draft.about = 'otra cosa'");
+    await settle();
+    await p.save();
+    p.run('f => (ask = () => new Promise(f))')(ok => (say = ok));
+    p.ids.get('ru-cancel').onclick();
+    await settle();
+    open(null);
+    await settle();
+    assert.equal(p.of('routine_save').length, 0);
+    say(sure);
+    await settle();
+    assert.deepEqual([p.of('routine_save').length, p.run('draft')], [sure ? 0 : 1, null]);
+  }
+  // Lo mismo al revisar una que llegó, si entonces llega otra.
+  let open, say;
+  const twins = [{ id: 'web', name: 'Web', about: 'La mía.', place: 'C:/uno', same: false }];
+  const p = await received(
+    { twins, free: 'Web (2)' },
+    { routine_secret: () => new Promise(ok => (open = ok)) },
+  );
+  p.run("reviewing.replace = 'web'; inLine('web', () => storeSecret('web', 'clave', 'nueva'))");
+  await settle();
+  p.ids.get('rv-save').onclick();
+  await settle();
+  p.run('f => (ask = () => new Promise(f))')(ok => (say = ok));
+  p.run('review')(arrival({ routine: { ...arrival().routine, name: 'Segunda' } }));
+  await settle();
+  open(null);
+  await settle();
+  say(true);
+  await settle();
+  assert.deepEqual([p.of('routine_receive').length, p.run('reviewing.arrival.routine.name')], [0, 'Segunda']);
+});
+
+test('una opción que vuelve en el texto es solo una de las de antes', async () => {
+  const controls = ['token', 'clave'].map(id => ({ ...control(id), kind: 'secret', label: id }));
+  const p = await edit(
+    { controls },
+    {
+      routine_secrets: () => ['token', 'clave'],
+      routine_text: ({ routine }) => JSON.stringify(routine),
+      routine_parse: ({ text }) => [JSON.parse(text), []],
+    },
+  );
+  p.run('asked = []; ask = async (title, body) => (asked.push(body[0].textContent), true)');
+  const inText = async change => {
+    await p.ids.get('ru-swap').onclick();
+    await settle();
+    const text = p.ids.get('ru-text'),
+      r = JSON.parse(text.value);
+    change(r);
+    text.value = JSON.stringify(r);
+    await p.ids.get('ru-swap').onclick();
+    await settle();
+  };
+  // Quitas «clave», llamas así a «token», la quitas también y la repones: es la que era «token».
+  await inText(r => (r.controls = r.controls.filter(c => c.id !== 'clave')));
+  p.type(name(p.option(0)), 'clave');
+  let gone;
+  await inText(r => (gone = r.controls.splice(0, 1)));
+  await inText(r => r.controls.push(...gone));
+  const { renamed } = await p.save();
+  assert.deepEqual([renamed, p.json('asked').length], [{ token: 'clave', clave: '' }, 1]);
+});
+
+test('decir que no a borrar una contraseña, o un fallo, deja seguir editando el texto', async () => {
+  const controls = [{ ...control('token'), kind: 'secret', label: 'Token' }, control('otro')];
+  const core = {
+    routine_secrets: () => ['token'],
+    routine_text: ({ routine }) => JSON.stringify(routine),
+    routine_parse: ({ text }) => [JSON.parse(text), []],
+  };
+  for (const [fails, says] of [
+    [false, ''],
+    [true, 'almacén cerrado'],
+  ]) {
+    const p = await edit(
+      { controls },
+      fails ? { ...core, routine_secrets: () => Promise.reject('almacén cerrado') } : core,
+    );
+    p.run('ask = async () => false');
+    await p.ids.get('ru-swap').onclick();
+    await settle();
+    const text = p.ids.get('ru-text'),
+      r = JSON.parse(text.value);
+    p.ids.get('ru-say').textContent = '';
+    text.value = JSON.stringify({ ...r, controls: r.controls.slice(1) });
+    p.ids.get('ru-save').onclick();
+    await settle();
+    assert.deepEqual(
+      [p.of('routine_save').length, p.ids.get('ru-save').disabled, texts(p.ids.get('ru-say'))],
+      [0, false, says],
+    );
+  }
 });
