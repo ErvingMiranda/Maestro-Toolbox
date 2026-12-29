@@ -87,6 +87,7 @@ La tubería acepta cualquier texto UTF-8, no solo JSON, hasta 16 MiB.
 | --- | --- |
 | `mst rutinas` | Tus rutinas y cómo terminó cada una |
 | `mst rutina respaldo` | La ejecuta en la ventana, con lo último que elegiste. Basta parte del nombre. También vale `ejecutar` |
+| `mst rutina id:respaldo-2` | Una en concreto, si varias encajan. Maestro te dice el `id` de cada una |
 | `mst comprobar mia.maestro.json` | Dice si una rutina escrita a mano es válida y qué le falta en este equipo. No la guarda ni la ejecuta |
 | `mst mia.maestro.json` | La abre en la ventana para revisarla antes de guardarla |
 

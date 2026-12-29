@@ -17,7 +17,7 @@ Hay cuatro tipos de paso:
 | --- | --- |
 | **Ejecutar un programa o un script** | Espera a que termine. Puedes escribir el script ahí mismo |
 | **Dejar un programa funcionando** | Un servidor, por ejemplo. La rutina sigue cuando responde |
-| **Copiar un archivo o una carpeta** | El original no se toca y nunca se sobrescribe lo que ya exista |
+| **Copiar un archivo o una carpeta** | El original no se toca y nunca se sobrescribe lo que ya exista. Los enlaces a otras carpetas no se siguen, y te dice cuáles quedaron fuera |
 | **Abrir algo** | Un enlace, un documento, una carpeta o una aplicación |
 
 En cada paso puedes indicar cuándo se hace, si la rutina sigue aunque falle y cuánto puede tardar. Los pasos de **Al terminar, pase lo que pase** se hacen también si algo falla o la detienes. Si un programa que se quedó funcionando falla, o se cierra cuando todavía quedan pasos, la rutina se detiene y te dice cuál fue, salvo que marcaras **Seguir aunque falle**.
@@ -38,6 +38,8 @@ Para un programa que se queda funcionando, di también cuándo **está listo**: 
 Una opción es algo que eliges cada vez: un interruptor, una lista, un texto, un archivo, una carpeta o una contraseña. Aparecen junto al botón, y un paso puede depender de ellas: «cargar los datos de ejemplo» solo si el interruptor está activado.
 
 Maestro recuerda lo último que elegiste. Si repites varias combinaciones, guárdalas en **Configuraciones guardadas** y cambia de una a otra con un clic.
+
+Puedes cambiar después el texto de una opción sin que nada se pierda. Si cambias su **Nombre dentro de los pasos**, Maestro lo cambia también en los pasos y en los scripts, y conserva su contraseña y lo que tenías elegido. Si quitas una de la que dependía un paso, ese paso no pasa a hacerse siempre por su cuenta: te avisa para que lo decidas tú.
 
 ### Datos que rellena Maestro
 
@@ -62,13 +64,13 @@ Los scripts reciben lo mismo como variables de entorno: `MAESTRO_CARPETA`, `MAES
 
 La bolita marca por dónde va. Pulsa un paso para leer lo que escribió. Puedes cambiar de sección o ejecutar otra a la vez: un punto en la pestaña late mientras trabaja.
 
-- **Detener** cierra solo los programas que abrió esa rutina y hace los pasos finales.
+- **Detener** cierra solo los programas que abrió esa rutina y hace los pasos finales. Si abrió varias ventanas, cerrar una no cierra las demás.
 - **Reiniciar** la detiene y vuelve a empezar con lo mismo.
 - **Repetir este mismo commit** usa exactamente la misma versión, aunque la rama haya avanzado.
 - Si cierras Maestro con rutinas en marcha, te pregunta antes. Nada queda funcionando por detrás.
-- Si el equipo se apaga a mitad o un paso final falla, verás **Recoger lo que quedó** para hacer los que faltaron. Si falló porque estaba mal escrito, corrígelo antes: se usa la versión nueva. **Descartar** olvida esa ejecución sin hacerlos, y lo que dejara fuera de Maestro sigue ahí.
+- Si el equipo se apaga a mitad o un paso final falla, la tarjeta dirá **Sin recoger** y verás **Recoger lo que quedó** para hacer los que faltaron. Si falló porque estaba mal escrito, corrígelo antes: se usa la versión nueva. **Descartar** olvida esa ejecución sin hacerlos, y lo que dejara fuera de Maestro sigue ahí.
 
-Marca la estrella para tenerla también en Inicio. Desde la terminal, `mst rutina` y parte de su nombre la ejecuta en la ventana, y `mst rutinas` las muestra todas.
+Marca la estrella para tenerla también en Inicio. Desde la terminal, `mst rutina` y parte de su nombre la ejecuta en la ventana, y `mst rutinas` las muestra todas. Si encajan varias, no elige por ti: te dice cuáles son y cómo nombrar cada una.
 
 ## Elegir la versión de un proyecto
 
@@ -76,17 +78,19 @@ Si la rutina usa un repositorio de Git, antes de ejecutar eliges qué versión.
 
 ![Elegir una rama o un Pull Request](https://raw.githubusercontent.com/ErvingMiranda/Maestro-Toolbox/main/docs/assets/versiones.png)
 
-- **Una rama.** Las favoritas y la principal van arriba. Cada una dice si está **al día**, **en tu equipo**, **publicada** o abierta en otra carpeta.
+- **Una rama.** Las favoritas y la principal van arriba. Al buscar, primero sale la que se llama justo así. Cada una dice si está **al día**, **en tu equipo**, **publicada** o abierta en otra carpeta.
 - **Un Pull Request de GitHub**, por su número, su enlace o la lista de los abiertos.
 - **Un commit**, pegando su identificador.
 
-**Publicada** es lo que hay en el servidor, y Maestro la descarga al ejecutar. **En tu equipo** es tu copia, y puedes incluir también lo que todavía no confirmaste.
+**Publicada** es lo que hay en el servidor, y Maestro la descarga al ejecutar. **En tu equipo** es tu copia, y puedes incluir también lo que todavía no confirmaste, si la tienes abierta en alguna carpeta.
 
 ### Tu carpeta no cambia
 
 Maestro no cambia de rama en tu proyecto. Prepara la versión en una **copia de trabajo** propia, así que puedes ejecutar una rama que tienes abierta en otro sitio, o dos versiones a la vez para compararlas. Tus ramas, tus cambios sin confirmar y tu stash quedan como estaban.
 
-Guarda las dos últimas copias de cada rutina con sus dependencias, y solo vuelve a instalar si cambian los archivos que indicaste o algo que use ese paso. En **Copias de trabajo** ves cuánto ocupan, las borras o las llevas a otro disco.
+Guarda las dos últimas copias de cada rutina con sus dependencias, y solo vuelve a instalar si cambian los archivos que indicaste o algo que use ese paso. En **Copias de trabajo** ves cuánto ocupan, las borras o las llevas a otro disco. Ahí Maestro crea su propia carpeta y solo borra lo que puso él.
+
+Los submódulos de Git no se preparan. Si tu proyecto los usa, te avisa: sus carpetas estarán vacías.
 
 Si a una ejecución le quedó algo por recoger, su copia se aparta con esa misma versión hasta que lo recojas o lo descartes en **Anteriores**. Mientras tanto, las demás usan otra.
 
@@ -94,7 +98,7 @@ Si a una ejecución le quedó algo por recoger, su copia se aparta con esa misma
 
 Ejecutar un proyecto es darle permiso a su código, también al instalar sus dependencias. Si la versión viene de fuera, como un Pull Request desde el repositorio de otra persona o un commit que no está en ninguna rama, Maestro se detiene **antes de ejecutar nada**, dice de quién es y qué cambia de lo que se ejecutaría, y espera tu respuesta.
 
-El permiso vale para ese commit. Si suben otro, vuelve a preguntar. Las opciones con **Da acceso a datos míos** se apagan solas con código de fuera, las contraseñas no se le entregan y los pasos que copian o abren algo tuyo se saltan. Tampoco comparte copia de trabajo con tus versiones: lo que instale se queda en la suya.
+El permiso vale para ese commit. Si suben otro, vuelve a preguntar. Las opciones con **Da acceso a datos míos** se apagan solas con código de fuera, las contraseñas no se le entregan, tampoco las que guardes en una opción de texto, y los pasos que copian o abren algo tuyo se saltan. Tampoco comparte copia de trabajo con tus versiones: lo que instale se queda en la suya.
 
 > [!WARNING]
 > Es una copia aparte, no una jaula: el código que autorizas se ejecuta con tu usuario y puede leer lo mismo que tú. Autoriza solo lo que hayas revisado.
@@ -133,11 +137,11 @@ Maestro la lee y te la enseña **sin guardarla ni ejecutarla**:
 ![Revisar una rutina que llegó y elegir las carpetas propias](https://raw.githubusercontent.com/ErvingMiranda/Maestro-Toolbox/main/docs/assets/importar.png)
 
 - **Adáptala a tu equipo.** Lo que venía de otro sitio, como la carpeta del proyecto, aparece con un botón para elegir el tuyo. Si dejas algo vacío, la rutina se guarda y su botón dirá **Adaptar** hasta que lo completes.
-- **Si ya la tienes**, te quedas con las dos o reemplazas la tuya. La anterior va a la Papelera, y la nueva empieza sin sus permisos ni sus contraseñas. Si el cambio falla, la tuya se queda como estaba.
+- **Si ya la tienes**, te quedas con las dos o reemplazas la tuya. Si hay varias con ese nombre, las ves con su carpeta y eliges cuál. La anterior va a la Papelera, y la nueva empieza sin sus permisos ni sus contraseñas. Si el cambio falla, la tuya se queda como estaba.
 - **Qué hará.** Los pasos uno a uno, con sus órdenes y scripts completos.
 - **Qué falta instalar**, si usa un programa que no está en tu equipo.
 
-Los permisos que alguien dio en otro equipo no cuentan aquí. Si la rutina trae código de otra persona, Maestro te preguntará como siempre.
+Si el archivo traía una contraseña escrita, se quita y te lo dice. Los permisos que alguien dio en otro equipo no cuentan aquí. Si la rutina trae código de otra persona, Maestro te preguntará como siempre.
 
 > [!IMPORTANT]
 > Una rutina ajena puede ejecutar cualquier programa con tu usuario, igual que un script. Lee sus pasos antes de ejecutarla.
@@ -162,6 +166,8 @@ En **Importar** tienes un ejemplo para guardar y cambiar, la explicación del fo
 - **Un script con `&&`, `|` o `*` no funciona.** Los pasos no pasan por una terminal. Escríbelo como script, y elige con qué se interpreta.
 - **«No está listo»** aunque el programa funciona. Revisa la dirección de **Está listo cuando responde**. Si solo tarda, [dale más tiempo](#si-algo-arranca-despacio).
 - **El botón dice «Adaptar».** Le falta una carpeta o un programa de tu equipo. Púlsalo y elígelos.
+- **Una tarjeta dice que no se puede leer.** Si solo hay algo mal escrito, **Editar** la abre para corregirlo. Lo que recordaba de ella sigue ahí.
+- **«No la eliminé, porque sus contraseñas se quedarían guardadas».** El almacén de tu sistema está cerrado. Ábrelo y repite.
 - **«No conozco el campo…»** al importar. Está mal escrito o es de una versión más nueva de Maestro. Mira [[el formato|Formato-de-rutinas]].
 - **Queda algo de Git a medias tras un corte.** No hace falta que hagas nada: Maestro lo repara en sus copias la próxima vez.
 - **Hay un archivo o carpeta que acaba en `.maestro-parcial-1`.** Es una copia que se cortó a mitad, por ejemplo al apagarse el equipo. Puedes borrarlo.

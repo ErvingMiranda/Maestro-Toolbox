@@ -20,7 +20,7 @@ Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicac
 - **Dirección de tu Moodle y usuario**: en `academia.json`, en la misma carpeta de datos, si recordaste la sesión.
 - **Contraseña de Moodle**: en ningún sitio.
 - **Cuota de Claude Code**: porcentajes y horas, si [[conectaste Claude Code|Limites]]. Maestro cambia entonces una clave de su `settings.json`, con tu permiso, y deja una copia al lado.
-- **Rutinas**: sus pasos, lo que elegiste y lo que escribieron las últimas 20 ejecuciones de cada una, en `rutinas`, dentro de la carpeta de datos. Las contraseñas de una rutina van al almacén de credenciales y se tapan en los registros.
+- **Rutinas**: sus pasos, lo que elegiste y lo que escribieron las últimas 20 ejecuciones de cada una, en `rutinas`, dentro de la carpeta de datos. Las contraseñas de una rutina van al almacén de credenciales, se tapan en los registros y se borran con ella.
 - **Copias de trabajo de tus proyectos**: en la caché de tu usuario. Las ves y las borras en Rutinas.
 - **PDF compilados de LaTeX**: en la carpeta temporal del sistema. Al compilar, Maestro borra los que tengan más de una semana.
 
@@ -44,7 +44,7 @@ Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicac
 
 - Una rutina prepara la versión elegida en una copia aparte. Tu carpeta, tus ramas, lo que no confirmaste y tu stash no cambian.
 - El código de fuera no se ejecuta, ni siquiera al instalar dependencias, hasta que lo autorizas. El permiso vale para ese commit.
-- Lo que marcaste como personal y las contraseñas no llegan al código de fuera.
+- Lo que marcaste como personal y las contraseñas no llegan al código de fuera, tampoco si están en una opción de texto. Una que escribiste dentro de un paso, sí: ponla en una opción de contraseña.
 - Los pasos nunca pasan por una terminal, así que un nombre raro es un argumento y no una orden.
 - Detener una rutina cierra solo lo que ella abrió. Mira [[Rutinas|Rutinas#código-de-otras-personas]].
 
