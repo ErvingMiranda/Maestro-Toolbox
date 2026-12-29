@@ -48,6 +48,13 @@ function apart(id, control, what) {
   unsaved.get(id).set(control, { ...what, at: ++touches });
 }
 
+// Al cambiar el nombre de una opción, la contraseña que quedó sin guardar sigue siendo suya. Si ya no es una, sobra.
+function follow(id, names, { controls }) {
+  const left = [...(unsaved.get(id) ?? [])].map(([control, what]) => [names[control] ?? control, what]),
+    secret = ([control]) => controls.some(c => c.id === control && c.kind === 'secret');
+  if (left.length) unsaved.set(id, new Map(left.filter(secret)));
+}
+
 // Guarda una contraseña, o la quita con `null`. Si no se puede, queda apuntada: nada se ejecuta con la de antes sin que lo sepas.
 // `wanted` dice si sigue haciendo falta: pudiste arrepentirte mientras tanto.
 async function storeSecret(id, control, value, wanted = () => true) {
@@ -667,6 +674,17 @@ async function removeRoutine(id, name) {
       had = new Map();
     }
     if (reviewing?.id === id) reviewing = null;
+    // Ni reemplazarla: lo que estabas revisando se guarda como otra más.
+    if (arriving?.replace === id) {
+      arriving.replace = null;
+      if (draft) tellForm('Todavía no está guardada.');
+    }
+    if (reviewing?.arrival.twins.some(t => t.id === id)) {
+      const { arrival } = reviewing;
+      arrival.twins = arrival.twins.filter(t => t.id !== id);
+      if (reviewing.replace === id) reviewing.replace = null;
+      $('rv-body').replaceChildren(...reviewParts(reviewing));
+    }
   } catch (e) {
     return problem(e);
   }

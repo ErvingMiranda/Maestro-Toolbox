@@ -93,8 +93,10 @@ let draft = null, // la rutina que se está escribiendo
   written = '',
   arriving = null, // si se está revisando una que llegó, lo elegido allí: { replace, memory }
   lastField = null; // dónde escribir un marcador al pulsarlo
-// Las opciones que ya estaban guardadas: cómo se llamaba cada una → la opción que se está cambiando.
+// Las opciones que ya estaban guardadas, o que llegaron con lo que se recordaba de ellas: cómo se llamaba cada una → la
+// opción que se está cambiando.
 let had = new Map();
+const adrift = new WeakSet(); // las que desaparecieron al cambiar el texto
 // Las recién añadidas, que se llaman como su texto. Las demás conservan su nombre aunque cambies el texto: con él se
 // guardan su contraseña y lo último que elegiste, y lo leen tus scripts.
 const unnamed = new WeakSet();
@@ -204,12 +206,12 @@ function mover(list, i) {
 
 // Los que ya rellena Maestro, y los que en un programa serían suyos (`MAESTRO_HOME`): una opción no puede llamarse igual.
 const TAKEN = ['carpeta', 'datos', 'ejecucion', 'rama', 'commit', 'hoy', 'ahora', 'home', 'ui_log'];
-const used = (id, o) =>
-  TAKEN.includes(id) ||
-  Object.keys(draft.ports).some(p => id === `puerto_${p}`) ||
-  draft.controls.some(c => c !== o && c.id === id);
+const reserved = id => TAKEN.includes(id) || Object.keys(draft.ports).some(p => id === `puerto_${p}`);
+const used = (id, o) => reserved(id) || draft.controls.some(c => c !== o && c.id === id);
 // En un texto pegado puede haber dos opciones con el mismo nombre: ahí no se sabe a cuál se refiere cada paso.
-const own = o => o.id && !used(o.id, o);
+const own = o => o.id && !draft.controls.some(c => c !== o && c.id === o.id);
+// `Destino`, `mi equipo` u `opción` no servirían de marcador. Lo que ya sirve se queda como lo escribiste.
+const asName = text => (/^[a-z0-9_]*[a-z][a-z0-9_]*$/.test(text) ? text : codeName(text));
 function freeName(name, o) {
   let id = name || 'opcion';
   for (let n = 2; used(id, o); n++) id = `${name || 'opcion'}_${n}`;
@@ -228,9 +230,10 @@ function optionEditor(o, i) {
   const id = textInput(o.id, () => {}),
     name = textInput(o.label, v => (o.label = v), { hint: 'Lo que verás al ejecutar' });
   id.onchange = () => {
-    if (!id.value.trim()) return repaint();
+    const name = asName(id.value.trim());
+    if (!name) return repaint();
     unnamed.delete(o);
-    call(freeName(id.value.trim(), o));
+    call(freeName(name, o));
   };
   name.onchange = () => (!o.id || unnamed.has(o) ? call(freeName(codeName(o.label), o)) : repaint());
   name.setAttribute('aria-label', 'Texto de la opción');
@@ -289,9 +292,11 @@ function optionEditor(o, i) {
 // que se llame igual es texto tuyo: el nombre de un paso, un archivo, o `{{antes}}`, que son llaves de verdad.
 function rename(before, now) {
   if (before === now) return;
-  const mark = x => x.replace(/\{\{|\}\}|\{([a-z0-9_]+)\}/g, (all, id) => (id === before ? `{${now}}` : all)),
+  // `before` puede ser cualquier cosa si vino en un texto: se busca tal como está escrito.
+  const mark = x => x.replace(/\{\{|\}\}|\{([^{}]+)\}/g, (all, id) => (id === before ? `{${now}}` : all)),
     variable = new RegExp(`\\bMAESTRO_${before.toUpperCase().replace(/\W/g, '\\$&')}\\b`, 'g'),
-    code = x => x.replace(variable, `MAESTRO_${now.toUpperCase()}`);
+    // Con el nombre de un puerto o de algo de Maestro, esa variable nunca fue la de la opción.
+    code = x => (reserved(before) ? x : x.replace(variable, `MAESTRO_${now.toUpperCase()}`));
   for (const s of [...draft.steps, ...draft.finally]) {
     for (const field of ['dir', 'ready', 'from', 'to', 'target']) s[field] = mark(s[field]);
     s.cmd = s.cmd.map(x => code(mark(x)));
@@ -666,10 +671,11 @@ async function editRoutine(r, note = '', from = null) {
   draft = whole(r);
   arriving = from;
   original = from ? '' : JSON.stringify(draft);
-  had = new Map(r.id ? draft.controls.map(c => [c.id, c]) : []);
+  had = new Map(r.id || from ? draft.controls.map(c => [c.id, c]) : []);
   view('ru-editor');
   $('ru-etitle').textContent = r.id ? `Editar ${r.name}` : 'Nueva rutina';
   $('ru-say').textContent = note;
+  $('ru-save').disabled = false;
   asText(false);
   paintDraft();
   $('ru-form').scrollTop = 0;
@@ -691,8 +697,14 @@ async function takeText() {
   if ($('ru-text').value === written) return [];
   const [r, notes] = await invoke('routine_parse', { text: $('ru-text').value }),
     now = whole({ ...r, id: draft.id });
-  // Aquí una opción es la misma si se sigue llamando igual.
-  for (const [id, c] of had) had.set(id, now.controls.find(x => x.id === c.id) ?? c);
+  // Aquí una opción es la misma si se sigue llamando igual. Una que quitaste en el formulario no vuelve porque otra use
+  // su nombre, pero una que desapareció del texto sí: lo estás deshaciendo.
+  for (const [id, c] of had) {
+    const here = draft.controls.includes(c),
+      same = now.controls.find(x => x.id === c.id);
+    if (same && (here || (adrift.has(c) && !draft.controls.some(x => x.id === c.id)))) had.set(id, same);
+    else if (here) adrift.add(c);
+  }
   draft = now;
   written = $('ru-text').value;
   return notes;
@@ -730,6 +742,9 @@ $('ru-swap').onclick = async () => {
 const tellForm = e => ($('ru-say').textContent = String(e));
 $('ru-save').onclick = async () => {
   $('ru-save').disabled = true; // dos pulsaciones guardarían dos rutinas
+  let mine = draft;
+  // Puede esperar su turno, y mientras tanto pudiste salir sin guardar y ponerte con otra.
+  const still = () => draft === mine;
   try {
     const notes = $('ru-text').hidden ? [] : await takeText(),
       gone = (await losing()).map(c => `«${c.label}»`);
@@ -747,20 +762,33 @@ $('ru-save').onclick = async () => {
         'Guardar y borrarla',
       ));
     if (sure) {
+      mine = draft;
       const routine = { ...draft, folder: draft.folder || null },
-        id = arriving
-          ? await receive({ routine, memory: arriving.memory, answers: {} }, arriving.replace)
-          : await invoke('routine_save', { routine, renamed: renamed() });
+        names = renamed(),
+        said = $('ru-say').textContent,
+        save = () => still() && invoke('routine_save', { routine, renamed: names });
+      tellForm('Guardando…');
+      // En fila: una contraseña que se esté guardando va todavía con el nombre de antes.
+      const id = await (arriving
+        ? receive({ routine, memory: arriving.memory, answers: {}, renamed: names }, arriving.replace, still)
+        : draft.id
+          ? inLine(draft.id, save)
+          : save());
+      if (!id) return;
+      follow(id, names, routine);
       versions.delete(id);
       await readShelf();
+      if (!still()) return;
+      tellForm(said);
       draft = null;
       openRoutine(id);
       if (notes.length) card('Guardada', notes.join(' '));
     }
   } catch (e) {
-    tellForm(e);
+    if (still()) tellForm(e);
+  } finally {
+    if (still() || !draft) $('ru-save').disabled = false;
   }
-  $('ru-save').disabled = false;
 };
 $('ru-cancel').onclick = async () => {
   const { id } = draft;

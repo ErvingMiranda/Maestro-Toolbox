@@ -150,17 +150,21 @@ pub struct Reviewed {
     routine: Routine,
     memory: Option<core::Memory>,
     answers: BTreeMap<String, String>,
+    /// Las opciones que cambiaron de identificador en el editor.
+    #[serde(default)]
+    renamed: BTreeMap<String, String>,
 }
 
 #[tauri::command(async)]
 pub fn routine_receive(reviewed: Reviewed, replace: Option<String>) -> Result<String, String> {
-    core::receive(reviewed.routine, reviewed.memory, &reviewed.answers, replace.as_deref())
+    let Reviewed { routine, memory, answers, renamed } = reviewed;
+    core::receive_renamed(routine, memory, &answers, replace.as_deref(), &renamed)
 }
 
 /// Con las respuestas puestas, para seguir en el editor.
 #[tauri::command(async)]
-pub fn routine_settle(reviewed: Reviewed) -> Result<Routine, String> {
-    core::settle(reviewed.routine, None, &reviewed.answers).map(|(r, _)| r)
+pub fn routine_settle(reviewed: Reviewed) -> Result<(Routine, Option<core::Memory>), String> {
+    core::settle(reviewed.routine, reviewed.memory, &reviewed.answers)
 }
 
 #[tauri::command(async)]

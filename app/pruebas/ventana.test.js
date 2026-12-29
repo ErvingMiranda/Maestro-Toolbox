@@ -650,7 +650,7 @@ test('abrir en el editor lo que llegó conserva lo elegido al revisarlo', async 
     const p = page({
       routines: () => shelf({ last: { source: null, values: {} } }),
       routine_runs: () => [],
-      routine_settle: ({ reviewed }) => reviewed.routine,
+      routine_settle: ({ reviewed }) => [reviewed.routine, reviewed.memory],
       routine_receive: () => 'web',
     });
     await p.run('readShelf()');
@@ -945,4 +945,293 @@ test('el campo de una contraseña dice la verdad aunque se repinte mientras se g
     assert.match(seen.placeholder, fails ? /No se guardó/ : /Guardado en tu sistema/);
     assert.deepEqual([undo.hidden, drop.hidden], [!fails, fails]);
   }
+});
+
+const name = box => field(box, 'Nombre dentro').children[1];
+const remove = box =>
+  all(box)
+    .find(x => x.tag === 'button' && x.textContent === '×')
+    .onclick();
+
+test('un nombre que no sirve de marcador no deja marcadores sueltos', async () => {
+  const wrong = [
+    ['Equipo', 'equipo'],
+    ['mi equipo', 'mi_equipo'],
+    ['Opción', 'opcion'],
+    ['2024', 'opcion_2024'],
+    ['2fa', '2fa'],
+  ];
+  for (const [typed, id] of wrong) {
+    const p = await edit({
+      controls: [{ ...control('cliente'), kind: 'text', label: 'Cliente' }],
+      steps: [run({ cmd: ['programa', '{cliente}'], when: [{ control: 'cliente', is: 'a' }] })],
+    });
+    p.type(name(p.option(0)), typed);
+    const now = () => p.json('[draft.controls[0].id, draft.steps[0].cmd[1], draft.steps[0].when[0].control]');
+    assert.deepEqual(now(), [id, `{${id}}`, id]);
+    p.type(name(p.option(0)), 'otro_nombre');
+    assert.deepEqual(now(), ['otro_nombre', '{otro_nombre}', 'otro_nombre']);
+  }
+  // Uno que ya venía mal escrito en un texto también se corrige entero.
+  const p = await edit({
+    controls: [{ ...control('Destino'), kind: 'folder', label: 'Destino' }],
+    steps: [{ kind: 'copy', label: 'Copiar', from: 'a', to: '{Destino}/a' }],
+  });
+  p.type(name(p.option(0)), 'destino');
+  assert.equal(p.json('draft.steps[0].to'), '{destino}/a');
+});
+
+test('una opción que choca con algo de Maestro se puede renombrar', async () => {
+  const cases = [
+    ['home', {}],
+    ['puerto_web', { web: 5173 }],
+  ];
+  for (const [id, ports] of cases) {
+    const p = await edit({
+      ports,
+      controls: [{ ...control(id), label: 'La mía' }],
+      steps: [
+        run({
+          cmd: ['programa', `{${id}}`],
+          script: `echo $env:MAESTRO_${id.toUpperCase()}`,
+          when: [{ control: id, is: 'true' }],
+        }),
+      ],
+    });
+    p.type(name(p.option(0)), 'casa');
+    const [step] = p.json('draft.steps');
+    assert.deepEqual([step.cmd[1], step.when[0].control], ['{casa}', 'casa']);
+    // Esa variable ya era la de Maestro, no la de la opción.
+    assert.equal(step.script, `echo $env:MAESTRO_${id.toUpperCase()}`);
+  }
+});
+
+test('pasar por el texto no le da a una opción nueva lo de una que quitaste', async () => {
+  const secret = { ...control('token'), kind: 'secret', label: 'Token' };
+  const p = await edit(
+    { controls: [secret], steps: [run({ env: { T: '{token}' } })] },
+    {
+      routine_secrets: () => ['token'],
+      routine_text: ({ routine }) => JSON.stringify(routine),
+      routine_parse: ({ text }) => [JSON.parse(text), []],
+    },
+  );
+  p.run('ask = async () => true');
+  remove(p.option(0));
+  p.run("o = newOption(); unnamed.add(o); o.kind = 'secret'; draft.controls.push(o)");
+  p.type(p.option(0).children[0].children[0], 'Token');
+  await p.ids.get('ru-swap').onclick();
+  await settle();
+  const text = p.ids.get('ru-text');
+  assert.equal(text.hidden, false);
+  text.value = text.value.replace('"about":""', '"about":"otra cosa"');
+  await p.ids.get('ru-swap').onclick();
+  await settle();
+  assert.deepEqual((await p.save()).renamed, { token: '' });
+});
+
+test('una contraseña sin guardar sigue siendo de su opción al renombrarla', async () => {
+  const secret = () => ({ ...control('clave'), kind: 'secret', label: 'Clave' });
+  const p = await edit({ controls: [secret()], steps: [run({ env: { T: '{clave}' } })] });
+  p.run("apart('web', 'clave', { value: 'nueva' })");
+  p.type(name(p.option(0)), 'clave_local');
+  await p.save();
+  assert.deepEqual(p.json("[...unsaved.get('web').keys()]"), ['clave_local']);
+  // Si la quitas, ya no hay nada que guardar.
+  const q = await edit({ controls: [secret()] });
+  q.run("apart('web', 'clave', { value: 'nueva' }); ask = async () => true");
+  remove(q.option(0));
+  await q.save();
+  assert.equal(q.run("unsaved.get('web')?.size ?? 0"), 0);
+});
+
+// Una que llegó y se abre en el editor sin guardarla antes.
+async function received(extra, core = {}) {
+  const p = page({
+    routines: () => shelf({ last: { source: null, values: {} } }),
+    routine_runs: () => [],
+    routine_settle: ({ reviewed }) => [reviewed.routine, reviewed.memory],
+    routine_receive: () => 'web',
+    ...core,
+  });
+  await p.run('readShelf()');
+  p.run('paintDraft = () => {}; asked = []; ask = async title => (asked.push(title), true)');
+  p.run('review')(arrival(extra));
+  await settle();
+  p.save = async () => {
+    p.ids.get('ru-text').hidden = true;
+    p.ids.get('ru-save').onclick();
+    await settle();
+    return p.of('routine_receive').at(-1)?.args;
+  };
+  return p;
+}
+
+test('lo que se cambia en el editor de una que llegó va con lo que recordaba', async () => {
+  const values = { borrar: 'false' };
+  const memory = { favorite: false, stars: [], trusted: [], presets: [], last: { source: null, values } };
+  const routine = { ...arrival().routine, controls: [{ ...control('borrar'), label: 'Borrar' }] };
+  const p = await received(
+    { routine, memory },
+    // Lo contestado en la revisión ya viene puesto en lo que se recuerda.
+    { routine_settle: ({ reviewed }) => [reviewed.routine, { ...reviewed.memory, favorite: true }] },
+  );
+  p.ids.get('rv-edit').onclick();
+  // Otra pulsación preguntaría si quieres dejar lo que se está abriendo.
+  assert.equal(p.ids.get('rv-edit').disabled, true);
+  await settle();
+  p.type = (i, v) => ((i.value = v), i.onchange());
+  p.type(name(p.run('optionEditor(draft.controls[0], 0)')), 'vaciar');
+  const { reviewed } = await p.save();
+  assert.deepEqual([reviewed.renamed, reviewed.memory.favorite], [{ borrar: 'vaciar' }, true]);
+});
+
+test('eliminar la que se iba a reemplazar no deja lo que llegó sin salida', async () => {
+  const twins = [{ id: 'web', name: 'Web', about: 'La mía.', place: 'C:/uno', same: false }];
+  const p = await received({ twins, free: 'Web (2)' }, { routine_delete: () => null });
+  p.run("reviewing.replace = 'web'");
+  p.ids.get('rv-edit').onclick();
+  await settle();
+  p.run("removeRoutine('web', 'Web')");
+  await settle();
+  assert.equal((await p.save()).replace, null);
+  // Todavía en la revisión, deja de ofrecerse.
+  const q = await received({ twins, free: 'Web (2)' }, { routine_delete: () => null });
+  q.run("reviewing.replace = 'web'; removeRoutine('web', 'Web')");
+  await settle();
+  assert.deepEqual(q.run('[reviewing.replace, reviewing.arrival.twins.length].join()'), ',0');
+  assert.doesNotMatch(texts(q.ids.get('rv-body')), /La mía/);
+});
+
+test('importar otra no tira sin preguntar la que estabas revisando', async () => {
+  const named = n => ({ routine: { ...arrival().routine, name: n } });
+  const p = await received(named('Primera'));
+  p.run("reviewing.answers.x = 'C:/elegida'; ask = async title => (asked.push(title), false)");
+  p.run('review')(arrival(named('Segunda')));
+  await settle();
+  assert.equal(p.run('asked.length'), 1);
+  assert.equal(p.run("reviewing.arrival.routine.name + ' ' + reviewing.answers.x"), 'Primera C:/elegida');
+  p.run('ask = async () => true');
+  p.run('review')(arrival(named('Segunda')));
+  await settle();
+  assert.equal(p.run('reviewing.arrival.routine.name'), 'Segunda');
+});
+
+test('deshacer en el texto un cambio de nombre deja la opción como estaba', async () => {
+  let fails = true;
+  const controls = [
+    { ...control('borrar'), default: 'true' },
+    { ...control('token'), kind: 'secret' },
+  ];
+  const p = await edit(
+    { controls },
+    {
+      routine_secrets: () => ['token'],
+      routine_text: ({ routine }) => JSON.stringify(routine),
+      routine_parse: ({ text }) => [JSON.parse(text), []],
+      routine_save: () => (fails ? Promise.reject('no conozco {borrar}') : 'web'),
+    },
+  );
+  p.run('asked = []; ask = async title => (asked.push(title), true)');
+  await p.ids.get('ru-swap').onclick();
+  await settle();
+  const text = p.ids.get('ru-text'),
+    first = text.value;
+  text.value = first.replaceAll('"id":"borrar"', '"id":"vaciar"').replaceAll('"id":"token"', '"id":"clave"');
+  await p.save();
+  assert.match(texts(p.ids.get('ru-say')), /no conozco/);
+  // Vuelve a dejarlo exactamente como estaba.
+  fails = false;
+  text.value = first;
+  p.run('asked = []');
+  assert.deepEqual([(await p.save()).renamed, p.json('asked')], [{}, []]);
+});
+
+test('salir sin guardar mientras el guardado espera su turno no guarda', async () => {
+  let open;
+  const waits = { routine_secret: () => new Promise(ok => (open = ok)) };
+  const p = await edit({}, waits);
+  // El almacén de contraseñas tarda: el sistema está pidiendo que lo abras.
+  p.run("inLine('web', () => storeSecret('web', 'clave', 'nueva'))");
+  await settle();
+  p.run("draft.about = 'no lo quiero'; ask = async () => true");
+  await p.save();
+  assert.deepEqual([p.of('routine_save').length, texts(p.ids.get('ru-say'))], [0, 'Guardando…']);
+  await p.ids.get('ru-cancel').onclick();
+  await p.run("editRoutine({ ...blank(), name: 'Otra' })");
+  p.run("draft.about = 'media hora'");
+  assert.equal(p.ids.get('ru-save').disabled, false);
+  open(null);
+  await settle();
+  assert.deepEqual([p.of('routine_save').length, p.run('draft?.about')], [0, 'media hora']);
+  // Si no sales, espera su turno y se guarda.
+  const q = await edit({}, waits);
+  q.run("inLine('web', () => storeSecret('web', 'clave', 'nueva')); draft.about = 'sí'");
+  await q.save();
+  open(null);
+  await settle();
+  assert.deepEqual(
+    [q.of('routine_save').length, q.run('draft'), q.ids.get('ru-save').disabled],
+    [1, null, false],
+  );
+});
+
+test('cancelar la revisión mientras espera su turno no reemplaza nada', async () => {
+  let open;
+  const twins = [{ id: 'web', name: 'Web', about: 'La mía.', place: 'C:/uno', same: false }];
+  const p = await received(
+    { twins, free: 'Web (2)' },
+    { routine_secret: () => new Promise(ok => (open = ok)) },
+  );
+  p.run("reviewing.replace = 'web'; inLine('web', () => storeSecret('web', 'clave', 'nueva'))");
+  await settle();
+  p.ids.get('rv-save').onclick();
+  await settle();
+  p.ids.get('rv-cancel').onclick();
+  open(null);
+  await settle();
+  assert.equal(p.of('routine_receive').length, 0);
+});
+
+test('la revisión repintada dice lo que se hará de verdad', async () => {
+  const twins = [{ id: 'web', name: 'Web', about: 'La mía.', place: 'C:/uno', same: false }];
+  const memory = { favorite: true, stars: [], trusted: [], presets: [], last: { source: null, values: {} } };
+  const p = await received({ twins, memory, free: 'Web (2)' }, { routine_delete: () => null });
+  const box = () => {
+    const label = all(p.ids.get('rv-body')).find(
+      x => x.tag === 'label' && texts(x).includes('Recuperar también'),
+    );
+    return all(label).find(x => x.tag === 'input');
+  };
+  box().checked = false;
+  box().onchange();
+  p.run("removeRoutine('web', 'Web')");
+  await settle();
+  assert.deepEqual([box().checked, p.run('reviewing.memory')], [false, false]);
+  // Y el editor deja de decir que reemplaza a una que ya no existe.
+  const q = await received({ twins, free: 'Web (2)' }, { routine_delete: () => null });
+  q.run("reviewing.replace = 'web'");
+  q.ids.get('rv-edit').onclick();
+  await settle();
+  assert.match(texts(q.ids.get('ru-say')), /reemplaza a «Web»/);
+  q.run("removeRoutine('web', 'Web')");
+  await settle();
+  assert.doesNotMatch(texts(q.ids.get('ru-say')), /reemplaza/);
+});
+
+test('seguir con lo que tenías en el editor no tira la que estabas revisando', async () => {
+  const named = n => ({ routine: { ...arrival().routine, name: n } });
+  const p = await received(named('Primera'));
+  await p.run("editRoutine(structuredClone(saved('web').routine))");
+  p.run("draft.about = 'cambios'; ask = async () => false");
+  p.ids.get('rv-edit').onclick();
+  await settle();
+  assert.equal(p.run("draft.about + ' ' + reviewing?.arrival.routine.name"), 'cambios Primera');
+  // Dejar la del editor y quedarse con la que se revisaba no pregunta otra vez por la primera.
+  p.run('asked = []; ask = async title => (asked.push(title), asked.length === 1)');
+  p.run('review')(arrival(named('Segunda')));
+  await settle();
+  p.ids.get('rv-edit').onclick();
+  await settle();
+  assert.equal(p.run("asked.length + ' ' + draft.name"), '2 Primera');
 });

@@ -250,8 +250,15 @@ let reviewing = null; // { arrival, answers, replace, memory, id }
 async function review(arrival, id = null) {
   if (!(await giveUp())) return view('ru-editor');
   draft = null;
+  // Otra que llegó y dejaste a medias solo está aquí.
+  if (reviewing && !reviewing.id) {
+    const about = `«${reviewing.arrival.routine.name}» todavía no está guardada. Si sigues con otra, tendrás que importarla de nuevo.`,
+      sure = await ask('¿Dejar la que estabas revisando?', [el('p', '', about)], 'Dejarla');
+    if (!sure) return view('ru-review');
+  }
   reviewing = { arrival, id, answers: {}, replace: null, memory: !!arrival.memory };
   view('ru-review');
+  $('rv-save').disabled = false;
   $('rv-title').textContent = id ? `Adaptar ${arrival.routine.name}` : 'Revisar antes de guardar';
   $('rv-say').textContent = arrival.problem ? `Así no se puede guardar: ${arrival.problem}` : '';
   $('rv-edit').hidden = !!id;
@@ -295,7 +302,7 @@ function reviewParts(rv) {
     out.push(
       check(
         'Recuperar también lo que recordaba',
-        true,
+        rv.memory,
         v => (rv.memory = v),
         `Favorita, últimas opciones y ${many(a.memory.presets.length, 'configuración guardada', 'configuraciones guardadas')}`,
       ),
@@ -377,7 +384,7 @@ function needField(n, answers) {
   let field;
   if (n.kind === 'folder' || n.kind === 'file') {
     field = el('div', 'path');
-    const i = textInput('', set, { hint });
+    const i = textInput(answers[n.key] ?? '', set, { hint });
     field.append(
       i,
       button('Elegir', async () => {
@@ -385,7 +392,7 @@ function needField(n, answers) {
         if (p) set((i.value = p));
       }),
     );
-  } else field = textInput('', set, { hint });
+  } else field = textInput(answers[n.key] ?? '', set, { hint });
   const l = labeled(`${GAP[n.kind]}: ${n.name}`, field, n.places.join('. '));
   l.classList.add('need');
   return l;
@@ -438,44 +445,55 @@ const reviewed = rv => ({
   memory: rv.memory ? rv.arrival.memory : null,
   answers: rv.answers,
 });
-async function receive(reviewed, replace) {
+// `still` dice si sigue haciendo falta cuando le llega el turno.
+async function receive(reviewed, replace, still) {
   // En fila: una contraseña que se esté guardando es de la anterior y no puede llegar a la nueva.
-  const go = () => invoke('routine_receive', { reviewed, replace }),
+  const go = () => still() && invoke('routine_receive', { reviewed, replace }),
     id = await (replace ? inLine(replace, go) : go());
-  unsaved.delete(replace); // era para lo que hacía la anterior
+  if (id) unsaved.delete(replace); // era para lo que hacía la anterior
   return id;
 }
 $('rv-save').onclick = async () => {
-  const rv = reviewing;
+  const rv = reviewing,
+    still = () => reviewing === rv;
   $('rv-save').disabled = true;
   try {
     let { id } = rv;
     if (id) await invoke('routine_adapted', { id, answers: rv.answers });
-    else id = await receive(reviewed(rv), rv.replace);
+    else id = await receive(reviewed(rv), rv.replace, still);
+    if (!id) return;
     versions.delete(id);
     await readShelf();
+    if (!still()) return;
     reviewing = null;
     openRoutine(id);
   } catch (e) {
-    $('rv-say').textContent = String(e);
+    if (still()) $('rv-say').textContent = String(e);
+  } finally {
+    if (still() || !reviewing) $('rv-save').disabled = false;
   }
-  $('rv-save').disabled = false;
 };
 $('rv-edit').onclick = async () => {
   const rv = reviewing;
+  $('rv-edit').disabled = true;
   try {
-    const r = await invoke('routine_settle', { reviewed: reviewed(rv) }),
+    const [r, memory] = await invoke('routine_settle', { reviewed: reviewed(rv) }),
       { replace, arrival } = rv;
-    reviewing = null;
+    if (reviewing !== rv) return;
+    // Antes de soltarla: si prefieres seguir con la que tenías a medias, esta tiene que seguir aquí.
+    if (!(await giveUp())) return view('ru-editor');
+    draft = reviewing = null;
     // Lo elegido aquí sigue valiendo al guardarla desde el editor.
     const mine = arrival.twins.find(t => t.id === replace),
       note = mine
         ? `Todavía no está guardada. Al guardarla reemplaza a «${mine.name}».`
         : 'Todavía no está guardada.',
       name = mine || !arrival.twins.length ? r.name : arrival.free;
-    editRoutine({ ...r, id: '', name }, note, { replace, memory: reviewed(rv).memory });
+    editRoutine({ ...r, id: '', name }, note, { replace, memory });
   } catch (e) {
     $('rv-say').textContent = String(e);
+  } finally {
+    $('rv-edit').disabled = false;
   }
 };
 $('rv-cancel').onclick = () => {
