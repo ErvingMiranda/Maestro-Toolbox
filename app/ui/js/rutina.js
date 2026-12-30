@@ -74,8 +74,9 @@ function versionBox(s) {
     }
     box.append(chips);
   }
-  // También si se eligió la publicada y aquí está igual: lo único distinto es lo que no has confirmado.
-  const equal = branch?.worktree && branch.local?.sha === branch.remote?.sha,
+  // También si se eligió la publicada y aquí está igual: lo único distinto es lo que no has confirmado. Y si no hay
+  // ninguna publicada, la de siempre es la de tu equipo.
+  const equal = branch?.worktree && (branch.remote ? branch.local?.sha === branch.remote.sha : !source),
     mine = source?.from === 'local' || (equal && (!source || source.from === 'remote'));
   if (mine && (source?.name ?? info?.main)) {
     const name = source?.name ?? info.main,

@@ -1446,3 +1446,38 @@ test('lo que se lee dentro de los campos no se atenúa', () => {
   const [rule] = css.match(/::placeholder \{[^}]*\}/);
   assert.match(rule, /opacity: 1;/);
 });
+
+// --- Por dentro ---
+
+test('sin remoto también se pueden incluir los archivos sin confirmar', async () => {
+  const see = async (b, source) => {
+    const p = page({
+      routines: () => shelf({ last: { source, values: {} } }),
+      routine_changes: () => 3,
+      routine_remember: ({ change }) => ({ last: change.setup }),
+    });
+    await p.run('readShelf()');
+    p.run('info => versions.set("web", info)')({ main: 'main', branches: [{ name: 'main', ...b }] });
+    const box = p.run("versionBox(saved('web'))");
+    await settle();
+    return Object.assign(p, { toggle: field(box, 'Incluir 3 archivos sin confirmar') });
+  };
+  const local = { local: tip(1), remote: null, worktree: 'C:/web' };
+  const p = await see(local, null);
+  assert.deepEqual(p.of('routine_changes')[0].args, { id: 'web', branch: 'main' });
+  const input = all(p.toggle).find(x => x.tag === 'input');
+  assert.equal(input.checked, false);
+  input.checked = true;
+  input.onchange();
+  assert.deepEqual(JSON.parse(p.run("JSON.stringify(saved('web').memory.last.source)")), {
+    from: 'local',
+    name: 'main',
+    dirty: true,
+  });
+  // Igual que la publicada, también. Con otra cosa publicada, la de siempre no es lo que tienes aquí.
+  assert.ok((await see({ ...local, remote: tip(1) }, null)).toggle);
+  assert.equal((await see({ ...local, remote: tip(2) }, null)).toggle, undefined);
+  // Ni la publicada que ya no existe, ni una que no está abierta en ninguna carpeta.
+  assert.equal((await see(local, branch('main'))).toggle, undefined);
+  assert.equal((await see({ ...local, worktree: null }, null)).toggle, undefined);
+});
