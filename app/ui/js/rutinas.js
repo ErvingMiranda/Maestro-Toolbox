@@ -711,12 +711,11 @@ VIEWS.rutina = async id => {
   if (run) openRoutine(id, run);
 };
 
-// Cerrar la ventana detiene lo que está en marcha, así que antes se pregunta.
-listen('closing', async () => {
-  const names = [...new Set(runs.map(r => r.name))].join(', ');
-  const yes = await ask(
-    names ? 'Hay rutinas en marcha' : 'Todavía estoy recogiendo',
-    [
+// Cerrar la ventana detiene lo que está en marcha y pierde lo que no has guardado, así que antes se pregunta.
+function askToClose(names, lost) {
+  const about = lost ? [willLose()] : [];
+  if (names || !lost)
+    about.push(
       el(
         'p',
         '',
@@ -727,12 +726,24 @@ listen('closing', async () => {
         'muted',
         'Se cierran sus programas y se recoge lo que dejaron. Tus otros programas siguen igual.',
       ),
-    ],
-    names ? 'Detener y cerrar' : 'Cerrar',
-  );
+    );
+  if (!lost)
+    return names
+      ? ask('Hay rutinas en marcha', about, 'Detener y cerrar')
+      : ask('Todavía estoy recogiendo', about, 'Cerrar');
+  return names
+    ? askToLeave('Hay cambios sin guardar y rutinas en marcha', about, 'Detener y cerrar sin guardar')
+    : askToLeave('¿Cerrar sin guardar?', about, 'Cerrar sin guardar');
+}
+listen('closing', async ({ payload }) => {
+  const names = [...new Set(runs.map(r => r.name))].join(', '),
+    lost = draft && changed();
+  // Si el único motivo era el borrador y ya no lo hay, no queda nada que preguntar.
+  const yes = (payload?.draft && !names && !lost) || (await askToClose(names, lost));
   if (yes) {
     $('win').classList.add('busy');
     again.clear(); // las que ibas a reiniciar ya no vuelven a empezar
+    if (lost) leaving = new Promise(() => {}); // ni se guarda lo que esperaba su turno: dijiste que no
   }
   invoke('routines_quit', { yes });
 });

@@ -482,7 +482,7 @@ function markers() {
     const b = button(mark, () => {
       if (!lastField?.isConnected || lastField.readOnly) return;
       lastField.setRangeText(mark, lastField.selectionStart, lastField.selectionEnd, 'end');
-      lastField.dispatchEvent(new Event('input'));
+      lastField.dispatchEvent(new Event('input', { bubbles: true }));
       lastField.focus();
     });
     b.title = what;
@@ -641,6 +641,7 @@ function paintDraft(jump = 0) {
   );
   body.scrollTop = at;
   refocus(focus, jump);
+  tellDraft();
 }
 
 const whole = r => {
@@ -649,26 +650,29 @@ const whole = r => {
 };
 const changed = () =>
   JSON.stringify(draft) !== original || (!$('ru-text').hidden && $('ru-text').value !== written);
+// Quien puede parar el cierre de la ventana es el núcleo, y tiene que saber si hay cambios sin guardar.
+let told = false;
+function tellDraft() {
+  const dirty = !!draft && changed();
+  if (dirty === told) return;
+  told = dirty;
+  invoke('routine_draft', { dirty }).catch(() => {});
+}
+$('ru-editor').oninput = $('ru-editor').onchange = tellDraft;
 // Mientras se pregunta si dejar algo, un guardado que esperaba su turno no sigue adelante: depende de la respuesta.
 let leaving = null;
 const askToLeave = (...about) => (leaving = ask(...about));
 async function decided() {
   for (let last; last !== leaving; ) await (last = leaving);
 }
-const giveUp = () =>
-  !draft ||
-  !changed() ||
-  askToLeave(
-    '¿Salir sin guardar?',
-    [
-      el(
-        'p',
-        '',
-        `Perderás lo que cambiaste en ${draft.name.trim() ? `«${draft.name.trim()}»` : 'la rutina nueva'}.`,
-      ),
-    ],
-    'Salir sin guardar',
+const willLose = () =>
+  el(
+    'p',
+    '',
+    `Perderás lo que cambiaste en ${draft.name.trim() ? `«${draft.name.trim()}»` : 'la rutina nueva'}.`,
   );
+const giveUp = () =>
+  !draft || !changed() || askToLeave('¿Salir sin guardar?', [willLose()], 'Salir sin guardar');
 // Lo que se cambiara mientras se guarda se perdería, y dos pulsaciones guardarían dos rutinas.
 function saving(on) {
   for (const id of ['ru-save', 'ru-swap']) $(id).disabled = on;
@@ -792,6 +796,7 @@ $('ru-save').onclick = async () => {
       if (!(await still())) return;
       tellForm(said);
       draft = null;
+      tellDraft();
       openRoutine(id);
       if (notes.length) card('Guardada', notes.join(' '));
     }
@@ -805,6 +810,7 @@ $('ru-cancel').onclick = async () => {
   const { id } = draft;
   if (!(await giveUp())) return;
   draft = null;
+  tellDraft();
   id ? openRoutine(id) : VIEWS.rutinas();
 };
 

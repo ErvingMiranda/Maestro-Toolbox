@@ -250,6 +250,7 @@ let reviewing = null; // { arrival, answers, replace, memory, id }
 async function review(arrival, id = null) {
   if (!(await giveUp())) return view('ru-editor');
   draft = null;
+  tellDraft();
   // Otra que llegó y dejaste a medias solo está aquí.
   if (reviewing && !reviewing.id) {
     const about = `«${reviewing.arrival.routine.name}» todavía no está guardada. Si sigues con otra, tendrás que importarla de nuevo.`,

@@ -85,6 +85,7 @@ function page(answers) {
     document,
     console,
     structuredClone,
+    Event,
     navigator: { clipboard },
     Option: function () {
       return node('option');
@@ -1445,6 +1446,149 @@ test('lo que se lee dentro de los campos no se atenúa', () => {
   const css = fs.readFileSync(path.join(UI, 'css/rutinas.css'), 'utf8');
   const [rule] = css.match(/::placeholder \{[^}]*\}/);
   assert.match(rule, /opacity: 1;/);
+});
+
+// --- Cerrar la ventana ---
+
+test('el núcleo sabe si hay cambios sin guardar, y solo se le dice cuando cambia', async () => {
+  const told = p => p.of('routine_draft').map(c => c.args.dirty);
+  const core = { routine_draft: () => Promise.reject('no conozco esa orden'), routine_delete: () => null };
+  const start = async () => {
+    const p = await edit({}, core);
+    // Lo que escribes en cualquier campo llega hasta la pantalla que lo contiene.
+    p.write = (about, on = 'oninput') => {
+      p.run('x => (draft.about = x)')(about);
+      p.ids.get('ru-editor')[on]();
+    };
+    p.run('ask = async () => true');
+    return p;
+  };
+  const p = await start();
+  p.write('');
+  assert.deepEqual(told(p), []);
+  p.write('una');
+  p.write('una cosa');
+  assert.deepEqual(told(p), [true]);
+  p.write('', 'onchange');
+  p.write('otra', 'onchange');
+  await p.save();
+  assert.deepEqual(told(p), [true, false, true, false]);
+  assert.doesNotMatch(texts(p.ids.get('answer')), /no conozco/); // que no se pudiera decir no se nota
+
+  // Salir sin guardar, y eliminarla: si la tenías a medio cambiar, eso sigue sin guardar.
+  const q = await start();
+  q.write('una');
+  await q.ids.get('ru-cancel').onclick();
+  assert.deepEqual(told(q), [true, false]);
+  const r = await start();
+  r.write('una');
+  await r.run("removeRoutine('web', 'Web')");
+  assert.deepEqual(told(r), [true]);
+  // Dejarla por una que llega.
+  const s = await start();
+  s.write('una');
+  await s.run('review')(arrival());
+  assert.deepEqual(told(s), [true, false]);
+});
+
+test('también se dice lo que cambia un botón, y lo que se escribe pulsando un marcador', async () => {
+  const p = page({
+    routines: () => shelf({ last: { source: null, values: {} } }),
+    routine_draft: () => null,
+  });
+  await p.run('editRoutine')({ ...shelf({ last: {} }).list[0].routine, repo: null, steps: [run(), run()] });
+  assert.deepEqual(p.of('routine_draft').length, 0);
+  remove(p.ids.get('ru-form'));
+  assert.deepEqual(
+    p.of('routine_draft').map(c => c.args.dirty),
+    [true],
+  );
+  const events = [];
+  const input = p.run("lastField = textInput('', () => {}, { mark: true })");
+  Object.assign(input, { isConnected: true, readOnly: false, dispatchEvent: e => events.push(e) });
+  press(p.run('markers()'), '{hoy}');
+  assert.deepEqual(
+    events.map(e => [e.type, e.bubbles]),
+    [['input', true]],
+  );
+});
+
+test('cerrar pregunta por lo que se perdería o se detendría, y hace lo que contestas', async () => {
+  const running = { ...past({ id: 'e1', state: 'running', name: 'Servidor', problem: null }) };
+  // Qué se pregunta en cada caso: con borrador, en marcha, y lo que manda el núcleo.
+  const cases = [
+    [false, true, null, 'Hay rutinas en marcha', /se detiene: Servidor/, 'Detener y cerrar'],
+    [false, false, null, 'Todavía estoy recogiendo', /cuando termine de recogerlo/, 'Cerrar'],
+    [
+      true,
+      false,
+      { draft: true },
+      '¿Cerrar sin guardar?',
+      /^\S* ?Perderás lo que cambiaste en «Web»/,
+      'Cerrar sin guardar',
+    ],
+    [
+      true,
+      true,
+      { draft: true },
+      'Hay cambios sin guardar y rutinas en marcha',
+      /Perderás lo que cambiaste en «Web».*se detiene: Servidor/,
+      'Detener y cerrar sin guardar',
+    ],
+  ];
+  for (const [dirty, busy, payload, title, about, go] of cases)
+    for (const sure of [true, false]) {
+      const p = await edit({}, { routines_quit: () => null, routine_draft: () => null });
+      if (dirty) p.run("draft.about = 'media hora'");
+      if (busy) p.run('v => (runs = [v])')(running);
+      p.run("again.set('e1', {})");
+      const classes = [];
+      p.ids.get('win').classList = { add: c => classes.push(c) };
+      const asked = [];
+      p.run('f => (ask = f)')(async (...q) => (asked.push(q), sure));
+      p.hear('closing', payload);
+      await settle();
+      assert.deepEqual([asked[0][0], asked[0][2]], [title, go]);
+      assert.match(asked[0][1].map(texts).join(' '), about);
+      assert.equal(/recogerlo/.test(asked[0][1].map(texts).join()), title === 'Todavía estoy recogiendo');
+      assert.deepEqual(
+        p.of('routines_quit').map(c => c.args),
+        [{ yes: sure }],
+      );
+      // Si te quedas, todo sigue como estaba.
+      assert.deepEqual([classes, p.run('again.size')], sure ? [['busy'], 0] : [[], 1]);
+      assert.equal(p.run('draft.about'), dirty ? 'media hora' : '');
+    }
+  // Se guardó justo antes de que llegara el aviso: no hay nada que preguntar.
+  const p = await edit({}, { routines_quit: () => null });
+  p.run("ask = () => assert.fail('no hacía falta')");
+  p.hear('closing', { draft: true });
+  await settle();
+  assert.deepEqual(p.of('routines_quit')[0].args, { yes: true });
+});
+
+test('cerrar sin guardar no guarda lo que esperaba su turno', async () => {
+  for (const sure of [true, false]) {
+    let open, say;
+    const p = await edit(
+      {},
+      {
+        routine_secret: () => new Promise(ok => (open = ok)),
+        routines_quit: () => null,
+        routine_draft: () => null,
+      },
+    );
+    p.run("inLine('web', () => storeSecret('web', 'clave', 'nueva')); draft.about = 'otra cosa'");
+    await p.save();
+    p.run('f => (ask = () => new Promise(f))')(ok => (say = ok));
+    p.hear('closing', { draft: true });
+    await settle();
+    open(null);
+    await settle();
+    say(sure);
+    await settle();
+    assert.deepEqual([p.of('routine_save').length, p.of('routines_quit')[0].args.yes], [sure ? 0 : 1, sure]);
+  }
 });
 
 // --- Por dentro ---
