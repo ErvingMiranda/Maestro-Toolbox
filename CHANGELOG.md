@@ -21,6 +21,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ### Corregido
 
 - Pulsar Enter dos veces seguidas en la bandeja ya no ejecuta lo que había antes de terminar de escribir.
+- Los comandos `mst` y `maestro` arrancan también en un Windows recién instalado. Antes hacía falta una biblioteca de Visual C++ que no todos los equipos tienen.
+- Actualizar en Windows conserva el atajo de teclado que abre Maestro.
 
 ## [1.2.0] - 2026-12-25
 

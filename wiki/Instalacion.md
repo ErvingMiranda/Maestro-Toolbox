@@ -84,6 +84,8 @@ cp target/release/mst target/release/maestro target/release/maestro-app ~/.local
 
 `mst actualizar` te dice qué versión tienes y abre la página de Releases. Descarga el instalador nuevo y ejecútalo encima. Maestro no se actualiza solo ni comprueba versiones por su cuenta.
 
+Cierra Maestro antes. En Windows, el instalador pregunta si quitar primero la versión anterior: elige **No desinstalar** y conservarás también el icono que tengas anclado en la barra de tareas. Con cualquiera de las dos opciones siguen ahí tus notas, ajustes, favoritas, rutinas y el atajo de teclado.
+
 ## Desinstalar
 
 1. Si conectaste Moodle, [[cierra la sesión|Academia#cerrar-la-sesión]] antes. El desinstalador no borra el almacén de credenciales.
