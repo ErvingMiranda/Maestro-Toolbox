@@ -173,8 +173,8 @@ patterns! {
     // Tras `-p` pegado, un puerto (`docker run --name mysql -p3306:3306`); y delante, un programa donde `-p` es otra cosa.
     PORT = r"^(?:[\d.:-]|\$\w+|\$?\{[^{}]*\}|\[[\da-fA-F:]*\])*:\d[\d-]*(?:/(?:tcp|udp))?$";
     PARENTS = r#"\b(?:mkdir|cp)\b[^;|&]*\s["']?-p$"#;
-    // Lo que ahí va pegado son otras opciones, como en `-pv`.
-    TOGETHER = r"^[a-zA-Z]{1,3}$";
+    // Lo que ahí va pegado son otras opciones, como en `-pv` y `-pm755`.
+    TOGETHER = r"^(?:[a-zA-Z]{1,3}|[rRvufa]{4,6}|v?m[0-7]{3,4})$";
     // Opciones que hablan de una contraseña y no la llevan detrás: `--no-password`, `--ask-become-pass`.
     ASKS = r"(?i)^(?:(?:no|ask|skip|prompt|show)[_-]|with-token$)";
     // `docker build --secret id=npm,src=.npmrc` dice dónde está.
@@ -242,7 +242,8 @@ fn typed(value: &str, from: From) -> Vec<Range<usize>> {
     const HOLE: &str = r"\{falta:[a-z]+:[^{}\n]{1,80}\}";
     static KINDS: LazyLock<[Regex; 6]> = LazyLock::new(|| {
         let shell = r"\\?\$\{\{?(?:[^{}]|\$\{[^{}]*\})*\}?\}|\$\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|\$[({]|\$(?:env:)?\w+|%\w+%";
-        let marks = r"\{\{|\}\}|\{[0-9_]*[a-z][a-z0-9_.]*\}";
+        // `${NPM_TOKEN}` no lo cambia Maestro, pero sí `npm`: tampoco dice cuál es.
+        let marks = r"\{\{|\}\}|\{[0-9_]*[a-z][a-z0-9_.]*\}|\$\{[A-Z_][A-Z0-9_]*\}";
         [
             format!("{HOLE}|{marks}"),
             format!("{HOLE}|{marks}|{shell}"),
@@ -267,7 +268,7 @@ fn typed(value: &str, from: From) -> Vec<Range<usize>> {
         // `$(echo "demo" | tr -d x | base64)` la escribe de otra forma. `$(echo "ana" | tr -d x | pedir)`, no.
         let same = COMMANDS.join("|");
         Regex::new(&format!(
-            r#"(?i)(?:{when})\s*\{{?\s*(?:{echo})?[bru]?{text}|^\$\(\s*{echo}(?:{text}|([^\s"'`$|)]+))\s*(?:\|\s*(?:{same}|xargs|wc)\b(?:"[^"]*"|'[^']*'|[^|"'])*)*(?:(?:\|\||&&)[^|]*)?\)$"#
+            r#"(?i)(?:{when})\s*\{{?\s*(?:{echo})?[bru]?{text}|^\$\(\s*{echo}(?:{text}|([^\s"'`$|)]+))\s*(?:\|\s*(?:(?:{same})\b(?:"[^"]*"|'[^']*'|[^|"'])*(?:\|\s*wc\b[^|"']*)?|xargs\s*))*(?:(?:\|\||&&)[^|]*)?\)$"#
         ))
         .expect("regex fija")
     });
@@ -688,11 +689,11 @@ fn couple(before: &str, body: &str, after: &str) -> bool {
         return true;
     }
     let quote = |c: char| "\"'`".contains(c);
-    let after = after.trim_start_matches(quote).trim_start();
+    let (before, after) = (before.trim_end_matches(quote).trim_end(), after.trim_start_matches(quote).trim_start());
     let listed = body.contains('_') && !body.contains(|c: char| c.is_lowercase());
-    before.trim_end_matches(quote).trim_end().ends_with(['(', '['])
-        && after.strip_prefix(',').unwrap_or(after).trim_start().starts_with([')', ']'])
-        && !listed
+    // Con una coma al final y entre corchetes suele ser una lista de nombres, uno por línea.
+    let after = after.strip_prefix(',').filter(|_| before.ends_with('(')).unwrap_or(after);
+    before.ends_with(['(', '[']) && after.trim_start().starts_with([')', ']']) && !listed
 }
 
 /// ¿Está entre los argumentos de `algo(…`? En `('usuario', 'clave', 'correo')` son nombres seguidos.
@@ -955,6 +956,9 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
                 end = end.max(i);
             }
             let value = &text[m.start()..end];
+            // Una dirección con algo delante, en el mismo texto, es parte de una orden: `"git clone https://…"`.
+            let head = text[..m.start()].trim_end_matches(|c: char| !c.is_whitespace() && !"\"'`".contains(c));
+            let order = order || c[0].starts_with([':', '?', '&']) && head.ends_with([' ', '\t']);
             // `Buffer.from("sha256:abc")` puede ser cualquier cosa si nadie habla de base64.
             if BYTES.is_match(&c[0]) && !text.to_lowercase().contains("base64") {
                 continue;
@@ -1006,7 +1010,9 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
     for m in MAIL.find_iter(text) {
         let low = m.as_str().to_lowercase();
         let made_up = low.contains("@example.") || low.ends_with(".test") || low.ends_with(".example");
-        if !made_up && !low.starts_with("git@") && !low.contains("noreply") && !VERSION.is_match(&low) {
+        // `https://x:$TOKEN@casa.com`: eso es una variable, no el nombre de nadie.
+        let named = ["$", "$env:"].iter().any(|s| text[..m.start()].ends_with(s));
+        if !made_up && !named && !low.starts_with("git@") && !low.contains("noreply") && !VERSION.is_match(&low) {
             add(m.range(), What::Mail);
         }
     }
@@ -1015,12 +1021,15 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
 }
 
 /// Las rutas absolutas de un texto. Ante la duda se toma de más: mejor pedir una carpeta que enseñar su nombre.
-/// En una orden (`ordered`), un espacio sin comillas separa; en un argumento suelto puede ser del nombre. Si empieza por la
-/// ruta, puede ser cualquiera de los dos: `git -C "C:\Mis cosas"` también llega por aquí.
+/// En una orden (`ordered`), un espacio sin comillas separa; en un argumento suelto puede ser del nombre. Si la orden empieza
+/// por la ruta puede ser cualquiera de los dos: separa detrás de un archivo, como en `C:\Mis cosas\web.bat ya`, y en Linux
+/// si la ruta no sigue, como en `/usr/bin/python web.py`.
 fn paths(text: &str, spot: Spot, ordered: bool) -> Vec<Range<usize>> {
     // Lo que no puede ser el resto de un nombre: otra opción, otra orden u otra ruta.
     static NEXT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"^\s(?:[-/&|<>"'$%{]|[A-Za-z]:[\\/]|\\\\)"#).expect("regex fija"));
+        LazyLock::new(|| Regex::new(r#"^\s(?:[-/&|<>"'$%{]|[A-Za-z]:[\\/]|\\\\|\w+://)"#).expect("regex fija"));
+    static FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.\w{1,4}$").expect("regex fija"));
+    let goes_on = |i: usize| text[i..].split_whitespace().next().is_some_and(|w| w.contains('/'));
     let mut out: Vec<Range<usize>> = Vec::new();
     let mut starts: Vec<usize> = [&*DRIVE, &*NETWORK, &*UNIX]
         .iter()
@@ -1049,6 +1058,8 @@ fn paths(text: &str, spot: Spot, ordered: bool) -> Vec<Range<usize>> {
             _ if c == ' ' && text[from..from + i].ends_with('\\') && text[from..].starts_with('/') => false,
             (None, Spot::Script(_)) => c.is_whitespace() || "\"'`<>|;,)&$".contains(c),
             (None, Spot::Marks) if ordered && from > 0 => c.is_whitespace() || "\"'`<>|;,)&$".contains(c),
+            (None, Spot::Marks) if ordered && c == ' ' && FILE.is_match(&text[..i]) => true,
+            (None, Spot::Marks) if ordered && c == ' ' && text.starts_with('/') && !goes_on(i) => true,
             (None, Spot::Marks) if (ordered || text[..from].ends_with(' ')) && NEXT.is_match(&text[from + i..]) => true,
             (None, Spot::Prose) => "\"'`<>|;,()«»".contains(c),
             (None, _) => "\"<>|;,".contains(c),
@@ -1293,12 +1304,13 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                     };
                     let name = match before.trim_start_matches('-') {
                         "pw" if after(&["plink", "pscp", "psftp"]) => "password",
-                        "/c" | "/C" | "/k" | "/K" | "c" | "C" | "lc" | "command" | "Command" => ORDERED,
+                        "/c" | "/C" | "/k" | "/K" | "c" | "lc" | "command" | "Command" => ORDERED,
+                        // En `git` o `tar` es la carpeta.
+                        "C" if exact(&["powershell", "pwsh"]) => ORDERED,
                         _ if flag && shell || remote && this.contains(' ') => ORDERED,
                         _ if flag && uses(&before) == Some(before.len()) => CURL_USER,
                         _ if uses(&this).is_some_and(|n| n < this.len()) => CURL_USER,
-                        // `${NPM_TOKEN}` lo pone npm al usarla.
-                        _ if stored(0) && !(this.starts_with("${") && this.ends_with('}')) => "contraseña",
+                        _ if stored(0) => "contraseña",
                         _ if this.starts_with("-b") && stored(2) || this.starts_with("--body=") && stored(7) => GLUED,
                         _ if glued && !port && (mysql || short) => GLUED,
                         "p" if flag && short => "password",
@@ -3579,6 +3591,15 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         (js, "const CLAVE = ['auth', 'sesion']; campos({'token', 'nodo'})"),
         (js, "x=`a`,token=t.idx+`b${c}`;y={token:z,otro:`c`}"),
         (arg, "print('clave:', x)"),
+        (py, "run('git clone https://x-access-token:$GH_TOKEN@github.com/a/b', shell=True)"),
+        (js, "execSync('git clone https://x-access-token:$GH_TOKEN@github.com/a/b')"),
+        (sh, "git clone https://x-access-token:$GH_TOKEN@github.com/a/b"),
+        (other, "git clone \"https://x-access-token:$env:GH_TOKEN@github.com/a/b\""),
+        (js, "execSync(\"curl https://x/?token=$API_TOKEN\")"),
+        (sh, "TOKEN=$(echo \"mi-proyecto\" | xargs gcloud auth print-access-token --project)"),
+        (sh, "PASS_LEN=$(echo \"ana\" | wc -w)\nTOKEN=$(echo \"ana\" | wc -c)"),
+        (py, "for k in [\n    \"API_TOKEN\",\n    \"PORT\",\n]:\n    ver(k)"),
+        (js, "const VARS = [\n  'API_TOKEN',\n  'PORT',\n]"),
     ] {
         let got = clean(text, spot);
         if got != text {
@@ -3633,6 +3654,9 @@ fn compartir_no_estropea_una_orden() {
         json!(["bash", "-c", "docker run --name mysql -p$MAESTRO_PUERTO_BD:3306 mysql:8"]),
         json!(["docker", "run", "--name", "mysql", "-p[::1]:3306:3306", "mysql:8"]),
         json!(["npm", "config", "set", "//casa/:_authToken", "${NPM_TOKEN}"]),
+        json!(["npm", "config", "set", "//casa/:_authToken=${NPM_TOKEN}"]),
+        json!(["docker", "exec", "mysql", "mkdir", "-pm755", "/x"]),
+        json!(["bash", "-c", "docker exec mysql mkdir -pm755 /x"]),
     ] {
         check(cmd.clone(), cmd.clone(), true);
         check(cmd.clone(), cmd, false);
@@ -3714,6 +3738,22 @@ fn compartir_no_estropea_una_orden() {
         (json!(["x", r"--dir=C:\Mis cosas\a b"]), json!(["x", "--dir={falta:carpeta:a b}"])),
         (json!(["git", "-C", r"C:\Mis cosas\web", "pull"]), json!(["git", "-C", "{falta:carpeta:web}", "pull"])),
         (json!(["cmd", "/c", r"C:\Mis cosas\web\build.bat"]), json!(["cmd", "/c", "{falta:archivo:build.bat}"])),
+        (
+            json!(["cmd", "/c", r"C:\Mis cosas\web\build.bat release"]),
+            json!(["cmd", "/c", "{falta:archivo:build.bat} release"]),
+        ),
+        (
+            json!(["ssh", "srv", "/home/ana/bin/desplegar.sh prod"]),
+            json!(["ssh", "srv", "{falta:archivo:desplegar.sh} prod"]),
+        ),
+        (
+            json!(["wsl", "/home/ana/venv/bin/python manage.py migrate"]),
+            json!(["wsl", "{falta:carpeta:python} manage.py migrate"]),
+        ),
+        (
+            json!(["bash", "-c", "/home/ana/bin/abrir https://casa.com/x"]),
+            json!(["bash", "-c", "{falta:carpeta:abrir} https://casa.com/x"]),
+        ),
         (json!(["wsl", "ls", "/mnt/c/Mis cosas/web"]), json!(["wsl", "ls", "{falta:carpeta:web}"])),
         (
             json!(["bash", "-c", "/home/ana/mis cosas/x.sh   && ls"]),
@@ -3728,6 +3768,9 @@ fn compartir_no_estropea_una_orden() {
     for mail in ["ana@correo.com", "ana@163.com", "ana@203.0.113.5"] {
         assert!(!with(&json!(["x", mail]), false).text.contains(mail), "{mail}");
     }
+    // La contraseña que va detrás de la ruta de un programa no se queda dentro de ella ni sale sin más.
+    let e = with(&json!(["bash", "-c", "/home/ana/bin/run.sh TOKEN=zeta9"]), false).text;
+    assert!(e.contains("{falta:archivo:run.sh} TOKEN=") && !e.contains("zeta9"), "{e}");
     // Lo que no se llega a quitar, al menos avisa, aunque la orden vaya en trozos.
     for (cmd, warns) in [
         (json!(["mongodump", "-u", "ana", "-p", "zeta9", "--db", "x"]), true),
