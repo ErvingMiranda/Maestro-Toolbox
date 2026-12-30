@@ -4637,3 +4637,18 @@ fn aparte_al_cerrar() {
 fn al_cerrar_se_espera_lo_justo_y_no_se_olvida_nada() {
     in_another_process("routines::tests::aparte_al_cerrar");
 }
+
+#[test]
+fn conectar_una_carpeta_de_red_avisa_de_su_contrasena() {
+    place("net-use");
+    let warned = |n: usize, cmd: &[&str]| {
+        let step =
+            Step { label: "Conectar".into(), cmd: cmd.iter().map(|c| c.to_string()).collect(), ..Step::default() };
+        let id = save(Routine { name: format!("Red {n}"), steps: vec![step], ..Routine::default() }).unwrap();
+        export(&id, false, &[]).unwrap().notes.iter().filter(|n| n.matches("«Conectar»").count() == 1).count()
+    };
+    assert_eq!(warned(1, &["net", "use", "Z:", "//casa/datos", "Ejemplo4763", "/user:ana", "/persistent:no"]), 1);
+    assert_eq!(warned(2, &["cmd", "/c", "net.exe use Z: //casa/datos Ejemplo4763 /user:ana"]), 1);
+    // Quitarla, o ver las que hay, no lleva ninguna.
+    assert_eq!(warned(3, &["net", "use", "Z:", "/delete"]), 0);
+}

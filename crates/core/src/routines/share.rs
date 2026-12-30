@@ -180,7 +180,7 @@ patterns! {
     // `docker build --secret id=npm,src=.npmrc` dice dónde está.
     MOUNTED = r"^(?:type|id|src|source)=";
     // `smtp.login("ana", "clave")`, `connect("host", "ana", "clave")` y `echo clave | sudo -S`.
-    GIVEN = r#"\.login\(\s*[^)\s]|\.connect\(\s*["'][^"'\n]*["']\s*,\s*["']|\bsudo\s+-S\b|(?i:\bnet\s+use\b[^\n]*/user:)"#;
+    GIVEN = r#"\.login\(\s*[^)\s]|\.connect\(\s*["'][^"'\n]*["']\s*,\s*["']|\bsudo\s+-S\b|(?i:\bnet(?:\.exe)?\s+use\b[^\n]*/user:)"#;
     // Un argumento con espacios que no es una cabecera, como en `ssh equipo "orden"`.
     ORDER = r"^(?:[^\s:]+|[^\s:]*:\S+)\s";
     BORROWED = r"^\\?\$\w+$";
@@ -1342,6 +1342,8 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                     let given = given.or(["-p", "-P", "-a", "-w"].contains(&&*before).then_some(&*this));
                     let hinted = given.is_some_and(|v| !PORT.is_match(v) && !typed(v, From::Marks).is_empty())
                         && list().map(|a| last(&a)).any(|a| a != "login" && KEYED.is_match(&a));
+                    // `net use Z: ruta clave /user:ana`: la contraseña va suelta entre lo demás.
+                    let hinted = hinted || exact(&["net"]) && GIVEN.is_match(&line);
                     Place { hinted, ..new(Spot::Marks, &at, name) }
                 }
                 "to" => Place { made: true, ..new(Spot::Marks, &at, "") },
@@ -2210,7 +2212,7 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
             Spot::Script(_) => hollow(&r, text, false) != (Vec::new(), false),
             _ => false,
         };
-        if open || at.hinted || order && (named() || keyed()) {
+        if (open || at.hinted || order && (named() || keyed())) && !seen.contains(&at.said) {
             seen.push(at.said.clone());
         }
         None
