@@ -131,17 +131,18 @@ patterns! {
     IN_QUERY = r#"(?i)[?&]((?:[\w-]*(?:token|api[_-]?key|access[_-]?key|signature|password|secret|clave))|key|sig|auth|pass|pwd)=([^&\s"'`#]+)"#;
     // `$(echo -n "ana:clave" | base64)`, `btoa("ana:clave")`.
     IN_BASIC = concat!(
-        r#"(?i)\b(?:echo|printf)\b[^\n|]*?[\s"'][\w.@+-]+:([^\s"'|$`/\\][^\s"'|$`]*)["']?\s*\|\s*(?:openssl\s+(?:enc\s+)?-?)?base64"#,
+        r#"(?i)\b(?:echo|printf)\b[^\n|;&]*?[\s"'][\w.@+-]+:([^\s"'|$`/\\][^\s"'|$`]*)["']?\s*\|\s*(?:openssl\s+(?:enc\s+)?-?)?base64"#,
         r#"|\bprintf\s+["']%s:%s(?:\\n)?["']\s+\S+\s+["']?([^\s"'|$`]+)["']?\s*\|"#,
         r#"|\b(?:btoa|b64encode|Buffer\.from|GetBytes)\(\s*[bf]?["'`][\w.@+-]+:([^\s"'`/\\][^\s"'`]*)"#
     );
+    BYTES = r"(?i)^Buffer\.from\(";
     BEARER = r"(?i)\b(Bearer|Basic)\s+([A-Za-z0-9._~+/-]{12,}=*)";
     // `"Bearer abc"`, el texto entero: aunque sea corta no es una frase.
     ONLY_BEARER = r#"(?i)["'`]Bearer\s+([^"'`]+)["'`]"#;
     CURL = format!(r#"\b(?i:curl)\b(?:[\\`]\r?\n|[^\n])*?\s(?:{CURL_SHORT}\s*|--(?:proxy-)?user[\s=]+)(?:"[^\s:"/]+:([^"\n]+)|'[^\s:'/]+:([^'\n]+)|[^\s:"'/]+:([^\s"']+))"#);
     CURL_USES = format!("^(?:{CURL_SHORT}|--(?:proxy-)?user(?:=|$))");
     // `mysql -pclave` la lleva pegada; `sshpass -p clave`, no hace falta.
-    SHORT = r#"(?:\b(?i:mysql|mariadb|7z)[\w-]*\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p|\b(?i:sshpass(?:\.exe)?)["')]*(?:\s+-v|\s+-P\s*(?:"[^"\n]*"|'[^'\n]*'|\S+)|\s*[\\`]\r?\n)*\s+-p\s*|\b(?i:docker|podman)\s+login\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p\s*)(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
+    SHORT = r#"(?:\b(?i:mysql|mariadb|7z)[\w-]*\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p|\b(?i:sshpass(?:\.exe)?)["')]*(?:\s+-v|\s+-P\s*(?:"[^"\n]*"|'[^'\n]*'|\S+)|\s*[\\`]\r?\n)*\s+-p\s*|\b(?i:docker|podman)\s+login\b(?:[\\`]\r?\n|[^\n;|&])*?\s-p\s*)(?:\\"([^"\n]+)\\"|"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
     // Lo mismo en una lista: `['mysql', '-pclave']`, `['curl', '-u', 'ana:clave']`.
     // Puede seguir en lo que se le suma (`cmd += ['-pclave']`) o en una lista de opciones (`x = ['-pclave']`), no en la lista de otro programa.
     LISTED = concat!(
@@ -158,7 +159,7 @@ patterns! {
     // Un argumento entero: `--clave=valor` o `CLAVE=valor`.
     EACH = r"(?s)^-{0,2}([\w.-]+)=(.+)$";
     // Tras un valor que es entero de otro sitio, donde empieza otra cosa.
-    AFTER = r"^(?:\{[a-z][a-z0-9_.]*\}|%\w+%|\$\w+)([\s;,&]+[\w. ]{1,40}=)";
+    AFTER = r#"^["']?(?:\{[a-z][a-z0-9_.]*\}|%\w+%|\$\w+)["']?([\s;,&]+[\w. -]{1,40}=)"#;
     SECRET_NAME = format!(r"(?i){SECRET_WORDS}|(?:^|[_.-])(?:pass|pwd?|pat|pin|jwt|psk|auth|creds?)(?:$|[_.-])|authorization|pass$|^(?:pg|db|mysql|redis)pwd$|[_-]key$");
     NAMES = r"[^\W\d][\w-]*";
     // Programas a los que se les suele dar la contraseña en una opción corta, y esa opción, en cualquier orden: a veces
@@ -180,6 +181,7 @@ patterns! {
     GIVEN = r#"\.login\(\s*[^)\s]|\.connect\(\s*["'][^"'\n]*["']\s*,\s*["']|\bsudo\s+-S\b|(?i:\bnet\s+use\b[^\n]*/user:)"#;
     // Un argumento con espacios que no es una cabecera, como en `ssh equipo "orden"`.
     ORDER = r"^(?:[^\s:]+|[^\s:]*:\S+)\s";
+    BORROWED = r"^\\?\$\w+$";
     // Una orden que la recibe por la entrada: `echo "$X" | docker login --password-stdin`.
     PIPED = r#"(?i)(?:\b(?:echo|printf|write-output)\s+(?:-\w+\s+|["']?%s(?:\\n)?["']?\s+)*(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"'|]+))|(?m:^)\s*(?:"([^"\n]+)"|'([^'\n]+)'|(\$env:\w+)))\s*\|[^\n|]*?\s--(?:password-stdin|with-token|passphrase-fd[ =]0)"#;
     // `aws configure set aws_secret_access_key X`, `npm config set //registro/:_authToken X`, `gh secret set N --body X`.
@@ -260,13 +262,15 @@ fn typed(value: &str, from: From) -> Vec<Range<usize>> {
             r#"\|\||\?\??|\?[^?:\n]*:|\bor\b|\belse\b|\bif\b[^{\n]*\{|\bget(?:env)?\(\s*(?:"[^"\n]*"|'[^'\n]*')\s*,"#;
         let text = r#"(?:"([^"\n]+)"|'([^'\n]+)'|`([^`\n]+)`)"#;
         let echo = r#"(?:echo|printf|write-output)\s+(?:-\w+\s+|["']?%s["']?\s+)*"#;
-        // `$(echo "demo" | base64 -d)` la escribe de otra forma. `$(echo "ana" | pedir)`, no.
+        // `$(echo "demo" | tr -d x | base64)` la escribe de otra forma. `$(echo "ana" | tr -d x | pedir)`, no.
         let same = COMMANDS.join("|");
         Regex::new(&format!(
-            r#"(?i)(?:{when})\s*\{{?\s*(?:{echo})?[bru]?{text}|^\$\(\s*{echo}(?:{text}|([^\s"'`$|)]+))\s*(?:\)$|\|\s*(?:{same})\b)"#
+            r#"(?i)(?:{when})\s*\{{?\s*(?:{echo})?[bru]?{text}|^\$\(\s*{echo}(?:{text}|([^\s"'`$|)]+))\s*(?:\|\s*(?:{same})\b(?:"[^"]*"|'[^']*'|[^|"'])*)*\)$"#
         ))
         .expect("regex fija")
     });
+    static TO_ERRORS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"^["'`]\s*1?>\s*(?:&2|/dev/stderr)"#).expect("regex fija"));
     // `%1` en un `.bat` y `%s` en Python: el valor entero llega después.
     static LATER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^%(?:~?[a-z]{0,4}\d|s|\(\w+\)s)$").expect("regex fija"));
@@ -292,6 +296,10 @@ fn typed(value: &str, from: From) -> Vec<Range<usize>> {
         } else if from != From::Marks {
             for c in SPARE.captures_iter(all) {
                 let v = (1..c.len()).rev().find_map(|i| c.get(i)).unwrap();
+                // Un mensaje de error no llega a la variable.
+                if TO_ERRORS.is_match(&all[v.end()..]) {
+                    continue;
+                }
                 let filled = v.as_str().contains('$') && (from != From::Code || all[..v.start()].ends_with('`'));
                 if !filled && !v.as_str().contains("%s") && !nothing(v.as_str()) {
                     parts.push(m.start() + v.start()..m.start() + v.end());
@@ -480,6 +488,10 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
         let sign = c[3].trim();
         let from = c.get(4).unwrap().end();
         let value = &rest[from..];
+        // Está vacía: lo de la línea siguiente cierra el texto.
+        if inside && c[4].contains('\n') {
+            continue;
+        }
         // Unas comillas escapadas, como en `"{\"clave\": \"demo\"}"`, abren otro texto dentro del suyo.
         let opens = |o: &regex::Captures| within.is_none_or(|q| !o[2].ends_with(q) || o[2].starts_with('\\'));
         if let Some(o) = OPEN.captures(value).filter(opens) {
@@ -496,7 +508,9 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
             let after = &value[at + body.len()..];
             // `pedir("token", "Escribe el tuyo")` es una frase. `leer("CLAVE", "mi valor")`, casi seguro que no.
             // Y en `['token', 'otro']` son dos cosas seguidas, no una y su valor.
-            let list = sign == "," && !(!c[1].contains(')') && (flag || caps || in_call(before)));
+            // Solo lo es si el nombre es un texto: tras `os.environ["CLAVE"],` o `clave,` empieza otra cosa.
+            let named = c[1].contains(['"', '\'', '`']) && !c[1].contains([')', ']']);
+            let list = sign == "," && !(named && (flag || in_call(before) || caps && couple(before, body, after)));
             let phrase = sign == "," && !(flag || caps) && body.trim().contains(char::is_whitespace);
             let opened = sign == "," && before.trim_end_matches(['"', '\'']).ends_with("open(");
             // `TOKEN=`orden`` toma lo que escriba la orden.
@@ -565,8 +579,9 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
         } else if call || before.ends_with('$') && sign == ":" {
             None
         } else if tight && lang == Lang::Shell && CMD_SET.is_match(line) {
-            // `set CLAVE=x&& orden`.
-            eol.split("&&").next()
+            // `set CLAVE=x&& orden` o `set CLAVE=x& orden`; `^&` es una letra más.
+            let ends = eol.match_indices(['&', '|']).find(|(i, _)| !eol[..*i].ends_with('^'));
+            Some(&eol[..ends.map_or(eol.len(), |(i, _)| i)])
         } else if lang == Lang::Shell && !closed {
             match sign {
                 ":" if header || (first && script) => Some(comment(eol)),
@@ -583,6 +598,7 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
             number
         };
         let Some(v) = taken.filter(|v| !v.is_empty() && !nothing(v)) else { continue };
+        let v = AFTER.captures(v).map_or(v, |c| &v[..c.get(1).unwrap().start()]);
         let kind = if within.is_some() && v.contains('{') && lang != Lang::Shell { From::Code } else { kind };
         found(from, v, kind);
     }
@@ -656,6 +672,15 @@ fn unpacked(text: &str) -> (Vec<Named>, Vec<Range<usize>>) {
         lines.push(c.get(0).unwrap().range());
     }
     (out, lines)
+}
+
+/// `("CLAVE", "demo")` y `["CLAVE", "demo"]`: los dos solos, y el segundo no es el nombre de otra variable.
+fn couple(before: &str, body: &str, after: &str) -> bool {
+    let quote = |c: char| "\"'`".contains(c);
+    let listed = body.contains('_') && !body.contains(|c: char| c.is_lowercase());
+    before.trim_end_matches(quote).trim_end().ends_with(['(', '['])
+        && after.trim_start_matches(quote).trim_start().starts_with([')', ']'])
+        && !listed
 }
 
 /// ¿Está entre los argumentos de `algo(…`? En `('usuario', 'clave', 'correo')` son nombres seguidos.
@@ -916,7 +941,11 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
                 end = end.max(i);
             }
             let value = &text[m.start()..end];
-            let before = text[c.get(0).unwrap().start()..m.start()].trim_end_matches(['"', '\'']);
+            // `Buffer.from("sha256:abc")` puede ser cualquier cosa si nadie habla de base64.
+            if BYTES.is_match(&c[0]) && !text.to_lowercase().contains("base64") {
+                continue;
+            }
+            let before = text[c.get(0).unwrap().start()..m.start()].trim_end_matches(['"', '\'', '\\']);
             if before.ends_with("-p") && (PORT.is_match(value) || PARENTS.is_match(before)) {
                 continue;
             }
@@ -925,6 +954,8 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
                     From::Code
                 }
                 Spot::Script(Lang::Code) if value.contains("${") => From::Code,
+                // `run("mysql -p$CLAVE")`: la orden la lee una consola.
+                Spot::Script(Lang::Code) if BORROWED.is_match(value) => From::Shell,
                 Spot::Script(Lang::Code) => From::Nowhere,
                 Spot::Script(Lang::Other) => From::Power,
                 Spot::Script(_) => From::Shell,
@@ -1441,6 +1472,7 @@ pub(super) fn explain(e: serde_json::Error) -> String {
         MISSING = r"^missing field `(.*?)`";
         VARIANT = r"^unknown variant `(.*?)`, expected (?:one of )?(.*?)(?: at line|$)";
         TYPE = r"^invalid type: (.*?), expected (.*?)(?: at line|$)";
+        VALUE = r"^invalid value: (?:integer|floating point) `(.*?)`";
     }
     let raw = e.to_string();
     let list = |s: Option<regex::Match>| s.map_or("", |m| m.as_str()).replace('`', "").replace(" or ", ", ");
@@ -1452,6 +1484,8 @@ pub(super) fn explain(e: serde_json::Error) -> String {
         format!("falta «{}».", &c[1])
     } else if let Some(c) = VARIANT.captures(&raw) {
         format!("«{}» no es una opción. Las que hay: {}.", &c[1], list(c.get(2)))
+    } else if let Some(c) = VALUE.captures(&raw) {
+        format!("{} no vale ahí. Un puerto va de 1 a 65535, y un tiempo es un número entero de segundos.", &c[1])
     } else if let Some(c) = TYPE.captures(&raw) {
         let say = |s: &str| {
             let words = [
@@ -3638,4 +3672,74 @@ fn comprobar_no_deja_que_un_archivo_escriba_en_la_terminal() {
     let r = r#"{"name":"a\u001b[2Jb","steps":[{"label":"c\u001b[1Ad","cmd":["x","{falta:texto:\u0007uno}"]}]}"#;
     let said = format!("{:?}", validate(r));
     assert!(!said.contains("\\u{1b}") && !said.contains("\\u{7}"), "{said}");
+}
+
+/// Lo que está al lado de una contraseña no es la contraseña: otra clave, el mensaje de un error o lo que sigue.
+#[test]
+fn lo_que_rodea_a_una_contrasena_se_queda() {
+    let clean = |text: &str, spot| rewrite(text, &scan(text, spot, ""), |_, _| Some("█".into()));
+    let (sh, code, other) = (Spot::Script(Lang::Shell), Spot::Script(Lang::Code), Spot::Script(Lang::Other));
+    let arg = Spot::Marks;
+    let mut wrong = Vec::new();
+    for (spot, text) in [
+        // Seguidos, no uno y su valor.
+        (code, r#"env = {"POSTGRES_PASSWORD": os.environ["DB_PASSWORD"], "POSTGRES_USER": "app"}"#),
+        (code, r#"e = {**os.environ, "SECRET_KEY": os.environ["SECRETO"], "DEBUG": "1"}"#),
+        (code, r#"run(["docker", "compose", "run", "-e", "DB_PASSWORD", "web"])"#),
+        (code, r#"a = Buffer.from(token, "base64"); fs.writeFileSync(ruta, token, "utf8")"#),
+        (code, r#"conectar(host, clave, "bd")"#),
+        (other, "[Environment]::SetEnvironmentVariable('DB_PASSWORD', $clave, 'Process')"),
+        (other, r#"docker @('run','-d','-e',"DB_PASSWORD=$env:DB_PASSWORD",'postgres:16')"#),
+        // Vacía al final de un texto de varias líneas.
+        (code, "env = \"\"\"\nA=1\nAPI_TOKEN=\n\"\"\"\nopen('.env', 'w').write(env)\nrun(['docker', 'compose', 'up'])"),
+        (code, "const e = `\nA=1\nAPI_TOKEN=\n`\nfs.writeFileSync('.env', e)"),
+        (code, "y = '''\nA: 1\nAPI_TOKEN:\n'''\nprint('listo')"),
+        (other, "$e = @'\nA=1\nAPI_TOKEN=\n'@\ndocker compose up -d\nWrite-Output 'listo'"),
+        // Un mensaje de error no llega a la variable, y una consulta tampoco es lo que sale.
+        (sh, r#"TOKEN=$(cat token.txt || echo "no hay token" >&2)"#),
+        (sh, r#"export PGPASSWORD=$(if [ -f .c ]; then cat .c; else echo "Falta .c" 1>&2; exit 1; fi)"#),
+        (sh, r#"TOKEN=$(echo "SELECT token FROM sesiones LIMIT 1" | tr -d "\n" | sqlite3 app.db)"#),
+        (sh, r#"TOKEN=$(echo '{"a":1}' | jq -c . | curl -s -d @- http://localhost:3000/login)"#),
+        // Lo que sigue en el mismo argumento, vaya la contraseña la primera o no.
+        (arg, "image.tag=1.2,auth.password={clave},auth.username={usuario}"),
+        (arg, "type=postgres,password={clave},host={servidor}"),
+        (arg, "password={clave} db-host={servidor}"),
+        (arg, "password='{clave}' host={servidor}"),
+        // La variable de un contenedor, en una orden dentro de un programa.
+        (code, r#"run(["docker", "exec", "db", "sh", "-c", 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" app'])"#),
+        (code, r#"run("docker exec db mysqladmin ping -uroot -p$MYSQL_ROOT_PASSWORD", shell=True)"#),
+        (sh, r#"docker compose exec db sh -c "mysql -uroot -p\"\$MYSQL_ROOT_PASSWORD\" -e 'select 1'""#),
+        // En `cmd`, un solo `&` también separa.
+        (sh, "set PGPASSWORD=%CLAVE%& pg_dump -h localhost app > app.sql"),
+        (arg, "set PGPASSWORD={clave}& pg_dump -h {servidor} app > app.sql"),
+        // Un nombre y su versión, o un resumen.
+        (sh, r#"echo "Subiendo web:latest" && docker save web:latest | base64 > web.b64"#),
+        (code, r#"Buffer.from("sha256:abc", "utf8")"#),
+    ] {
+        let got = clean(text, spot);
+        if got != text {
+            wrong.push(format!("{text}\n  queda {got}"));
+        }
+    }
+    // Y al lado de todo eso, la que sí está escrita sigue saliendo.
+    for (spot, text, want) in [
+        (code, r#"e = {"DB_PASSWORD": "demo", "DB_USER": "app"}"#, r#"e = {"DB_PASSWORD": "█", "DB_USER": "app"}"#),
+        (code, "x = '''\nA=1\nAPI_TOKEN=demo\n'''", "x = '''\nA=1\nAPI_TOKEN=█\n'''"),
+        (sh, r#"TOKEN=$(cat t || echo "demo")"#, r#"TOKEN=$(cat t || echo "█")"#),
+        (sh, r#"TOKEN=$(echo "demo" | tr -d "\n" | base64)"#, r#"TOKEN=$(echo "█" | tr -d "\n" | base64)"#),
+        (arg, "image.tag=1.2,auth.password=demo", "image.tag=1.2,auth.password=█"),
+        (code, r#"run("mysqldump -uroot -pdemo app", shell=True)"#, r#"run("mysqldump -uroot -p█ app", shell=True)"#),
+        (sh, r#"sh -c "mysql -uroot -p\"demo\" app""#, r#"sh -c "mysql -uroot -p\"█\" app""#),
+        (sh, "set PGPASSWORD=demo& pg_dump app", "set PGPASSWORD=█& pg_dump app"),
+        (sh, "set PGPASSWORD=de^&mo& pg_dump app", "set PGPASSWORD=█& pg_dump app"),
+        (code, r#"Buffer.from("ana:demo").toString("base64")"#, r#"Buffer.from("ana:█").toString("base64")"#),
+    ] {
+        let got = clean(text, spot);
+        if got != want {
+            wrong.push(format!("{text}\n  queda {got}\n  y no  {want}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let e = parse(r#"{"name":"x","ports":{"web":70000},"steps":[]}"#).unwrap_err();
+    assert!(e.contains("70000") && !e.contains("expected"), "{e}");
 }
