@@ -171,8 +171,10 @@ patterns! {
     FETCH = r"(?i)\b(?:curl|wget)\b";
     FETCH_BY = format!(r#"["'`\s](?:{CURL_SHORT}|--(?:proxy-)?user)"#);
     // Tras `-p` pegado, un puerto (`docker run --name mysql -p3306:3306`); y delante, un programa donde `-p` es otra cosa.
-    PORT = r"^[\d.:-]*\d:\d[\d-]*(?:/(?:tcp|udp))?$";
+    PORT = r"^(?:[\d.:-]|\$\w+|\$?\{[^{}]*\}|\[[\da-fA-F:]*\])*:\d[\d-]*(?:/(?:tcp|udp))?$";
     PARENTS = r#"\b(?:mkdir|cp)\b[^;|&]*\s["']?-p$"#;
+    // Lo que ahí va pegado son otras opciones, como en `-pv`.
+    TOGETHER = r"^[a-zA-Z]{1,3}$";
     // Opciones que hablan de una contraseña y no la llevan detrás: `--no-password`, `--ask-become-pass`.
     ASKS = r"(?i)^(?:(?:no|ask|skip|prompt|show)[_-]|with-token$)";
     // `docker build --secret id=npm,src=.npmrc` dice dónde está.
@@ -185,7 +187,7 @@ patterns! {
     // Una orden que la recibe por la entrada: `echo "$X" | docker login --password-stdin`.
     PIPED = r#"(?i)(?:\b(?:echo|printf|write-output)\s+(?:-\w+\s+|["']?%s(?:\\n)?["']?\s+)*(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"'|]+))|(?m:^)\s*(?:"([^"\n]+)"|'([^'\n]+)'|(\$env:\w+)))\s*\|[^\n|]*?\s--(?:password-stdin|with-token|passphrase-fd[ =]0)"#;
     // `aws configure set aws_secret_access_key X`, `npm config set //registro/:_authToken X`, `gh secret set N --body X`.
-    STORED = r#"(?i)\b(?:aws\s+configure\s+set\s+(?:[\w.-]+\.)?aws_(?:secret_access_key|session_token)\s+|(?:npm|pnpm|yarn)\s+(?:config\s+)?set\s+["']?[^\s"'=]*(?:_authToken|_password|_auth)["']?[ =]|gh\s+secret\s+set\s[^\n;|&]*?(?:--body|-b)[ =])\s*(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
+    STORED = r#"(?i)\b(?:aws\s+configure\s+set\s+(?:--[\w-]+\s+\S+\s+)*(?:[\w.-]+\.)?aws_(?:secret_access_key|session_token)\s+|(?:npm|pnpm|yarn)\s+(?:config\s+)?set\s+["']?[^\s"'=]*(?:_authToken|_password|_auth)["']?[ =]|gh\s+secret\s+set\s(?:[^\n;|&]*?\s)?(?:--body[ =]|-b[ =]?))\s*(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))"#;
     // Se parecen, pero no lo son.
     NOT_SECRET = r"(?i)(?:bypass|compass|(?:primary|foreign|public|sort|partition|cache|unique)[_-]key)$|max[_-]?tokens|tokeni[sz]";
     DRIVE = r"(?:^|[^A-Za-z0-9])([A-Za-z]:(?:\\+|/))";
@@ -265,7 +267,7 @@ fn typed(value: &str, from: From) -> Vec<Range<usize>> {
         // `$(echo "demo" | tr -d x | base64)` la escribe de otra forma. `$(echo "ana" | tr -d x | pedir)`, no.
         let same = COMMANDS.join("|");
         Regex::new(&format!(
-            r#"(?i)(?:{when})\s*\{{?\s*(?:{echo})?[bru]?{text}|^\$\(\s*{echo}(?:{text}|([^\s"'`$|)]+))\s*(?:\|\s*(?:{same})\b(?:"[^"]*"|'[^']*'|[^|"'])*)*\)$"#
+            r#"(?i)(?:{when})\s*\{{?\s*(?:{echo})?[bru]?{text}|^\$\(\s*{echo}(?:{text}|([^\s"'`$|)]+))\s*(?:\|\s*(?:{same}|xargs|wc)\b(?:"[^"]*"|'[^']*'|[^|"'])*)*(?:(?:\|\||&&)[^|]*)?\)$"#
         ))
         .expect("regex fija")
     });
@@ -489,7 +491,8 @@ fn pairs(text: &str, spot: Spot) -> Vec<Named> {
         let from = c.get(4).unwrap().end();
         let value = &rest[from..];
         // Está vacía: lo de la línea siguiente cierra el texto.
-        if inside && c[4].contains('\n') {
+        let shut = ["\"\"\"", "'''", "`", "\"@", "'@"];
+        if inside && c[4].contains('\n') && shut.iter().any(|q| value.starts_with(q)) {
             continue;
         }
         // Unas comillas escapadas, como en `"{\"clave\": \"demo\"}"`, abren otro texto dentro del suyo.
@@ -674,12 +677,21 @@ fn unpacked(text: &str) -> (Vec<Named>, Vec<Range<usize>>) {
     (out, lines)
 }
 
-/// `("CLAVE", "demo")` y `["CLAVE", "demo"]`: los dos solos, y el segundo no es el nombre de otra variable.
+/// `("CLAVE", "demo")` y `["CLAVE", "demo"]`: los dos solos, y el segundo no es el nombre de otra variable. También los que
+/// siguen a la orden que guarda una: `["setx", "CLAVE", "demo"]`.
 fn couple(before: &str, body: &str, after: &str) -> bool {
+    static KEEPS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)\b(?:setx(?:\.exe)?|user-secrets["'\s,]+set)["'][^\n]*$|\bsetx\s[^\n]*$"#)
+            .expect("regex fija")
+    });
+    if KEEPS.is_match(before.rsplit('\n').next().unwrap_or_default()) {
+        return true;
+    }
     let quote = |c: char| "\"'`".contains(c);
+    let after = after.trim_start_matches(quote).trim_start();
     let listed = body.contains('_') && !body.contains(|c: char| c.is_lowercase());
     before.trim_end_matches(quote).trim_end().ends_with(['(', '['])
-        && after.trim_start_matches(quote).trim_start().starts_with([')', ']'])
+        && after.strip_prefix(',').unwrap_or(after).trim_start().starts_with([')', ']'])
         && !listed
 }
 
@@ -895,7 +907,8 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
         let at = text.find(':').map_or(text.len(), |i| i + 1);
         field("contraseña", at..text.len());
     } else if name == GLUED {
-        field("contraseña", 2..text.len());
+        let at = if text.starts_with("--") { text.find('=').map_or(2, |i| i + 1) } else { 2 };
+        field("contraseña", at..text.len());
     } else if spot == Spot::Marks && name != ORDERED {
         // `--env=CLAVE=valor` lleva una dentro de otra.
         let mut from = 0;
@@ -929,7 +942,8 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
     }
     // Lo que hay alrededor ya dice que es una credencial.
     let console = text.contains([' ', '"', '\'']);
-    let mut group = |re: &Regex, called: Option<&str>| {
+    // Con `order`, lo que hay es una orden: aunque esté dentro de un programa, `$CLAVE` la pone la consola.
+    let mut group = |re: &Regex, called: Option<&str>, order: bool| {
         for c in re.captures_iter(text) {
             let m = (1..c.len()).rev().find_map(|i| c.get(i)).unwrap();
             // Si lo cortó una comilla de dentro de `$(…)`, sigue hasta donde se cierra.
@@ -946,7 +960,8 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
                 continue;
             }
             let before = text[c.get(0).unwrap().start()..m.start()].trim_end_matches(['"', '\'', '\\']);
-            if before.ends_with("-p") && (PORT.is_match(value) || PARENTS.is_match(before)) {
+            if before.ends_with("-p") && (PORT.is_match(value) || PARENTS.is_match(before) && TOGETHER.is_match(value))
+            {
                 continue;
             }
             let from = match spot {
@@ -955,7 +970,7 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
                 }
                 Spot::Script(Lang::Code) if value.contains("${") => From::Code,
                 // `run("mysql -p$CLAVE")`: la orden la lee una consola.
-                Spot::Script(Lang::Code) if BORROWED.is_match(value) => From::Shell,
+                Spot::Script(Lang::Code) if order && BORROWED.is_match(value) => From::Shell,
                 Spot::Script(Lang::Code) => From::Nowhere,
                 Spot::Script(Lang::Other) => From::Power,
                 Spot::Script(_) => From::Shell,
@@ -968,22 +983,22 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
             }
         }
     };
-    group(&IN_URL, Some("contraseña"));
-    group(&IN_BASIC, Some("contraseña"));
-    group(&IN_QUERY, None);
-    group(&BEARER, Some("token"));
+    group(&IN_URL, Some("contraseña"), false);
+    group(&IN_BASIC, Some("contraseña"), false);
+    group(&IN_QUERY, None, false);
+    group(&BEARER, Some("token"), false);
     if spot != Spot::Prose {
-        group(&ONLY_BEARER, Some("token"));
-        group(&CURL, Some("contraseña"));
-        group(&AUTH_PAIR, Some("contraseña"));
-        group(&SHORT, Some("contraseña"));
-        group(&LISTED, Some("contraseña"));
-        group(&LISTED_LOGIN, Some("contraseña"));
-        group(&LISTED_CURL, Some("contraseña"));
-        group(&OTHERS, Some("contraseña"));
-        group(&PIPED, Some("contraseña"));
-        group(&STORED, Some("contraseña"));
-        group(&SECURE, Some("contraseña"));
+        group(&ONLY_BEARER, Some("token"), false);
+        group(&CURL, Some("contraseña"), true);
+        group(&AUTH_PAIR, Some("contraseña"), false);
+        group(&SHORT, Some("contraseña"), true);
+        group(&LISTED, Some("contraseña"), false);
+        group(&LISTED_LOGIN, Some("contraseña"), false);
+        group(&LISTED_CURL, Some("contraseña"), false);
+        group(&OTHERS, Some("contraseña"), true);
+        group(&PIPED, Some("contraseña"), true);
+        group(&STORED, Some("contraseña"), true);
+        group(&SECURE, Some("contraseña"), false);
     }
     for at in paths(text, spot, name == ORDERED) {
         add(at, What::Path);
@@ -1000,11 +1015,12 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
 }
 
 /// Las rutas absolutas de un texto. Ante la duda se toma de más: mejor pedir una carpeta que enseñar su nombre.
-/// En una orden (`ordered`), un espacio sin comillas separa; en un argumento suelto puede ser del nombre.
+/// En una orden (`ordered`), un espacio sin comillas separa; en un argumento suelto puede ser del nombre. Si empieza por la
+/// ruta, puede ser cualquiera de los dos: `git -C "C:\Mis cosas"` también llega por aquí.
 fn paths(text: &str, spot: Spot, ordered: bool) -> Vec<Range<usize>> {
     // Lo que no puede ser el resto de un nombre: otra opción, otra orden u otra ruta.
     static NEXT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"^\s+(?:[-/&|<>"'$%{]|[A-Za-z]:[\\/]|\\\\)"#).expect("regex fija"));
+        LazyLock::new(|| Regex::new(r#"^\s(?:[-/&|<>"'$%{]|[A-Za-z]:[\\/]|\\\\)"#).expect("regex fija"));
     let mut out: Vec<Range<usize>> = Vec::new();
     let mut starts: Vec<usize> = [&*DRIVE, &*NETWORK, &*UNIX]
         .iter()
@@ -1032,8 +1048,8 @@ fn paths(text: &str, spot: Spot, ordered: bool) -> Vec<Range<usize>> {
             // `/home/ana/Mis\ cosas`.
             _ if c == ' ' && text[from..from + i].ends_with('\\') && text[from..].starts_with('/') => false,
             (None, Spot::Script(_)) => c.is_whitespace() || "\"'`<>|;,)&$".contains(c),
-            (None, Spot::Marks) if ordered => c.is_whitespace() || "\"'`<>|;,)&$".contains(c),
-            (None, Spot::Marks) if text[..from].ends_with(' ') && NEXT.is_match(&text[from + i..]) => true,
+            (None, Spot::Marks) if ordered && from > 0 => c.is_whitespace() || "\"'`<>|;,)&$".contains(c),
+            (None, Spot::Marks) if (ordered || text[..from].ends_with(' ')) && NEXT.is_match(&text[from + i..]) => true,
             (None, Spot::Prose) => "\"'`<>|;,()«»".contains(c),
             (None, _) => "\"<>|;,".contains(c),
         };
@@ -1132,6 +1148,13 @@ struct Place {
     made: bool,
     /// Un argumento donde ese programa suele llevar la contraseña, como el de `mongodump -p`.
     hinted: bool,
+}
+
+impl Place {
+    /// Al recibir una rutina solo se buscan rutas y huecos. De cómo se llama el valor importa si es una orden entera.
+    fn order(&self) -> &str {
+        if self.name == ORDERED { ORDERED } else { "" }
+    }
 }
 
 /// Pasa por todos los textos de un documento, estén donde estén: un campo nuevo no se escapa.
@@ -1245,7 +1268,9 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                     let exact = |names: &[&str]| {
                         list().map(|a| last(&a).to_lowercase()).any(|a| names.contains(&a.trim_end_matches(".exe")))
                     };
-                    let port = this.strip_prefix("-p").is_some_and(|p| PORT.is_match(p)) || exact(&["mkdir", "cp"]);
+                    let port = this
+                        .strip_prefix("-p")
+                        .is_some_and(|p| PORT.is_match(p) || TOGETHER.is_match(p) && exact(&["mkdir", "cp"]));
                     let login = ["docker", "podman"].iter().any(|p| program.starts_with(p))
                         && step["cmd"].as_array().is_some_and(|l| l.iter().any(|a| *a == "login"));
                     // Detrás del programa que lanza, `-p` ya es de `ssh`: el puerto.
@@ -1254,30 +1279,32 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                     let glued = this.len() > 2 && this.starts_with("-p");
                     let uses = |a: &str| CURL_USES.find(a).map(|m| m.end()).filter(|_| curl);
                     // `ssh equipo "orden"`, y en `bash -ec "orden"` la letra va con otras.
-                    let remote = exact(&["ssh", "plink", "wsl", "concurrently"])
+                    let remote = !this.starts_with('-')
+                        && exact(&["ssh", "plink", "wsl", "concurrently"])
                         && (!flag || ["-t", "-tt", "-T", "-n", "--"].contains(&&*before));
                     let shell = before.ends_with('c')
                         && !before.starts_with("--")
                         && exact(&["bash", "sh", "zsh", "dash", "ksh", "fish"]);
                     // `aws configure set aws_secret_access_key X`: lo dice la orden, no el argumento anterior.
                     let line = list().chain([this.clone()]).collect::<Vec<_>>().join(" ");
-                    let stored = || {
+                    let stored = |from: usize| {
                         STORED.captures(&line).and_then(|c| (1..c.len()).find_map(|i| c.get(i))).map(|m| m.start())
-                            == Some(line.len() - this.len())
+                            == Some(line.len() - this.len() + from)
                     };
                     let name = match before.trim_start_matches('-') {
-                        // Lo que sigue es un programa entero.
+                        "pw" if after(&["plink", "pscp", "psftp"]) => "password",
                         "/c" | "/C" | "/k" | "/K" | "c" | "C" | "lc" | "command" | "Command" => ORDERED,
                         _ if flag && shell || remote && this.contains(' ') => ORDERED,
                         _ if flag && uses(&before) == Some(before.len()) => CURL_USER,
                         _ if uses(&this).is_some_and(|n| n < this.len()) => CURL_USER,
-                        _ if stored() => "contraseña",
+                        // `${NPM_TOKEN}` lo pone npm al usarla.
+                        _ if stored(0) && !(this.starts_with("${") && this.ends_with('}')) => "contraseña",
+                        _ if this.starts_with("-b") && stored(2) || this.starts_with("--body=") && stored(7) => GLUED,
                         _ if glued && !port && (mysql || short) => GLUED,
                         "p" if flag && short => "password",
                         _ if upper && this.len() > 2 && this.starts_with("-P") => GLUED,
                         "P" if flag && upper => "password",
                         "a" if flag && after(&["redis-cli"]) => "password",
-                        "pw" if after(&["plink", "pscp", "psftp"]) => "password",
                         n if flag && bare_flag(n, &this) => "",
                         // `-hpMiClave x`: solo es un nombre si es justo una de esas palabras.
                         n if flag && !before.starts_with("--") && sensitive(n, &this) && !EXACT.is_match(n) => {
@@ -2173,7 +2200,7 @@ fn pack(r: Routine, memory: Option<Memory>, keep: &[usize]) -> Result<Export, St
     // Una contraseña no llega sola a los programas, como el resto de las opciones.
     for id in &hidden {
         let var = run::variable(id);
-        if r.steps.iter().chain(&r.finally).any(|s| s.script.contains(&var) || s.cmd.iter().any(|c| c.contains(&var))) {
+        if r.steps.iter().chain(&r.finally).any(|s| s.reads(id)) {
             notes.push(format!("«{id}» pasará a ser una contraseña, y esas no llegan solas a los programas. Donde uno lee {var}, añade a ese paso la variable {var} con el valor {{{id}}}."));
         }
     }
@@ -2385,7 +2412,7 @@ fn needs(r: &Routine, memory: Option<&Memory>) -> Vec<Need> {
         add(format!("@{}", c.id), kind, c.label.clone(), "", false, &format!("Opción «{}»", c.label));
     }
     walk(&mut document(r, memory), &mut |at, text| {
-        for h in scan(text, at.spot, "") {
+        for h in scan(text, at.spot, at.order()) {
             let was = &text[h.at.clone()];
             let key = key(at, &h, was).unwrap_or_else(|| was.into());
             match &h.what {
@@ -2429,7 +2456,7 @@ pub fn settle(
     let before = memory.map(|m| m.last.values).unwrap_or_default();
     let mut wrong = None;
     walk(&mut doc, &mut |at, text| {
-        Some(rewrite(text, &scan(text, at.spot, ""), |h, was| {
+        Some(rewrite(text, &scan(text, at.spot, at.order()), |h, was| {
             let v = answers.get(&key(at, h, was)?)?;
             Some(match at.spot {
                 Spot::Marks => v.replace('{', "{{").replace('}', "}}"),
@@ -3462,6 +3489,27 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         (py, "if clave == 'demo':", "if clave == '█':"),
         (py, "os.getenv('API_TOKEN', 'demo')", "os.getenv('API_TOKEN', '█')"),
         (py, "requests.get(u, auth=('ana', 'demo'))", "requests.get(u, auth=('ana', '█'))"),
+        (py, "requests.get(u, auth=('ana', '$demo9'))", "requests.get(u, auth=('ana', '█'))"),
+        (py, "abrir('postgres://ana:$demo9@localhost/bd')", "abrir('postgres://ana:█@localhost/bd')"),
+        (py, "run(['mysql', '-p$demo9'])", "run(['mysql', '-p█'])"),
+        (js, "h = 'Basic ' + btoa('ana:$demo9')", "h = 'Basic ' + btoa('ana:█')"),
+        (py, "run(['setx', 'DB_PASSWORD', 'DEMO_9'])", "run(['setx', 'DB_PASSWORD', '█'])"),
+        (py, "run(['setx', '/M', 'DB_PASSWORD', 'demo'])", "run(['setx', '/M', 'DB_PASSWORD', '█'])"),
+        (
+            py,
+            "run(['dotnet', 'user-secrets', 'set', 'DB_PASSWORD', 'demo'])",
+            "run(['dotnet', 'user-secrets', 'set', 'DB_PASSWORD', '█'])",
+        ),
+        (py, "x = ('DB_PASSWORD', 'demo',)", "x = ('DB_PASSWORD', '█',)"),
+        (
+            other,
+            "Start-Process setx -ArgumentList 'DB_PASSWORD','demo'",
+            "Start-Process setx -ArgumentList 'DB_PASSWORD','█'",
+        ),
+        (sh, "cat > v.yml <<EOF\npassword:\n  \"demo\"\nEOF", "cat > v.yml <<EOF\npassword:\n  \"█\"\nEOF"),
+        (py, "x = \"\"\"\npassword:\n  'demo'\n\"\"\"", "x = \"\"\"\npassword:\n  '█'\n\"\"\""),
+        (sh, "TOKEN=$(echo \"demo\" | base64 || exit 1)", "TOKEN=$(echo \"█\" | base64 || exit 1)"),
+        (sh, "TOKEN=$(echo \"demo\" | sha256sum | xargs)", "TOKEN=$(echo \"█\" | sha256sum | xargs)"),
         (py, "run(['x', '--password', 'demo'])", "run(['x', '--password', '█'])"),
         (py, "run('x --password demo y')", "run('x --password █ y')"),
         (py, "f\"postgres://{user}:demo@h/db\"", "f\"postgres://{user}:█@h/db\""),
@@ -3504,6 +3552,8 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         (py, "run(env=dict(os.environ, PGPASSWORD=clave))\nf(SECRET_KEY=config.key)\nPASSWORD=os.environ[\"X\"]"),
         (py, "x = 'password=%s' % p\nh = 'Bearer %s' % token"),
         (js, "const o = {\n  API_TOKEN: process.env.API_TOKEN\n}"),
+        (py, "x = ('TOKEN', 'web', 'api')\nrun('mysql -p$CLAVE bd', shell=True)"),
+        (py, "x = \"\"\"\nAPI_TOKEN=\n\"\"\""),
         (other, "Conectar -Password $cfg.Password -Token $tokens[0]"),
         (sh, "API_KEY=$(grep KEY \"$(dirname \"$0\")/.env\" | cut -d= -f2)\nTOKEN=`cat x`"),
         (sh, "TOKEN=\"${GITHUB_TOKEN:-$GH_TOKEN}\"\nTOKEN=\"${GH_TOKEN:-$(gh auth token)}\"\necho ${TOKEN:-${OTRA}}"),
@@ -3579,6 +3629,10 @@ fn compartir_no_estropea_una_orden() {
         json!(["bash", "-c", "docker run -d --name mysql -p3306:3306 mysql:8"]),
         json!(["bash", "-c", "docker run --name mi-mariadb -p127.0.0.1:3307:3306 img"]),
         json!(["bash", "-c", "docker compose exec mysql mkdir -pv /x"]),
+        json!(["docker", "run", "-d", "--name", "mysql", "-p{base}:3306", "mysql:8"]),
+        json!(["bash", "-c", "docker run --name mysql -p$MAESTRO_PUERTO_BD:3306 mysql:8"]),
+        json!(["docker", "run", "--name", "mysql", "-p[::1]:3306:3306", "mysql:8"]),
+        json!(["npm", "config", "set", "//casa/:_authToken", "${NPM_TOKEN}"]),
     ] {
         check(cmd.clone(), cmd.clone(), true);
         check(cmd.clone(), cmd, false);
@@ -3618,6 +3672,27 @@ fn compartir_no_estropea_una_orden() {
             json!(["npm", "config", "set", "//casa/:_authToken", "{contrasena}"]),
         ),
         (json!(["x", "--pw", "zeta9"]), json!(["x", "--pw", "{pw}"])),
+        (json!(["plink", "-pw", "ze ta9", "srv", "ls"]), json!(["plink", "-pw", "{password}", "srv", "ls"])),
+        (json!(["wsl", "mysql", "-pze ta9"]), json!(["wsl", "mysql", "-p{contrasena}"])),
+        (json!(["wsl", "curl", "-uana:ze ta9", "x"]), json!(["wsl", "curl", "-uana:{contrasena}", "x"])),
+        (json!(["ssh", "srv", "x", "--password=ze ta9"]), json!(["ssh", "srv", "x", "--password={password}"])),
+        (
+            json!(["mysqldump", "-h", "cp", "-uroot", "-pzeta9", "bd"]),
+            json!(["mysqldump", "-h", "cp", "-uroot", "-p{contrasena}", "bd"]),
+        ),
+        (
+            json!(["bash", "-c", "mysqldump -h cp.casa -uroot -pzeta9 bd"]),
+            json!(["bash", "-c", "mysqldump -h cp.casa -uroot -p{contrasena} bd"]),
+        ),
+        (
+            json!(["gh", "secret", "set", "X", "--body=zeta9"]),
+            json!(["gh", "secret", "set", "X", "--body={contrasena}"]),
+        ),
+        (json!(["gh", "secret", "set", "X", "-bzeta9"]), json!(["gh", "secret", "set", "X", "-b{contrasena}"])),
+        (
+            json!(["aws", "configure", "set", "--profile", "x", "aws_secret_access_key", "zeta9"]),
+            json!(["aws", "configure", "set", "--profile", "x", "aws_secret_access_key", "{contrasena}"]),
+        ),
     ] {
         check(cmd.clone(), want.clone(), true);
         check(cmd, want, false);
@@ -3637,6 +3712,13 @@ fn compartir_no_estropea_una_orden() {
             json!(["powershell", "-Command", r#"Copy-Item "{falta:carpeta:a}" {falta:carpeta:b} -Recurse"#]),
         ),
         (json!(["x", r"--dir=C:\Mis cosas\a b"]), json!(["x", "--dir={falta:carpeta:a b}"])),
+        (json!(["git", "-C", r"C:\Mis cosas\web", "pull"]), json!(["git", "-C", "{falta:carpeta:web}", "pull"])),
+        (json!(["cmd", "/c", r"C:\Mis cosas\web\build.bat"]), json!(["cmd", "/c", "{falta:archivo:build.bat}"])),
+        (json!(["wsl", "ls", "/mnt/c/Mis cosas/web"]), json!(["wsl", "ls", "{falta:carpeta:web}"])),
+        (
+            json!(["bash", "-c", "/home/ana/mis cosas/x.sh   && ls"]),
+            json!(["bash", "-c", "{falta:archivo:x.sh}   && ls"]),
+        ),
     ] {
         check(cmd.clone(), cmd.clone(), true);
         check(cmd, want, false);
