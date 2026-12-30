@@ -690,9 +690,9 @@ fn couple(before: &str, body: &str, after: &str) -> bool {
     }
     let quote = |c: char| "\"'`".contains(c);
     let (before, after) = (before.trim_end_matches(quote).trim_end(), after.trim_start_matches(quote).trim_start());
-    let listed = body.contains('_') && !body.contains(|c: char| c.is_lowercase());
-    // Con una coma al final y entre corchetes suele ser una lista de nombres, uno por línea.
-    let after = after.strip_prefix(',').filter(|_| before.ends_with('(')).unwrap_or(after);
+    // Entre corchetes y con una coma al final, `"PORT",` es otro nombre de una lista escrita uno por línea.
+    let (after, list) = after.strip_prefix(',').map_or((after, false), |a| (a, before.ends_with('[')));
+    let listed = (list || body.contains('_')) && !body.contains(|c: char| c.is_lowercase());
     before.ends_with(['(', '[']) && after.trim_start().starts_with([')', ']']) && !listed
 }
 
@@ -1021,15 +1021,14 @@ fn scan(text: &str, spot: Spot, name: &str) -> Vec<Hit> {
 }
 
 /// Las rutas absolutas de un texto. Ante la duda se toma de más: mejor pedir una carpeta que enseñar su nombre.
-/// En una orden (`ordered`), un espacio sin comillas separa; en un argumento suelto puede ser del nombre. Si la orden empieza
-/// por la ruta puede ser cualquiera de los dos: separa detrás de un archivo, como en `C:\Mis cosas\web.bat ya`, y en Linux
-/// si la ruta no sigue, como en `/usr/bin/python web.py`.
+/// En una orden (`ordered`), un espacio sin comillas separa; en un argumento suelto puede ser del nombre. `cmd /c` admite los
+/// dos si empieza por la ruta: ahí separa lo que va detrás de un programa, como en `C:\Mis cosas\web.bat ya`.
 fn paths(text: &str, spot: Spot, ordered: bool) -> Vec<Range<usize>> {
     // Lo que no puede ser el resto de un nombre: otra opción, otra orden u otra ruta.
     static NEXT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"^\s(?:[-/&|<>"'$%{]|[A-Za-z]:[\\/]|\\\\|\w+://)"#).expect("regex fija"));
-    static FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.\w{1,4}$").expect("regex fija"));
-    let goes_on = |i: usize| text[i..].split_whitespace().next().is_some_and(|w| w.contains('/'));
+    static FILE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\.(?:bat|cmd|com|exe|ps1|py|vbs)$").expect("regex fija"));
     let mut out: Vec<Range<usize>> = Vec::new();
     let mut starts: Vec<usize> = [&*DRIVE, &*NETWORK, &*UNIX]
         .iter()
@@ -1057,9 +1056,10 @@ fn paths(text: &str, spot: Spot, ordered: bool) -> Vec<Range<usize>> {
             // `/home/ana/Mis\ cosas`.
             _ if c == ' ' && text[from..from + i].ends_with('\\') && text[from..].starts_with('/') => false,
             (None, Spot::Script(_)) => c.is_whitespace() || "\"'`<>|;,)&$".contains(c),
-            (None, Spot::Marks) if ordered && from > 0 => c.is_whitespace() || "\"'`<>|;,)&$".contains(c),
+            (None, Spot::Marks) if ordered && (from > 0 || text.starts_with('/')) => {
+                c.is_whitespace() || "\"'`<>|;,)&$".contains(c)
+            }
             (None, Spot::Marks) if ordered && c == ' ' && FILE.is_match(&text[..i]) => true,
-            (None, Spot::Marks) if ordered && c == ' ' && text.starts_with('/') && !goes_on(i) => true,
             (None, Spot::Marks) if (ordered || text[..from].ends_with(' ')) && NEXT.is_match(&text[from + i..]) => true,
             (None, Spot::Prose) => "\"'`<>|;,()«»".contains(c),
             (None, _) => "\"<>|;,".contains(c),
@@ -1290,7 +1290,13 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                     let glued = this.len() > 2 && this.starts_with("-p");
                     let uses = |a: &str| CURL_USES.find(a).map(|m| m.end()).filter(|_| curl);
                     // `ssh equipo "orden"`, y en `bash -ec "orden"` la letra va con otras.
+                    // En `wsl ls "/mnt/c/Mis cosas"` ya es un argumento, y el espacio es suyo.
+                    let on = |a: &String| last(a).to_lowercase().trim_end_matches(".exe") != "wsl";
+                    let wsl: Vec<String> = list().skip_while(on).skip(1).collect();
+                    let option = |i: usize| wsl[i].starts_with('-') && wsl[i] != "--";
+                    let first = (0..wsl.len()).all(|i| wsl[i].starts_with('-') || i > 0 && option(i - 1));
                     let remote = !this.starts_with('-')
+                        && first
                         && exact(&["ssh", "plink", "wsl", "concurrently"])
                         && (!flag || ["-t", "-tt", "-T", "-n", "--"].contains(&&*before));
                     let shell = before.ends_with('c')
@@ -3514,6 +3520,11 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         ),
         (py, "x = ('DB_PASSWORD', 'demo',)", "x = ('DB_PASSWORD', '█',)"),
         (
+            js,
+            "new Map([\n  [\n    'API_TOKEN',\n    'zeta9f3a',\n  ],\n])",
+            "new Map([\n  [\n    'API_TOKEN',\n    '█',\n  ],\n])",
+        ),
+        (
             other,
             "Start-Process setx -ArgumentList 'DB_PASSWORD','demo'",
             "Start-Process setx -ArgumentList 'DB_PASSWORD','█'",
@@ -3756,8 +3767,17 @@ fn compartir_no_estropea_una_orden() {
         ),
         (json!(["wsl", "ls", "/mnt/c/Mis cosas/web"]), json!(["wsl", "ls", "{falta:carpeta:web}"])),
         (
-            json!(["bash", "-c", "/home/ana/mis cosas/x.sh   && ls"]),
-            json!(["bash", "-c", "{falta:archivo:x.sh}   && ls"]),
+            json!(["bash", "-c", "\"/home/ana/mis cosas/x.sh\"   && ls"]),
+            json!(["bash", "-c", "\"{falta:archivo:x.sh}\"   && ls"]),
+        ),
+        (json!(["wsl", "ls", "/mnt/c/Users/ana/Boda Laura"]), json!(["wsl", "ls", "{falta:carpeta:Boda Laura}"])),
+        (
+            json!(["wsl", "-d", "Ubuntu", "--", "/home/ana/venv/bin/python src/manage.py migrate"]),
+            json!(["wsl", "-d", "Ubuntu", "--", "{falta:carpeta:python} src/manage.py migrate"]),
+        ),
+        (
+            json!(["cmd", "/c", r"C:\Web 2.0 Laura\deploy.bat ya"]),
+            json!(["cmd", "/c", "{falta:archivo:deploy.bat} ya"]),
         ),
     ] {
         check(cmd.clone(), cmd.clone(), true);
@@ -3769,8 +3789,8 @@ fn compartir_no_estropea_una_orden() {
         assert!(!with(&json!(["x", mail]), false).text.contains(mail), "{mail}");
     }
     // La contraseña que va detrás de la ruta de un programa no se queda dentro de ella ni sale sin más.
-    let e = with(&json!(["bash", "-c", "/home/ana/bin/run.sh TOKEN=zeta9"]), false).text;
-    assert!(e.contains("{falta:archivo:run.sh} TOKEN=") && !e.contains("zeta9"), "{e}");
+    let e = with(&json!(["bash", "-c", "/home/ana/bin/run TOKEN=ze/ta9"]), false).text;
+    assert!(e.contains("{falta:carpeta:run} TOKEN=") && !e.contains("ta9"), "{e}");
     // Lo que no se llega a quitar, al menos avisa, aunque la orden vaya en trozos.
     for (cmd, warns) in [
         (json!(["mongodump", "-u", "ana", "-p", "zeta9", "--db", "x"]), true),
