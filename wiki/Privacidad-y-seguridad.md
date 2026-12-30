@@ -43,8 +43,8 @@ Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicac
 ## Cómo se protegen tus proyectos
 
 - Con un proyecto de Git, una rutina prepara la versión elegida en una copia aparte. Tu carpeta, tus ramas, lo que no confirmaste y tu stash no cambian. Con una carpeta sin Git, los pasos trabajan en ella.
-- Los ajustes de Git que pueden llevar una credencial los usa Maestro para descargar. No llegan a los pasos ni quedan escritos en la copia. El código de fuera no puede publicar en tu proyecto.
-- El código de fuera no se ejecuta, ni siquiera al instalar dependencias, hasta que lo autorizas. El permiso vale para ese commit.
+- Los ajustes de Git que pueden llevar una credencial los usa Maestro para descargar. No llegan a los pasos ni quedan escritos en la copia. La orden de un filtro sí llega a los pasos de tus versiones: no escribas una clave en ella.
+- El código de fuera no se ejecuta, ni siquiera al instalar dependencias, hasta que lo autorizas. El permiso vale para ese commit. Ahí `git push` a tu proyecto no funciona, pero no es una barrera: un programa autorizado se ejecuta con tu usuario y puede publicar de otras formas.
 - Lo que marcaste como personal y las contraseñas no llegan al código de fuera, tampoco si están en una opción de texto. Si un paso usa una contraseña y no se ve de dónde sale, tampoco recibe las opciones de texto que podrían serlo. Una que escribiste dentro de un paso, sí: ponla en una opción de contraseña.
 - Los pasos nunca pasan por una terminal, así que un nombre raro es un argumento y no una orden.
 - Detener una rutina cierra solo lo que ella abrió. Mira [[Rutinas|Rutinas#código-de-otras-personas]].

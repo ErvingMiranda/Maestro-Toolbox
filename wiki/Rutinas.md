@@ -67,7 +67,7 @@ La bolita marca por dónde va. Pulsa un paso para leer lo que escribió. Puedes 
 - **Detener** cierra solo los programas que abrió esa rutina y hace los pasos finales. Si abrió varias ventanas, cerrar una no cierra las demás.
 - **Reiniciar** la detiene y vuelve a empezar con lo mismo.
 - **Repetir este mismo commit** usa exactamente la misma versión, aunque la rama haya avanzado.
-- Si cierras Maestro con rutinas en marcha, o con cambios sin guardar en el editor, te pregunta antes. No queda nada funcionando por detrás, salvo lo que un programa separe a propósito, como Docker con sus contenedores.
+- Si cierras Maestro con rutinas en marcha, o con cambios sin guardar en el editor, te pregunta antes; en macOS, Cmd+Q sale sin preguntar. No queda nada funcionando por detrás, salvo lo que un programa separe a propósito, como Docker con sus contenedores.
 - Si el equipo se apaga a mitad o un paso final falla, la tarjeta dirá **Sin recoger** y verás **Recoger lo que quedó** para hacer los que faltaron. Si falló porque estaba mal escrito, corrígelo antes: se usa la versión nueva. Si necesita una contraseña que ya no está guardada, te la pide en lugar de seguir sin ella. **Descartar** olvida esa ejecución sin hacerlos, y lo que dejara fuera de Maestro sigue ahí.
 
 Marca la estrella para tenerla también en Inicio. Desde la terminal, `mst rutina` y parte de su nombre la ejecuta en la ventana, y `mst rutinas` las muestra todas. Si ya estaba en marcha, te la enseña en vez de abrir otra igual. Si encajan varias, no elige por ti: te dice cuáles son y cómo nombrar cada una.
@@ -94,9 +94,11 @@ Un disco externo sirve, con dos diferencias. Las copias ocupan bastante más, po
 
 La copia se comporta como tu proyecto:
 
-- **Tus ajustes de Git valen también en ella**, como el proxy o los finales de línea. Los que pueden llevar una contraseña los usa solo Maestro: los pasos no los reciben.
+- **Tus ajustes de Git valen también en ella**, como los finales de línea o los filtros. Los que son para conectarse y pueden llevar una contraseña los usa solo Maestro: los pasos no los reciben.
 - **Los archivos de Git LFS** llegan si tienes [Git LFS](https://git-lfs.com) instalado, también los que aún no publicaste.
-- **Si un paso publica**, va al servidor de tu proyecto, nunca a tu carpeta. La copia está en un commit y no en una rama, así que di a cuál: `git push origin HEAD:mi-rama`. El código de otras personas no puede publicar.
+- **Si un paso publica**, va al servidor de tu proyecto, nunca a tu carpeta. La copia está en un commit y no en una rama, así que di a cuál: `git push origin HEAD:mi-rama`. En el código de otras personas, `git push` a tu proyecto no funciona. No es una barrera: un programa que autorizaste puede publicar de otras formas.
+- **La rama principal**, `main` o como se llame, es la del servidor. Sirve para los programas que miran qué cambió desde ella.
+- **Lo que un paso hace en Git puede seguir ahí la próxima vez**, así que para crear una rama o una etiqueta usa `git checkout -B` y `git tag -f`. Lo que ponga con `git config` no se conserva: dalo en cada orden con `git -c`.
 - **Si clonaste solo lo último** (`--depth 1`), elegir una versión publicada puede descargar mucho la primera vez.
 
 Los submódulos de Git no se preparan. Si tu proyecto los usa, te avisa: sus carpetas estarán vacías.
@@ -150,7 +152,7 @@ Maestro la lee y te la enseña **sin guardarla ni ejecutarla**:
 - **Qué hará.** En qué carpeta trabaja, con qué valor llega cada opción y los pasos uno a uno, con sus órdenes y scripts completos.
 - **Qué falta instalar**, si usa un programa que no está en tu equipo.
 
-Si el archivo traía una contraseña escrita, se quita y te lo dice. Los permisos que alguien dio en otro equipo no cuentan aquí. Si la rutina trae código de otra persona, Maestro te preguntará como siempre.
+Si una opción de contraseña traía su valor escrito, se quita y te lo dice. Los permisos que alguien dio en otro equipo no cuentan aquí. Si la rutina trae código de otra persona, Maestro te preguntará como siempre.
 
 > [!IMPORTANT]
 > Una rutina ajena puede ejecutar cualquier programa con tu usuario, igual que un script. Lee sus pasos antes de ejecutarla.
