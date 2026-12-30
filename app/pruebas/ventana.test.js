@@ -10,9 +10,14 @@ const vm = require('node:vm');
 const UI = path.join(__dirname, '../ui');
 
 // Un elemento que acepta cualquier cosa y recuerda lo justo para estas pruebas.
+let active = null; // el que tiene el foco
 function node(tag) {
   const plain = {
     tag,
+    tagName: tag,
+    focus: () => (active = self),
+    closest: () => null,
+    contains: x => all(self).includes(x),
     children: [],
     dataset: {},
     hidden: false,
@@ -29,16 +34,27 @@ function node(tag) {
     get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : any),
     apply: () => any,
   });
-  return new Proxy(plain, { get: (o, k) => (k in o ? o[k] : k === 'firstChild' ? o.children[0] : any) });
+  const self = new Proxy(plain, {
+    get: (o, k) => (k in o ? o[k] : k === 'firstChild' ? o.children[0] : any),
+  });
+  return self;
 }
+const all = n => [n, ...(n?.children ?? []).flatMap(all)];
 const texts = n =>
   typeof n === 'string' ? n : [n?.textContent, ...(n?.children ?? []).map(texts)].flat().join(' ');
 
 function page(answers) {
   const ids = new Map(),
-    calls = [];
+    calls = [],
+    heard = {},
+    clipboard = {},
+    later = [];
+  active = null;
   const document = {
     hidden: false,
+    get activeElement() {
+      return active;
+    },
     documentElement: node('html'),
     body: node('body'),
     createElement: node,
@@ -56,7 +72,10 @@ function page(answers) {
     });
   const window = {
     addEventListener() {},
-    __TAURI__: { core: { invoke, convertFileSrc: x => x }, event: { listen() {} } },
+    __TAURI__: {
+      core: { invoke, convertFileSrc: x => x },
+      event: { listen: (name, f) => (heard[name] = f) },
+    },
   };
   const watcher = function () {
     return { observe() {}, unobserve() {}, disconnect() {} };
@@ -66,7 +85,7 @@ function page(answers) {
     document,
     console,
     structuredClone,
-    navigator: { clipboard: {} },
+    navigator: { clipboard },
     Option: function () {
       return node('option');
     },
@@ -74,7 +93,7 @@ function page(answers) {
     IntersectionObserver: watcher,
     MutationObserver: watcher,
     matchMedia: () => ({ matches: false, addEventListener() {} }),
-    setTimeout: () => 0,
+    setTimeout: f => later.push(f),
     clearTimeout() {},
     setInterval: () => 0,
     clearInterval() {},
@@ -89,6 +108,9 @@ function page(answers) {
   return {
     calls,
     ids,
+    clipboard,
+    later, // lo que espera a un temporizador: aquí el tiempo no pasa solo
+    hear: (name, payload) => heard[name]({ payload }),
     run: code => vm.runInContext(code, world),
     of: name => calls.filter(c => c.name === name),
   };
@@ -135,8 +157,8 @@ async function open() {
     );
     if (!c) return false;
     c.done = true;
-    const setup = c.args.setup ?? c.args.change?.setup;
-    if (setup) disk.last = setup;
+    // Ejecutar no guarda lo elegido: eso lo pide la ventana aparte.
+    if (c.args.change?.setup) disk.last = c.args.change.setup;
     c.ok(c.name === 'routine_start' ? 'e1' : { ...shelf(disk).list[0].memory });
     await settle();
     return c.name;
@@ -471,7 +493,6 @@ async function edit(extra, core = {}) {
   p.json = code => JSON.parse(p.run(`JSON.stringify(${code})`));
   return p;
 }
-const all = n => [n, ...(n?.children ?? []).flatMap(all)];
 const field = (box, name) => all(box).find(x => x.tag === 'label' && texts(x.children[0]).startsWith(name));
 const run = extra => ({ kind: 'run', label: 'Uno', cmd: ['node'], ...extra });
 
@@ -1097,10 +1118,11 @@ test('eliminar la que se iba a reemplazar no deja lo que llegó sin salida', asy
   assert.equal((await p.save()).replace, null);
   // Todavía en la revisión, deja de ofrecerse.
   const q = await received({ twins, free: 'Web (2)' }, { routine_delete: () => null });
+  assert.match(texts(q.ids.get('rv-body')), /Reemplazar la mía/);
   q.run("reviewing.replace = 'web'; removeRoutine('web', 'Web')");
   await settle();
   assert.deepEqual(q.run('[reviewing.replace, reviewing.arrival.twins.length].join()'), ',0');
-  assert.doesNotMatch(texts(q.ids.get('rv-body')), /La mía/);
+  assert.doesNotMatch(texts(q.ids.get('rv-body')), /Reemplazar la mía/);
 });
 
 test('importar otra no tira sin preguntar la que estabas revisando', async () => {
@@ -1354,4 +1376,73 @@ test('decir que no a borrar una contraseña, o un fallo, deja seguir editando el
       [0, false, says],
     );
   }
+});
+
+// --- Leer lo que llega antes de fiarse ---
+
+const press = (box, text) => {
+  const b = all(box).find(x => x.tag === 'button' && x.textContent === text);
+  assert.ok(b, `no hay un botón «${text}»`);
+  return b.onclick();
+};
+
+test('la revisión enseña con qué llega cada opción y dónde trabaja', async () => {
+  const option = (id, kind, extra) => ({ ...control(id), kind, label: `La de ${id}`, ...extra });
+  const controls = [
+    option('modo', 'choice', {
+      default: 'orden --normal',
+      options: [
+        { value: 'orden --normal', label: 'Normal' },
+        { value: 'borra-todo C:/Ejemplo', label: 'Rápido' },
+      ],
+    }),
+    option('extra', 'text', { default: 'otra-orden' }),
+    option('nada', 'text', { default: '' }),
+    option('demo', 'switch', { default: 'true' }),
+    option('clave', 'secret'),
+  ];
+  const last = { source: null, values: { modo: 'borra-todo C:/Ejemplo', extra: 'lo-último' } };
+  const memory = { favorite: false, stars: [], trusted: [], presets: [], last };
+  const routine = { ...arrival().routine, controls, repo: null, folder: 'C:/Datos' };
+  const p = await received({ routine, memory: null });
+  const said = () => texts(p.ids.get('rv-body'));
+  // Lo que se ejecutará es el valor, no el nombre con el que se presenta: de una lista, el de todos.
+  assert.match(
+    said(),
+    /La de modo \{modo\}.*viene en «Normal».*Normal: orden --normal\s+Rápido: borra-todo C:\/Ejemplo/,
+  );
+  assert.match(said(), /\{extra\}[^{]*otra-orden/);
+  assert.match(said(), /\{nada\}[^{]*viene sin nada/);
+  assert.match(said(), /\{demo\}[^{]*viene activado/);
+  assert.match(said(), /Directamente en la carpeta C:\/Datos/);
+  // En un respaldo empieza con lo último que se eligió, mientras se pida recuperarlo.
+  await p.run('reviewing = null, review')(
+    arrival({ routine: { ...routine, repo: 'C:/web', folder: null }, memory }),
+  );
+  assert.match(said(), /viene en «Rápido».*\{extra\}[^{]*lo-último/s);
+  assert.match(said(), /En una copia del proyecto C:\/web/);
+  const box = all(field(p.ids.get('rv-body'), 'Recuperar también')).find(x => x.tag === 'input');
+  box.checked = false;
+  box.onchange();
+  assert.match(said(), /viene en «Normal».*\{extra\}[^{]*otra-orden/s);
+  // Una carpeta que aquí no existe se pregunta, y no se dice que trabaja en ella.
+  const need = {
+    key: 'c:/web',
+    kind: 'folder',
+    name: 'web',
+    places: ['Dónde trabaja'],
+    was: 'C:/web',
+    required: false,
+  };
+  p.run('reviewing = null');
+  await p.run('review')(arrival({ needs: [need] }));
+  assert.doesNotMatch(said(), /En una copia del proyecto/);
+  // Y por qué se pide está a la vista, no dentro del campo.
+  assert.match(texts(field(p.ids.get('rv-body'), 'Carpeta: web').children[0]), /Aquí no existe: C:\/web/);
+});
+
+test('lo que se lee dentro de los campos no se atenúa', () => {
+  const css = fs.readFileSync(path.join(UI, 'css/rutinas.css'), 'utf8');
+  const [rule] = css.match(/::placeholder \{[^}]*\}/);
+  assert.match(rule, /opacity: 1;/);
 });

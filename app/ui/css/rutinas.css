@@ -55,7 +55,7 @@
 #ru-q::placeholder,
 #versions > input::placeholder {
   color: var(--soft);
-  opacity: 0.75;
+  opacity: 1; /* más tenue no se lee sobre el cristal */
 }
 
 /* El sello de cada una: el color sale del tema y gira un poco según el nombre. */
@@ -187,6 +187,7 @@ span.sigil:is(span) {
 .toggle small,
 .field small {
   display: block;
+  overflow-wrap: anywhere;
   color: var(--soft);
   font-weight: 400;
 }

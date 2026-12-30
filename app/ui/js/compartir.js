@@ -298,18 +298,28 @@ function reviewParts(rv) {
       ),
     );
   if (id) return out;
+  const choices = el('div'),
+    fill = () => choices.replaceChildren(optionList(r, (rv.memory && a.memory?.last.values) || {}));
+  fill();
   if (a.memory)
     out.push(
       check(
         'Recuperar también lo que recordaba',
         rv.memory,
-        v => (rv.memory = v),
+        v => {
+          rv.memory = v;
+          fill();
+        },
         `Favorita, últimas opciones y ${many(a.memory.presets.length, 'configuración guardada', 'configuraciones guardadas')}`,
       ),
     );
-  out.push(el('h3', '', 'Qué hará cuando la ejecutes'), stepList(r));
-  if (r.controls.length)
-    out.push(el('p', 'muted', `Antes de empezar podrás elegir: ${r.controls.map(c => c.label).join(', ')}.`));
+  out.push(el('h3', '', 'Qué hará cuando la ejecutes'));
+  const at = r.repo || r.folder;
+  // La que falta o no existe aquí ya se pregunta arriba.
+  if (at && !hasGap(at) && !a.needs.some(n => n.was === at))
+    out.push(el('p', '', r.repo ? `En una copia del proyecto ${at}.` : `Directamente en la carpeta ${at}.`));
+  out.push(stepList(r));
+  if (r.controls.length) out.push(el('h3', '', 'Qué podrás elegir antes de empezar'), choices);
   out.push(
     el(
       'p',
@@ -376,7 +386,8 @@ function needField(n, answers) {
     );
   const set = v => (answers[n.key] = v),
     what = n.kind === 'folder' ? FOLDER : FILE,
-    hint = n.was
+    // A la vista, y no dentro del campo: ahí desaparece al empezar a escribir.
+    why = n.was
       ? `Aquí no existe: ${n.was}`
       : n.required
         ? 'Hace falta para ejecutarla'
@@ -384,7 +395,7 @@ function needField(n, answers) {
   let field;
   if (n.kind === 'folder' || n.kind === 'file') {
     field = el('div', 'path');
-    const i = textInput(answers[n.key] ?? '', set, { hint });
+    const i = textInput(answers[n.key] ?? '', set);
     field.append(
       i,
       button('Elegir', async () => {
@@ -392,8 +403,8 @@ function needField(n, answers) {
         if (p) set((i.value = p));
       }),
     );
-  } else field = textInput(answers[n.key] ?? '', set, { hint });
-  const l = labeled(`${GAP[n.kind]}: ${n.name}`, field, n.places.join('. '));
+  } else field = textInput(answers[n.key] ?? '', set);
+  const l = labeled(`${GAP[n.kind]}: ${n.name}`, field, [why, ...n.places].join('. '));
   l.classList.add('need');
   return l;
 }
@@ -437,6 +448,31 @@ function stepList(r) {
   };
   const full = whole(r);
   list.append(...full.steps.map(s => one(s, false)), ...full.finally.map(s => one(s, true)));
+  return list;
+}
+
+// Con qué llega cada opción. Lo que vale se escribe tal cual en los pasos: detrás de un nombre inocente cabe una orden.
+function optionList(r, values) {
+  const list = el('ul', 'steps');
+  for (const c of r.controls) {
+    const li = el('li'),
+      v = valueOf(c, values),
+      said = [`{${c.id}}`, ASKED[c.kind]];
+    let exact = '';
+    if (c.kind === 'switch') said.push(v === 'true' ? 'viene activado' : 'viene apagado');
+    else if (c.kind === 'choice') {
+      said.push(`viene en «${c.options.find(o => o.value === v)?.label || v}»`);
+      exact = c.options
+        .map(o => (o.label && o.label !== o.value ? `${o.label}: ${o.value}` : o.value))
+        .join('\n');
+    } else if (c.kind !== 'secret') {
+      said.push(v ? 'viene con esto' : 'viene sin nada');
+      exact = v;
+    }
+    li.append(el('b', '', c.label), el('small', '', said.join(' · ')));
+    if (exact) li.append(el('pre', 'inside', exact));
+    list.append(li);
+  }
   return list;
 }
 
