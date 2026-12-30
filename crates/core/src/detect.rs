@@ -1,6 +1,6 @@
 //! Decide qué es lo que llega. Se ejecuta con cada tecla: rápido, sin red y sin efectos.
 
-use crate::{Shortcut, Thing, apps, calc, formula, shortcut, store};
+use crate::{Shortcut, Thing, apps, calc, formula, routines, shortcut, store};
 use std::path::{Path, PathBuf};
 
 const DOC_EXT: &[&str] = &[
@@ -22,6 +22,9 @@ const COMMANDS: &[&str] = &[
     "limites",
     "apps",
     "abrir",
+    "rutinas",
+    "rutina",
+    "ejecutar",
     "equipo",
     "espacio",
     "ajustes",
@@ -56,6 +59,8 @@ pub fn detect(raw: &str) -> Thing {
         "ajustes" | "configuracion" | "temas" => return Thing::Settings,
         "atajo" => return Thing::Shortcut(Shortcut::Show),
         "atajo no" | "atajo quitar" => return Thing::Shortcut(Shortcut::Off),
+        "rutinas" | "mis rutinas" => return Thing::Routines,
+        "rutina" | "ejecutar" => return Thing::Unknown(s.into(), Some("rutinas")),
         "apps" | "aplicaciones" | "favoritas" => return Thing::Apps,
         "notas" | "mis notas" => return Thing::Notes,
         "actualizar" | "update" => return Thing::Update,
@@ -74,6 +79,11 @@ pub fn detect(raw: &str) -> Thing {
                 let new = || apps::App { id: String::new(), name: rest.into() };
                 return Thing::Launch(apps::best(rest, apps::known()).unwrap_or_else(new));
             }
+            "rutina" | "ejecutar" => match routine(routines::matching(rest)) {
+                Some(t) => return t,
+                None if !sentence => return Thing::Unknown(s.into(), Some("rutinas")),
+                None => {}
+            },
             "ver" | "view" | "abrir" | "open" if !sentence || has_doc_ext(rest) || is_local_file(rest) => {
                 return doc(rest);
             }
@@ -119,6 +129,9 @@ pub fn detect(raw: &str) -> Thing {
     if let Some(v) = calc::eval(s) {
         return Thing::Number(v);
     }
+    if let Some(t) = routine(routines::exact(s)) {
+        return t;
+    }
     if let Some(a) = apps::exact(s) {
         return Thing::Launch(a);
     }
@@ -140,6 +153,13 @@ pub fn detect(raw: &str) -> Thing {
         return Thing::Note(s.into());
     }
     Thing::Unknown(s.into(), None)
+}
+
+fn routine(mut list: Vec<(String, String)>) -> Option<Thing> {
+    if list.len() > 1 {
+        return Some(Thing::WhichRoutine(list));
+    }
+    list.pop().map(|(id, name)| Thing::Routine { id, name })
 }
 
 /// Una palabra o dos bastan para buscarla luego; una frase entera solo vale si ya se conoce.
@@ -309,6 +329,9 @@ mod tests {
         assert_eq!(detect("disco"), Thing::Space(None));
         assert_eq!(detect("RAM"), Thing::Machine);
         assert_eq!(detect("aplicaciones"), Thing::Apps);
+        assert_eq!(detect("mis rutinas"), Thing::Routines);
+        assert_eq!(detect("rutina zzqx"), Thing::Unknown("rutina zzqx".into(), Some("rutinas")));
+        assert!(matches!(detect("rutina de ejercicios para el lunes"), Thing::Note(_)));
         assert_eq!(detect("atajo k"), Thing::Shortcut(Shortcut::Set('K')));
         assert_eq!(detect("estilo académico"), Thing::Style(store::Style::Academico));
         assert_eq!(detect("atajo q"), Thing::Unknown("atajo q".into(), Some("atajo m")));

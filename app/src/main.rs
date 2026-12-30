@@ -5,6 +5,7 @@ mod academia;
 mod apps;
 mod home;
 mod machine;
+mod routines;
 mod viewer;
 
 use maestro_core::{Thing, describe, detect, file_name, limits, run, shortcut, store};
@@ -29,6 +30,7 @@ struct Home {
     recents: Vec<Recent>,
     notes: Vec<String>,
     favorites: Vec<maestro_core::apps::App>,
+    routines: Vec<maestro_core::routines::Routine>,
 }
 
 fn seed(t: store::Theme) -> Option<String> {
@@ -76,10 +78,11 @@ fn state() -> Home {
         recents: store::recents().iter().map(recent).collect(),
         notes: store::notes(),
         favorites: maestro_core::apps::favorites(),
+        routines: maestro_core::routines::favorites(),
     }
 }
 
-/// Con qué se abrió la ventana: un documento, una vista (`--academia`, `--ajustes`) o nada.
+/// Con qué se abrió la ventana: un documento, una vista (`--academia`, `--rutina=mi-rutina`) o nada.
 #[tauri::command]
 fn initial() -> Option<String> {
     let arg = std::env::args_os().nth(1)?;
@@ -119,6 +122,7 @@ fn think(text: String) -> Option<Answer> {
         Thing::Note(_) => ("text", Some("Guardar")),
         Thing::Theme(_) | Thing::Style(_) => ("big", Some("Aplicar")),
         Thing::Launch(_) => ("big", Some("Abrir")),
+        Thing::Routine { .. } => ("big", Some("Ejecutar")),
         Thing::Tasks(_)
         | Thing::Attendance
         | Thing::Connect
@@ -126,6 +130,8 @@ fn think(text: String) -> Option<Answer> {
         | Thing::Notes
         | Thing::Machine
         | Thing::Apps
+        | Thing::Routines
+        | Thing::WhichRoutine(_)
         | Thing::Settings
         | Thing::Shortcut(_)
         | Thing::Update => ("text", Some("Ver")),
@@ -141,11 +147,17 @@ fn think(text: String) -> Option<Answer> {
         Thing::Notes => Some("inicio"),
         Thing::Machine => Some("equipo"),
         Thing::Apps => Some("apps"),
+        Thing::Routines | Thing::WhichRoutine(_) => Some("rutinas"),
+        Thing::Routine { .. } => Some("rutina"),
         Thing::Settings | Thing::Shortcut(_) => Some("ajustes"),
         Thing::Space(_) => Some("espacio"),
         _ => None,
     };
-    let path = if let Thing::Doc(p) | Thing::Space(Some(p)) = &t { Some(p.to_string_lossy().into()) } else { None };
+    let path = match &t {
+        Thing::Doc(p) | Thing::Space(Some(p)) => Some(p.to_string_lossy().into()),
+        Thing::Routine { id, .. } => Some(id.clone()),
+        _ => None,
+    };
     Some(Answer { kind, title, body, action, path, view })
 }
 
@@ -193,6 +205,8 @@ fn main() {
         .manage(viewer::Framed::default())
         .manage(machine::Watching::default())
         .manage(machine::Measured::default())
+        .manage(routines::Closing::default())
+        .on_window_event(routines::closing)
         .register_uri_scheme_protocol("doc", |ctx, _| viewer::serve(&ctx.app_handle().state::<viewer::Framed>()))
         .setup(|_app| {
             #[cfg(windows)]
@@ -242,8 +256,51 @@ fn main() {
             machine::space_progress,
             machine::space_folder,
             machine::space_reveal,
-            machine::space_recycle
+            machine::space_recycle,
+            routines::routines,
+            routines::routine_runs,
+            routines::routine_start,
+            routines::routine_stop,
+            routines::routine_answer,
+            routines::routine_log,
+            routines::routine_open,
+            routines::routine_clean,
+            routines::routine_discard,
+            routines::routine_forget,
+            routines::routine_save,
+            routines::routine_delete,
+            routines::routine_parse,
+            routines::routine_text,
+            routines::routine_export,
+            routines::routine_export_save,
+            routines::routine_sample,
+            routines::routine_arrive,
+            routines::routine_receive,
+            routines::routine_settle,
+            routines::routine_adapt,
+            routines::routine_adapted,
+            routines::routine_guide,
+            routines::routine_suggest,
+            routines::routine_remember,
+            routines::routine_secrets,
+            routines::routine_secret,
+            routines::routine_versions,
+            routines::routine_pulls,
+            routines::routine_changes,
+            routines::routine_pull,
+            routines::routine_envs,
+            routines::routine_env_size,
+            routines::routine_env_drop,
+            routines::routine_envs_move,
+            routines::routine_draft,
+            routines::routines_quit,
+            routines::routine_attention
         ])
-        .run(tauri::generate_context!())
-        .expect("no se pudo abrir la ventana de Maestro");
+        .build(tauri::generate_context!())
+        .expect("no se pudo abrir la ventana de Maestro")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                routines::leaving();
+            }
+        });
 }

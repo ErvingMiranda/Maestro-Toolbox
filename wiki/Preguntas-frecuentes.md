@@ -38,6 +38,22 @@ Revisa la sintaxis: el bloque debe empezar con ` ```mermaid ` y la fórmula ir e
 
 No. Al cerrar la ventana no queda nada abierto, ni siquiera con el atajo de teclado puesto: de ese se encarga Windows.
 
+### ¿Una rutina puede estropear mi proyecto?
+
+Si el proyecto usa Git, no: Maestro prepara otra copia y tu carpeta no cambia. Si la rutina trabaja en una carpeta sin Git, los pasos se hacen ahí mismo. En los dos casos hacen lo que digan, así que revisa las rutas que pongas en ellos. Mira [[Rutinas|Rutinas#tu-carpeta-no-cambia]].
+
+### ¿Puedo pasarle una rutina a alguien?
+
+Sí. Pulsa **Compartir** en la rutina: la plantilla no lleva tus carpetas ni tus contraseñas, y quien la reciba elige las suyas. Mira [[Rutinas|Rutinas#compartir-una-rutina]].
+
+### ¿Una IA puede escribirme una rutina?
+
+Sí. En **Rutinas**, **Importar**, **Copiar la guía para una IA**. Pégasela a la que uses, cuéntale qué quieres y pega su respuesta en esa misma ventana. Revisa los pasos antes de guardarla.
+
+### ¿Las rutinas siguen si cierro la ventana?
+
+No. Maestro te avisa, y si aceptas las detiene y hace sus pasos finales.
+
 ### ¿Puede borrar algo importante al revisar el disco?
 
 Nada se borra solo. Tú eliges qué enviar a la Papelera, confirmas y puedes recuperarlo. Las carpetas de Windows y las principales de tu usuario están bloqueadas. Mira [[Tu equipo|Equipo#qué-ocupa-el-disco]].

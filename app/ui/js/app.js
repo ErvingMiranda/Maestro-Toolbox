@@ -12,7 +12,7 @@ async function refresh() {
   const s = await invoke('state');
   dress(s.theme, s.seed);
   document.documentElement.dataset.style = $('style').value = s.style;
-  $('favorites').replaceChildren(...s.favorites.map(appTile));
+  $('favorites').replaceChildren(...s.routines.map(routineTile), ...s.favorites.map(appTile));
   $('recents').replaceChildren(
     ...(s.recents.length
       ? s.recents.map(r => {
@@ -41,12 +41,14 @@ async function refresh() {
   );
 }
 
+// Dice si la respuesta es la de lo que hay escrito.
 async function think() {
   const mine = ++turn,
     a = await invoke('think', { text: $('q').value });
-  if (mine !== turn) return; // llegó tarde: ya se escribió otra cosa
+  if (mine !== turn) return false; // llegó tarde: ya se escribió otra cosa
   answer = a;
   a ? card(a.title, a.body, a.action, a.kind) : $('answer').replaceChildren();
+  return true;
 }
 const clear = () => {
   $('q').value = '';
@@ -56,7 +58,7 @@ const clear = () => {
 };
 
 async function go() {
-  await think();
+  if (!(await think())) return; // la de antes ejecutaría otra cosa
   const a = answer;
   if (!a?.action) return;
   try {
@@ -155,14 +157,25 @@ addEventListener('keydown', e => {
     e.preventDefault();
     $('pick').click();
   }
-  if (k === 'escape' && !$('ask').open)
+  // Un diálogo abierto se cierra solo, y el editor de rutinas puede tener cambios sin guardar.
+  if (
+    k === 'escape' &&
+    !document.querySelector('dialog[open]') &&
+    $('ru-editor').hidden &&
+    $('ru-review').hidden
+  )
     $('answer').firstChild || (!$('start').hidden && $('q').value) ? clear() : home();
 });
 listen('tauri://drag-enter', () => $('win').classList.add('over'));
 listen('tauri://drag-leave', () => $('win').classList.remove('over'));
 listen('tauri://drag-drop', e => {
   $('win').classList.remove('over');
-  if (e.payload.paths[0]) open(e.payload.paths[0]);
+  const [path] = e.payload.paths;
+  if (!path || !$('ru-editor').hidden || !$('ru-review').hidden) return; // no quita de delante lo que estás escribiendo
+  const making = !$('rutinas').hidden;
+  for (const d of document.querySelectorAll('dialog[open]')) d.close();
+  if (making && /\.json$/i.test(path)) importFile(path);
+  else making ? suggestFrom(path) : open(path);
 });
 
 // Refracción real donde el motor es Chromium (Windows). En los demás queda el desenfoque.
@@ -185,14 +198,19 @@ if (navigator.userAgentData?.brands.some(b => b.brand === 'Chromium')) {
 
 const STYLES = ['maestro', 'académico', 'cuaderno', 'pizarra'];
 $('style').append(...STYLES.map(s => new Option(title(s), s)));
+// `--ajustes` abre una vista y `--rutina=respaldo` ejecuta esa rutina.
+const jump = arg => {
+  const [name, what] = arg.slice(2).split('=');
+  VIEWS[name]?.(what);
+};
 refresh().then(async () => {
   const p = await invoke('initial');
-  p?.startsWith('--') ? VIEWS[p.slice(2)]?.() : p ? open(p) : $('q').focus();
+  p?.startsWith('--') ? jump(p) : p ? open(p) : $('q').focus();
 });
 // Se volvió a llamar a Maestro con la ventana ya abierta.
 listen('again', ({ payload }) => {
-  if (payload) return VIEWS[payload.slice(2)]?.();
-  if (!$('reader').hidden) return; // no quita un documento de delante
+  if (payload) return jump(payload);
+  if (!$('reader').hidden || !$('ru-editor').hidden || !$('ru-review').hidden) return; // no quita de delante un documento ni lo que escribes
   home();
   $('q').select();
 });

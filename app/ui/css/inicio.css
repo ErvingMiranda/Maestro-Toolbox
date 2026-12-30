@@ -84,9 +84,11 @@
     transform: scaleY(0.25);
   }
 }
+#go-rutinas,
 #go-espacio {
   position: relative;
 }
+#go-rutinas[data-state]::after,
 #go-espacio[data-state]::after {
   content: '';
   position: absolute;
@@ -97,6 +99,7 @@
   border-radius: 50%;
   background: var(--ball);
 }
+#go-rutinas[data-state='busy']::after,
 #go-espacio[data-state='busy']::after {
   animation: breathe 0.7s ease-in-out infinite alternate;
 }

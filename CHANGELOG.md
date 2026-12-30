@@ -2,6 +2,28 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.3.0] - 2026-12-30
+
+### Añadido
+
+- **Rutinas**: varios pasos con un solo botón. Prepara y abre un proyecto, lanza tus scripts, copia una carpeta o abre todo lo que usas para estudiar.
+  - Se crean, cambian y duplican desde la ventana, con interruptores, listas y campos para lo que elijas cada vez. Maestro propone los pasos al darle un proyecto o un script. Cambiar el nombre de una opción conserva su contraseña y lo que tenías elegido.
+  - Cada paso muestra cómo va y lo que escribe. Puedes tener varias en marcha, detenerlas, repetirlas y consultar las anteriores.
+  - Con un proyecto de Git, eliges una rama, un Pull Request o un commit. Se prepara en una copia aparte: tu carpeta y tus ramas no cambian. Sirve con Git LFS, con clones parciales y con las copias en un disco externo.
+  - El código de otras personas no se ejecuta hasta que lo autorizas, y no recibe tus contraseñas ni comparte copia con tus versiones.
+  - Detener una cierra solo lo suyo. Si algo se corta a mitad o no se pudo recoger, no dice que terminó bien, y después puedes recoger lo que quedó.
+  - Un paso puede repetirse si falla, y tú decides cuánto se espera a un programa que arranca despacio.
+- **Compartir una rutina**: como plantilla, sin tus carpetas, tu usuario, correos ni contraseñas, o como respaldo para ti. Antes de guardarla ves qué se quitó.
+- **Importar una rutina** desde un archivo `.maestro.json`, un texto pegado o soltándola en la ventana. La revisas, eliges las carpetas y programas de tu equipo y decides. Importar nunca ejecuta nada ni trae permisos o contraseñas de otro equipo. Si ya la tenías, eliges cuál reemplazar o te quedas con las dos.
+- El [formato de las rutinas](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Formato-de-rutinas) está documentado campo por campo, con un ejemplo, un JSON Schema y una guía lista para pegársela a una IA.
+- `mst rutinas`, `mst rutina respaldo` y `mst comprobar mia.maestro.json`. Si encajan varias, te dice cómo nombrar cada una en vez de elegir por ti. Las favoritas también están en Inicio.
+
+### Corregido
+
+- Pulsar Enter dos veces seguidas en la bandeja ya no ejecuta lo que había antes de terminar de escribir.
+- Los comandos `mst` y `maestro` arrancan también en un Windows recién instalado. Antes hacía falta una biblioteca de Visual C++ que no todos los equipos tienen.
+- Actualizar en Windows conserva el atajo de teclado que abre Maestro.
+
 ## [1.2.0] - 2026-12-25
 
 ### Añadido
@@ -80,7 +102,8 @@ Primera versión en Rust.
 - **Delegar** y la agenda clásica con token manual, en Academia.
 - LuaLaTeX, `latexmk` y la opción `--engine`.
 
-[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.2.0...HEAD
+[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.0.0...v1.1.0

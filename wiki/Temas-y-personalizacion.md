@@ -51,6 +51,7 @@ Están en `%APPDATA%\Maestro` en Windows y en `~/.config/maestro` en macOS y Lin
 | `tema.txt` | El nombre del tema o un color |
 | `estilo.txt` | El estilo de lectura |
 | `favoritas.txt` | Tus aplicaciones favoritas |
+| `rutinas` | Tus [[rutinas\|Rutinas]], lo que elegiste en cada una y su historial |
 | `recientes.txt` | Los últimos 12 documentos, una ruta por línea |
 | `academia.json` | La dirección de tu Moodle y tu usuario, si recordaste la sesión |
 | `claude-limits.json` | La última cuota de Claude Code, si activaste la línea de estado |
@@ -65,4 +66,4 @@ La variable `MAESTRO_HOME` indica otra carpeta. Sirve, por ejemplo, para tener l
 [Environment]::SetEnvironmentVariable('MAESTRO_HOME', 'D:\Notas\Maestro', 'User')
 ```
 
-Abre una terminal nueva y vuelve a abrir la ventana para que la usen. Maestro no mueve los archivos anteriores: cópialos tú. El token de Moodle nunca está en esa carpeta.
+Abre una terminal nueva y vuelve a abrir la ventana para que la usen. Maestro no mueve los archivos anteriores: cópialos tú. El token de Moodle nunca está en esa carpeta. Las contraseñas de tus rutinas, tampoco, y cada carpeta de datos tiene las suyas: al cambiar tendrás que escribirlas otra vez.

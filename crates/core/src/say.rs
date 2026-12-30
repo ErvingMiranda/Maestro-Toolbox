@@ -5,6 +5,7 @@ use crate::{
     apps::App,
     limits::Report,
     machine::Machine,
+    routines::{RunView, Saved, State as RunState},
     space::Folder,
     when,
 };
@@ -124,6 +125,45 @@ pub fn apps(favorites: &[App], all: &[App]) -> String {
         out = format!("Favoritas\n{}\n\n", names(favorites));
     }
     out + &format!("Todas\n{}\n\nPara abrir una: mst abrir nombre", names(all))
+}
+
+pub fn routines(list: &[Saved], past: &[RunView], now: i64) -> String {
+    if list.is_empty() {
+        return "Todavía no tienes rutinas. Crea la primera en la sección Rutinas de la ventana: mst app".into();
+    }
+    let plain = |s: &Saved| s.routine.as_ref().map(|r| crate::plain(&r.name));
+    // Con dos que se llaman igual, el nombre no basta para ejecutar una.
+    let name = |s: &Saved| match &s.routine {
+        Some(r) if list.iter().filter(|o| plain(o) == plain(s)).count() > 1 => format!("{} (id:{})", r.name, s.id),
+        Some(r) => r.name.clone(),
+        None => s.id.clone(),
+    };
+    let wide = list.iter().map(|s| name(s).chars().count()).max().unwrap_or(0);
+    let row = |s: &Saved| {
+        let star = if s.memory.favorite { "★" } else { " " };
+        let last = past.iter().find(|v| v.routine == s.id).map(|v| {
+            let how = match v.state {
+                RunState::Done => "terminó bien",
+                RunState::Unfinished => "terminó, pero quedó algo por recoger",
+                RunState::Failed => "falló",
+                RunState::Interrupted => "se interrumpió",
+                _ => "se detuvo",
+            };
+            // Si terminó a medias ya se dice: de las demás, también importa.
+            let left = if v.can_clean && v.state != RunState::Unfinished { " · queda algo por recoger" } else { "" };
+            format!("{how} {}{left}", when::due(v.started, now))
+        });
+        let what = if s.error.is_some() { "no se puede leer".into() } else { last.unwrap_or("sin estrenar".into()) };
+        format!("{star} {:<wide$}  {what}", name(s))
+    };
+    let rows: Vec<String> = list.iter().map(row).collect();
+    format!("{}\n\nPara ejecutar una: mst rutina nombre", rows.join("\n"))
+}
+
+/// Cómo nombrar justo una cuando lo escrito encaja con varias.
+pub fn which(list: &[(String, String)]) -> String {
+    let rows: Vec<String> = list.iter().map(|(id, name)| format!("  rutina id:{id}  ({name})")).collect();
+    format!("Escribe cuál quieres:\n{}", rows.join("\n"))
 }
 
 pub fn machine(m: &Machine) -> String {
