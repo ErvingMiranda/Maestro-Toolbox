@@ -127,8 +127,7 @@ fn node(r: &mut Routine, root: &Path, part: &str) {
     let mut outputs = vec![within(part, "node_modules")];
     // Con varios paquetes, cada uno puede tener también su `node_modules`, y no se sabe cuáles hasta instalar.
     // Conservar solo el de arriba los dejaría con otras versiones: se instala siempre.
-    let pnpm = fs::read_to_string(dir.join("pnpm-workspace.yaml")).unwrap_or_default();
-    if !package["workspaces"].is_null() || pnpm.lines().any(|l| l.starts_with("packages:")) {
+    if several(&dir) {
         (inputs, outputs) = Default::default();
     }
     r.steps.push(Step {
@@ -157,6 +156,21 @@ fn node(r: &mut Routine, root: &Path, part: &str) {
         serve.env.insert("PORT".into(), port);
     }
     r.steps.push(serve);
+}
+
+/// ¿Se instala junto con otros paquetes del mismo proyecto? Puede decirlo esa carpeta o cualquiera de encima.
+fn several(dir: &Path) -> bool {
+    for d in dir.ancestors() {
+        let read = |f: &str| fs::read_to_string(d.join(f)).unwrap_or_default();
+        let package = serde_json::from_str::<Value>(&read("package.json")).unwrap_or_default();
+        if !package["workspaces"].is_null() || read("pnpm-workspace.yaml").lines().any(|l| l.starts_with("packages:")) {
+            return true;
+        }
+        if d.join(".git").exists() {
+            break;
+        }
+    }
+    false
 }
 
 fn python(r: &mut Routine, root: &Path, part: &str) {
@@ -262,6 +276,18 @@ fn lo_que_propone_sirve_tambien_la_segunda_vez() {
         let install = &steps(what)[0];
         assert_eq!((install.inputs.len(), install.outputs.len()), (saved, saved), "{what}");
     }
+    // Sin nada que arrancar arriba, se propone cada parte, y todas se instalan en la carpeta de arriba.
+    put("raiz/package.json", r#"{"workspaces":["web","api"]}"#);
+    put("raiz/web/package.json", r#"{"scripts":{"dev":"vite"}}"#);
+    put("raiz/api/package.json", r#"{"scripts":{"dev":"node ."}}"#);
+    for what in ["raiz", "raiz/web"] {
+        let steps = steps(what);
+        let mut install = steps.iter().filter(|s| s.label.starts_with("Instalar"));
+        assert!(steps.len() > 1 && install.all(|s| s.inputs.is_empty() && s.outputs.is_empty()), "{what}: {steps:#?}");
+    }
+    // Lo que haya fuera de su repositorio no llega a la copia.
+    put("raiz/web/.git", "gitdir: x");
+    assert_eq!(steps("raiz/web")[0].outputs.len(), 1);
     // Un programa que se usa no se cierra a la media hora.
     put("macro.docm", "");
     assert!(suggest(&dir.join("macro.docm")).unwrap_err().contains("docm"));

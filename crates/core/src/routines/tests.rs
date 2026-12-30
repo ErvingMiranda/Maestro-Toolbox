@@ -3902,9 +3902,9 @@ fn un_paso_que_publica_lo_hace_en_el_servidor_y_no_en_tu_carpeta() {
     assert_eq!(fingerprint(&repo), before, "escribió en tu repositorio");
     let there = git(&origin, &["for-each-ref", "--format=%(refname)", "refs/heads/publicado"]);
     assert_eq!(there, "refs/heads/publicado", "dijo que lo publicó y no está");
-    // Tus ramas no van con su nombre: subiría la tuya, y no la versión que se ejecuta.
-    let mine = git(&copy_of(&id), &["for-each-ref", "refs/heads"]);
-    assert!(mine.is_empty(), "{mine}");
+    // Tus ramas no van con su nombre: subiría la tuya, y no la versión que se ejecuta. La principal es la del servidor.
+    let mine = git(&copy_of(&id), &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"]);
+    assert_eq!(mine, format!("refs/heads/develop {}", git(&origin, &["rev-parse", "develop"])));
 
     // Lo de fuera no se publica aunque lo autorices a ejecutarse.
     let pull = git(&origin, &["rev-parse", "refs/pull/7/head"]);
@@ -3913,6 +3913,48 @@ fn un_paso_que_publica_lo_hace_en_el_servidor_y_no_en_tu_carpeta() {
     assert!(v.state == State::Failed && log(&v.id, 2).contains("no publica código de fuera"), "{}", log(&v.id, 2));
     let there = git(&origin, &["rev-parse", "refs/heads/publicado"]);
     assert_ne!(there, pull, "publicó código de fuera");
+    // Tampoco si escribe la dirección, la tenga tu proyecto para todo o solo para publicar.
+    let url = git(&repo, &["remote", "get-url", "origin"]);
+    let other = url.replace("origin.git", "espejo.git");
+    git(&repo, &["init", "-q", "--bare", &other]);
+    let direct = |to: &str| does("Directo", &["push", "-q", to, "HEAD:refs/heads/directo"]);
+    let mut r = get(&id).unwrap();
+    for (to, push) in [(url.trim_end_matches(".git"), None), ("origin", Some(&url)), ("origin", Some(&other))] {
+        if let Some(push) = push {
+            git(&repo, &["remote", "set-url", "--add", "--push", "origin", push]);
+        }
+        r.steps = vec![direct(to)];
+        save(r.clone()).unwrap();
+        let v = finish(&start(&id, Setup { source: Some(Source::Pull { number: 7 }), ..Setup::default() }).unwrap());
+        assert!(v.state == State::Failed && log(&v.id, 2).contains("no publica código de fuera"), "{}", log(&v.id, 2));
+        assert_eq!(git(Path::new(&url), &["for-each-ref", "refs/heads/directo"]), "", "{to} {push:?}");
+        assert_eq!(git(Path::new(&other), &["for-each-ref"]), "", "{to} {push:?}");
+    }
+    // Lo tuyo llega a todas, y lo que publique de otro repositorio va al suyo.
+    let third = url.replace("origin.git", "tercero.git");
+    git(&repo, &["clone", "-q", "--bare", &url, &third]);
+    r.steps = vec![
+        direct("origin"),
+        does("Traer otro", &["clone", "-q", &third, "otro"]),
+        does("Publicar otro", &["-C", "otro", "push", "-q", "origin", "HEAD:refs/heads/otro"]),
+    ];
+    save(r.clone()).unwrap();
+    let v = finish(&start(&id, remote("develop")).unwrap());
+    assert_eq!(v.state, State::Done, "{v:#?}");
+    let has = |at: &str, name: &str| !git(Path::new(at), &["for-each-ref", &format!("refs/heads/{name}")]).is_empty();
+    assert!(has(&url, "directo") && has(&other, "directo") && has(&third, "otro"));
+    assert!(!has(&url, "otro") && !has(&other, "otro"), "publicó otro proyecto en el tuyo");
+    git(&repo, &["config", "--unset-all", "remote.origin.pushurl"]);
+    // Con dos direcciones de siempre, también en las dos.
+    git(&repo, &["remote", "set-url", "--add", "origin", &other]);
+    r.steps = vec![does("Publicar", &["push", "-q", "origin", "HEAD:refs/heads/doble"])];
+    save(r.clone()).unwrap();
+    assert_eq!(finish(&start(&id, remote("develop")).unwrap()).state, State::Done);
+    assert!(has(&url, "doble") && has(&other, "doble"));
+    git(&repo, &["config", "--unset-all", "remote.origin.url"]);
+    git(&repo, &["remote", "set-url", "--add", "origin", &url]);
+    r.steps = vec![does("Publicar", &["push", "-q", "origin", "HEAD:refs/heads/publicado"])];
+    save(r).unwrap();
 
     // Una dirección relativa cuenta desde tu carpeta, y la que lleva una contraseña no la deja escrita en la copia.
     git(&repo, &["remote", "set-url", "origin", "../origin.git"]);
@@ -3972,6 +4014,10 @@ fn la_copia_se_escribe_con_los_ajustes_de_tu_repositorio() {
     assert!(log(&v.id, 3).contains("filter.alto.smudge") && !log(&v.id, 3).to_lowercase().contains("authorization"));
     let kept = git(&copy, &["config", "--list"]).to_lowercase();
     assert!(!kept.contains("authorization") && !kept.contains("filter.alto"), "{kept}");
+    // Lo que dice de con qué ajustes se escribió lo leen también las versiones de fuera, y un filtro puede llevar su clave.
+    let own = PathBuf::from(git(&copy, &["rev-parse", "--absolute-git-dir"]));
+    let how = fs::read_to_string(own.join("maestro-ajustes")).unwrap();
+    assert!(!how.is_empty() && !how.contains("tr a-z"), "{how}");
     // Al quitar un ajuste se vuelve a escribir también lo que no cambia entre versiones.
     git(&repo, &["config", "core.eol", "lf"]);
     finish(&start(&id, remote("develop")).unwrap());
@@ -3985,6 +4031,54 @@ fn la_copia_se_escribe_con_los_ajustes_de_tu_repositorio() {
     git(&copy, &["config", "filter.alto.smudge", "echo cambiado"]);
     finish(&start(&id, remote("develop")).unwrap());
     assert!(!git(&copy, &["config", "--list"]).contains("cambiado"));
+    // Tampoco si no se sabe cómo eran el primer día, como en un almacén de antes.
+    git(&copy, &["config", "filter.alto.smudge", "echo cambiado"]);
+    fs::remove_file(own.ancestors().nth(2).unwrap().join("maestro-config")).unwrap();
+    assert_eq!(finish(&start(&id, remote("develop")).unwrap()).state, State::Done);
+    assert!(!git(&copy_of(&id), &["config", "--list"]).contains("cambiado"));
+}
+
+/// Hay programas que miran qué cambió desde la rama principal, y la llaman por su nombre.
+#[test]
+fn en_la_copia_se_puede_comparar_con_la_rama_principal() {
+    let (origin, repo) = project("comparar");
+    let steps = vec![
+        does("Cambios", &["diff", "--name-only", "develop...HEAD"]),
+        does("Servidor", &["rev-parse", "origin/develop"]),
+    ];
+    let id = save(Routine { name: "Comparar".into(), repo: Some(repo.clone()), steps, ..Routine::default() }).unwrap();
+    let sha = git(&origin, &["rev-parse", "develop"]);
+    // Tu rama, sin haber preguntado nunca al servidor.
+    git(&repo, &["checkout", "-q", "develop"]);
+    commit(&repo, "mio.txt", "1", "Sin publicar");
+    let v = finish(&start(&id, local("develop", false)).unwrap());
+    assert_eq!(v.state, State::Done, "{v:#?}");
+    assert!(log(&v.id, 2).contains("mio.txt") && log(&v.id, 3).contains(&sha), "{}", log(&v.id, 3));
+    // Un paso la deja abierta y con algo suyo: la siguiente vuelve a tener la del servidor.
+    let copy = copy_of(&id);
+    git(&copy, &["checkout", "-q", "develop"]);
+    commit(&copy, "paso.txt", "1", "De un paso");
+    let v = finish(&start(&id, remote("feat/x")).unwrap());
+    assert_eq!(v.state, State::Done, "{v:#?}");
+    assert!(log(&v.id, 2).contains("version.txt") && !log(&v.id, 2).contains("paso.txt"), "{}", log(&v.id, 2));
+    assert_eq!(git(&copy, &["rev-parse", "develop"]), sha);
+    // Y si la tiene abierta otra en marcha, no se le mueve.
+    let mut r = get(&id).unwrap();
+    r.id.clear();
+    r.name = "En marcha".into();
+    let hold = step("Trabajar", "durar", &[("MS", "60000")]);
+    r.steps = vec![
+        does("Abrir", &["checkout", "-q", "develop"]),
+        does("Mover", &["reset", "-q", "--hard", "develop~1"]),
+        hold,
+    ];
+    let busy = start(&save(r).unwrap(), remote("develop")).unwrap();
+    until(&busy, "trabajar", |v| v.state.over() || state(v, "Trabajar") == Mark::Running);
+    let v = finish(&start(&id, remote("feat/x")).unwrap());
+    let there = git(&copy, &["rev-parse", "develop"]);
+    stop(&busy);
+    finish(&busy);
+    assert_eq!((v.state, there), (State::Done, git(&origin, &["rev-parse", "develop~1"])));
 }
 
 #[test]
@@ -4041,6 +4135,17 @@ fn una_copia_parcial_o_un_repositorio_dentro_de_otro_tambien_valen() {
     let v = finish(&start(&id, remote("vieja")).unwrap());
     assert_eq!(v.state, State::Done, "{v:#?}");
     assert_eq!(fs::read_to_string(copy_of(&id).join("version.txt")).unwrap(), "de antes");
+    // Lo de fuera se escribe sin tus credenciales, y lo que falte hay que descargarlo antes con ellas.
+    let enter = repo.with_file_name("entrar.sh");
+    let at = repo.parent().unwrap().to_string_lossy().replace('\\', "/");
+    fs::write(&enter, format!("[ \"$1\" = -G ] && exit 1\ncd '{at}' && eval \"$2\"\n")).unwrap();
+    git(&part, &["remote", "set-url", "origin", "git@demo:origin.git"]);
+    git(&part, &["config", "core.sshCommand", &format!("sh '{}'", enter.to_string_lossy().replace('\\', "/"))]);
+    let pull = git(&origin, &["rev-parse", "refs/pull/7/head"]);
+    remember(&id, |m| m.trusted.push(pull)).unwrap();
+    let v = finish(&start(&id, Setup { source: Some(Source::Pull { number: 7 }), ..Setup::default() }).unwrap());
+    assert_eq!(v.state, State::Done, "{v:#?}");
+    assert_eq!(fs::read_to_string(copy_of(&id).join("deps.lock")).unwrap(), "de fuera");
 
     // Lo que tiene su propio Git no viaja en un commit: la carpeta llega vacía, y se dice.
     git(&repo, &["checkout", "-q", "develop"]);
@@ -4153,6 +4258,13 @@ fn lo_que_guarda_git_lfs_llega_a_la_copia() {
     let before = count();
     assert_eq!(runs(local("mia", true)), "sin confirmar");
     assert_eq!(count(), before, "guardó algo en tu repositorio");
+    // Hay quien guarda todo eso en otro disco.
+    let apart = repo.with_file_name("aparte");
+    fs::rename(repo.join(".git/lfs"), &apart).unwrap();
+    git(&repo, &["config", "lfs.storage", &apart.to_string_lossy()]);
+    assert_eq!(runs(local("mia", false)), "sin publicar");
+    fs::write(repo.join("modelo.bin"), "otra vez sin confirmar").unwrap();
+    assert_eq!(runs(local("mia", true)), "otra vez sin confirmar");
 }
 
 // --- Lo que una ejecución deja a la siguiente ---
@@ -4217,6 +4329,8 @@ fn una_opcion_que_solo_lee_un_script_tambien_cuenta() {
     // Otra que empieza igual es otra, y la carpeta de datos de Maestro no es una opción.
     assert_eq!(runs(r("$MAESTRO_DESTINO_FINAL", "destino")).state, State::Done);
     assert_eq!(runs(r("$MAESTRO_HOME", "home")).state, State::Done);
+    // En minúsculas y sin nada delante es el nombre de otra cosa, como un archivo o una función.
+    assert_eq!(runs(r("import maestro_destino", "destino")).state, State::Done);
 
     // Y lo instalado con otro valor no se da por hecho, lo escriba como lo escriba.
     let base = layer("Instalar", "deps.lock", &["x"], "escribe x/a=1");
@@ -4299,8 +4413,16 @@ fn hacer_contrasena_una_opcion_avisa_si_un_registro_no_se_puede_limpiar() {
     fs::remove_dir(&blocked).unwrap();
     assert!(e.contains("borra el historial"), "{e}");
     assert_eq!(get(&id).unwrap().controls[0].kind, ControlKind::Text, "sin limpiarlo no se da por hecho");
+    // Si el que no se deja es el registro de un paso, al volver a guardar todavía se sabe qué hay que quitar de él.
+    fs::write(past.join("0.txt"), "dijo inventada-7").unwrap();
+    let blocked = past.join(format!("0.txt.{}.tmp", std::process::id()));
+    fs::create_dir(&blocked).unwrap();
+    save(now.clone()).unwrap_err();
+    fs::remove_dir(&blocked).unwrap();
     save(now).unwrap();
     assert!(!said().contains("inventada-7"));
+    let log = fs::read_to_string(past.join("0.txt")).unwrap();
+    assert!(log.starts_with("dijo") && !log.contains("inventada-7"), "{log}");
 }
 
 // --- Garantías que nadie comprobaba ---
@@ -4401,7 +4523,13 @@ fn aparte_al_cerrar() {
     r.finally.clear();
     save(r.clone()).unwrap();
     let runs: Vec<String> = (0..22).map(|_| finish(&start(&r.id, Setup::default()).unwrap()).id).collect();
-    let kept: Vec<String> = history().into_iter().filter(|v| v.routine == r.id).map(|v| v.id).collect();
+    // Las que sobran se borran cuando ya nadie espera.
+    let kept = || history().into_iter().filter(|v| v.routine == r.id).map(|v| v.id).collect::<Vec<_>>();
+    let limit = Instant::now() + Duration::from_secs(10);
+    while kept().len() > 21 && Instant::now() < limit {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let kept = kept();
     assert!(kept.contains(&left.id) && kept.contains(&runs[21]) && !kept.contains(&runs[0]), "{kept:?}");
     assert_eq!(kept.len(), 21);
     // Los enlaces de una terminada se pueden volver a abrir.

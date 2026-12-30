@@ -421,7 +421,11 @@ impl Routine {
 }
 
 /// Una variable de Maestro en lo que se ejecuta, con su nombre entero.
-static VARIABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bMAESTRO_\w+").expect("regex fija"));
+/// En Windows, y en PowerShell, da igual cómo se escriba; pero en minúsculas y sin nada delante, `maestro_web` puede ser una
+/// imagen o un archivo.
+static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(\$\{?|%|!|env:)(maestro_\w+)|(?-i)()\b(MAESTRO_[A-Z0-9_]+)\b").expect("regex fija")
+});
 
 impl Step {
     /// Solo los campos que usa este tipo de paso.
@@ -457,11 +461,10 @@ impl Step {
         self.texts().iter().any(|t| steps::names(t).is_ok_and(|n| n.contains(&id)))
     }
 
-    /// ¿Lee algún programa suyo la variable de ese dato? El nombre entero: `MAESTRO_DESTINO_2` es de otro. En Windows, y en
-    /// PowerShell, da igual cómo se escriba.
+    /// ¿Lee algún programa suyo la variable de ese dato? El nombre entero: `MAESTRO_DESTINO_2` es de otro.
     fn reads(&self, id: &str) -> bool {
         let var = run::variable(id);
-        let named = |t: &String| VARIABLE.find_iter(t).any(|m| m.as_str().eq_ignore_ascii_case(&var));
+        let named = |t: &String| VARIABLE.captures_iter(t).any(|c| c.extract::<2>().1[1].eq_ignore_ascii_case(&var));
         !run::MINE.contains(&var.as_str()) && [&self.script].into_iter().chain(self.texts()).any(named)
     }
 
@@ -483,8 +486,9 @@ impl Step {
         };
         let var = |t: &mut String| {
             let put = |m: &regex::Captures| {
-                let new = list.iter().find(|(was, _)| run::variable(was).eq_ignore_ascii_case(&m[0]));
-                new.map_or_else(|| m[0].to_string(), |(_, now)| run::variable(now))
+                let (all, [sign, name]) = m.extract();
+                let new = list.iter().find(|(was, _)| run::variable(was).eq_ignore_ascii_case(name));
+                new.map_or_else(|| all.to_string(), |(_, now)| format!("{sign}{}", run::variable(now)))
             };
             *t = VARIABLE.replace_all(t, put).into_owned();
         };

@@ -688,19 +688,25 @@ pub(super) fn revise(
             let said = v.steps.iter_mut().map(|s| &mut s.detail).chain(&mut v.notes).chain(&mut v.problem);
             let said = said.chain(v.links.iter_mut().map(|l| &mut l.target));
             said.chain(v.chosen.iter_mut().map(|(_, word)| word)).for_each(|t| *t = hide(t));
+            // Hasta que no estén limpios todos, aquí sigue el valor: sin él, al volver a guardar no se sabría qué quitar.
+            let mut clear = Ok(());
             for n in 0..v.steps.len() {
                 let text = match fs::read(past(&v.id).join(format!("{n}.txt"))) {
                     Ok(b) => String::from_utf8_lossy(&b).into_owned(),
                     Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                     Err(e) => {
-                        done = done.and(Err(e.to_string()));
+                        clear = clear.and(Err(e.to_string()));
                         continue;
                     }
                 };
                 let clean = hide(&text);
                 if clean != text {
-                    done = done.and(store::write(&file(&format!("{n}.txt")), &clean));
+                    clear = clear.and(store::write(&file(&format!("{n}.txt")), &clean));
                 }
+            }
+            if clear.is_err() {
+                done = done.and(clear);
+                continue;
             }
         }
         rename_keys(&mut v.setup.values, renamed);
