@@ -30,17 +30,11 @@ FunctionEnd
 !macro NSIS_HOOK_POSTINSTALL
   InitPluginsDir
   !insertmacro MAESTRO_PATH add
-  ${If} $MaestroTecla > 0
-    ClearErrors
-    FileOpen $0 "$SMPROGRAMS\Maestro.lnk" a
-    ${IfNot} ${Errors}
-      FileSeek $0 64
-      FileWriteByte $0 $MaestroTecla
-      FileWriteByte $0 $MaestroModificador
-      FileClose $0
-      ; Windows vuelve a leer el acceso directo: SHCNE_UPDATEITEM con SHCNF_PATHW.
-      System::Call 'shell32::SHChangeNotify(i 0x2000, i 5, w "$SMPROGRAMS\Maestro.lnk", p 0)'
-    ${EndIf}
+  ${If} $MaestroModificador = 6 ; Ctrl y Alt
+    IntFmt $0 "%c" $MaestroTecla
+    ; Con `mst` y no escribiendo los bytes: así Windows además lo activa.
+    nsExec::ExecToLog '"$INSTDIR\mst.exe" atajo $0'
+    Pop $0
   ${EndIf}
 !macroend
 
