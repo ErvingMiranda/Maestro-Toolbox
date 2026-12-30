@@ -87,6 +87,7 @@ function view(id) {
   opening++;
   // La respuesta es de la pantalla donde se dio, y la bandeja vive en Inicio.
   if ($(id).hidden) $('answer').replaceChildren();
+  const from = document.activeElement?.closest('.view');
   $('widgets').hidden = $('tray').hidden = id !== 'start';
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== id;
   $('win').classList.toggle('reading', id === 'reader');
@@ -96,6 +97,8 @@ function view(id) {
   leave?.();
   leave = null;
   if (id !== 'reader') current = null;
+  // Si pulsaste algo de la pantalla que se va, el foco se iría con ella: pasa al título de la nueva.
+  if (from && from.id !== id) $(id).querySelector('h2[tabindex]')?.focus({ preventScroll: true });
 }
 
 let settle = null; // a quien espera la pregunta abierta

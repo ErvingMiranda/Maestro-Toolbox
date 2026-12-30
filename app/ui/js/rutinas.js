@@ -585,7 +585,7 @@ function routineCard(s) {
       const source = await chooseVersion(s.id);
       if (!source) return;
       keepSource(s.id, source);
-      paintCards();
+      keeping($('ru-list'), paintCards);
     });
     b.className = 'version';
     b.title = 'Elegir otra versión';

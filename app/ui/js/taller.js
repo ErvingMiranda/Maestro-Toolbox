@@ -529,15 +529,15 @@ function repaint() {
   addEventListener('pointerup', () => setTimeout(later), { once: true, capture: true });
 }
 
-// Qué campo tiene el foco, contado dentro de su pieza, para devolvérselo al rehacer el formulario.
-const pieces = () => [...$('ru-form').querySelectorAll('.piece')];
-function focused() {
+// Qué campo tiene el foco, contado dentro de su pieza, para devolvérselo al rehacer el formulario u otro trozo.
+const pieces = (root = $('ru-form')) => [...root.querySelectorAll('.piece')];
+function focused(root = $('ru-form')) {
   const a = document.activeElement;
-  if (!$('ru-form').contains(a)) return null;
+  if (!root.contains(a)) return null;
   const home = a.closest('.piece'),
-    same = [...(home ?? $('ru-form')).querySelectorAll(a.tagName)].filter(x => x.closest('.piece') === home);
+    same = [...(home ?? root).querySelectorAll(a.tagName)].filter(x => x.closest('.piece') === home);
   return {
-    piece: pieces().indexOf(home),
+    piece: pieces(root).indexOf(home),
     tag: a.tagName,
     n: same.indexOf(a),
     open: !!a.closest('details'),
@@ -545,16 +545,23 @@ function focused() {
     to: a.selectionEnd,
   };
 }
-function refocus(at, jump) {
+function refocus(at, jump, root = $('ru-form')) {
   if (!at) return;
-  const all = pieces(),
+  const all = pieces(root),
     home = at.piece < 0 ? null : all[Math.min(at.piece + jump, all.length - 1)],
-    same = [...(home ?? $('ru-form')).querySelectorAll(at.tag)].filter(x => x.closest('.piece') === home),
+    same = [...(home ?? root).querySelectorAll(at.tag)].filter(x => x.closest('.piece') === home),
     x = same[at.n];
   if (x && at.open) x.closest('details')?.setAttribute('open', '');
   (x && !x.disabled ? x : home?.querySelector('input'))?.focus({ preventScroll: true });
   // Solo los campos de texto tienen cursor.
   if (Number.isInteger(at.from) && Number.isInteger(x?.selectionStart)) x.setSelectionRange(at.from, at.to);
+}
+
+// Rehace un trozo de otra pantalla sin que el foco se pierda con lo que se quita.
+function keeping(root, paint) {
+  const at = onChanges() ? null : focused(root);
+  paint();
+  refocus(at, 0, root);
 }
 
 // `jump` es cuántos sitios se movió la pieza que tenía el foco.
@@ -688,8 +695,8 @@ async function editRoutine(r, note = '', from = null) {
   arriving = from;
   original = from ? '' : JSON.stringify(draft);
   had = new Map(r.id || from ? draft.controls.map(c => [c.id, c]) : []);
-  view('ru-editor');
   $('ru-etitle').textContent = r.id ? `Editar ${r.name}` : 'Nueva rutina';
+  view('ru-editor');
   $('ru-say').textContent = note;
   saving(false);
   asText(false);

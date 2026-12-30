@@ -1896,3 +1896,120 @@ test('una configuración guardada no se olvida ni se reemplaza sin preguntar', a
   await press(p.side, '×');
   assert.deepEqual(sent().at(-1), { drop: 'Con demo' });
 });
+
+// Teclado y lector: lo que tiene el foco desaparece al cambiar de pantalla o al rehacer un trozo.
+const outside = (id, sel) => Object.assign(node('button'), { closest: s => (s === sel ? id : null) });
+// Deja buscar por etiqueta dentro de un elemento, como en la página.
+const findable = box =>
+  Object.assign(box, { querySelectorAll: tag => all(box).filter(x => x !== box && x.tag === tag) });
+
+test('al cambiar de pantalla el foco va al título de la nueva', async () => {
+  const p = await inside();
+  const id = name => Object.assign(p.run(`$('${name}')`), { id: name });
+  const list = id('rutinas'),
+    editor = id('ru-editor');
+  const title = id('ru-etitle'),
+    own = id('rutina');
+  editor.querySelector = sel => (sel === 'h2[tabindex]' ? title : null);
+  // De la lista a una rutina. Su título se escribe después, así que no se anuncia el de la anterior.
+  own.hidden = true;
+  active = outside(list, '.view');
+  p.run("openRoutine('web')");
+  await settle();
+  const h2 = all(p.ids.get('ru-head')).find(x => x.tag === 'h2');
+  assert.deepEqual([h2.id, h2.textContent, h2.tabIndex], ['ru-name', 'Web', -1]);
+  assert.equal(active, p.ids.get('ru-name'));
+  // Mientras se lee la que se abre, tampoco queda a la vista el título de la anterior.
+  p.run("openRoutine('web', 'e1')");
+  assert.equal(p.ids.get('ru-head').children.length, 0);
+  await settle();
+  // Si ya estaba delante, no se mueve de donde lo tenías.
+  own.hidden = false;
+  const here = (active = node('input'));
+  p.run("openRoutine('web')");
+  await settle();
+  assert.equal(active, here);
+  // Al editor.
+  title.focus = () => (active = [title.textContent]);
+  active = outside(own, '.view');
+  await p.run("editRoutine(structuredClone(saved('web').routine))");
+  assert.deepEqual(active, ['Editar Web']);
+  // Desde el menú, que sigue ahí, el foco se queda en él. Y dentro de la misma pantalla, también.
+  for (const from of [node('button'), outside(editor, '.view')]) {
+    active = from;
+    p.run("view('ru-editor')");
+    assert.equal(active, from);
+  }
+});
+
+test('rehacer un trozo no pierde el foco', async () => {
+  const setup = { source: null, values: { demo: 'true' } };
+  const p = await inside({
+    memory: { presets: [{ name: 'Con demo', setup }] },
+    history: [past({ id: 'e0', state: 'done' })],
+  });
+  for (const id of ['ru-side', 'ru-head', 'ru-past', 'ru-tabs', 'ru-list']) findable(p.run(`$('${id}')`));
+  const has = (box, text) => all(box).find(x => x.tag === 'button' && texts(x).includes(text));
+  // El botón que pulsas se rehace, y el foco pasa al que ocupa su sitio.
+  const use = (active = has(p.side, 'Con demo'));
+  await use.onclick();
+  assert.notEqual(active, use);
+  assert.equal(active, has(p.side, 'Con demo'));
+  const past1 = (active = p.ids.get('ru-past').children[1].children[0].children[0]);
+  past1.onclick();
+  assert.notEqual(active, past1);
+  assert.equal(active, p.ids.get('ru-past').children[1].children[0].children[0]);
+  const tab = (active = has(p.ids.get('ru-tabs'), 'Qué hará la próxima'));
+  tab.onclick();
+  assert.notEqual(active, tab);
+  assert.equal(active, has(p.ids.get('ru-tabs'), 'Qué hará la próxima'));
+  // Fuera de lo que se rehace, no se toca.
+  const away = (active = node('input'));
+  p.run('paintSetup(); paintRun(true)');
+  assert.equal(active, away);
+});
+
+test('elegir versión no pierde el foco, ni en su tarjeta ni con el interruptor que llega después', async () => {
+  const p = await inside({
+    routine: { repo: 'C:/web', folder: null },
+    routine_changes: () => 2,
+    routine_versions: () => ({ main: 'main', branches: [] }),
+  });
+  const list = findable(p.run("$('ru-list')"));
+  p.run('paintCards()');
+  p.run("chooseVersion = async () => ({ from: 'remote', name: 'dos' })");
+  const version = () => all(list).find(x => x.className === 'version');
+  const was = (active = version());
+  await was.onclick();
+  assert.match(texts(version()), /dos/);
+  assert.notEqual(active, was);
+  assert.equal(active, version());
+
+  findable(p.side);
+  p.run('info => versions.set("web", info)')({
+    main: 'main',
+    branches: [{ name: 'main', local: tip(1), remote: null, worktree: 'C:/web' }],
+  });
+  p.run("saved('web').memory.last.source = null; paintSetup()");
+  await settle();
+  const toggle = () => all(field(p.side, 'Incluir 2 archivos')).find(x => x.tag === 'input');
+  const old = (active = toggle());
+  old.closest = s => (s === '.which .toggle' ? old : null);
+  old.checked = true;
+  old.onchange();
+  // Mientras no llega, el foco no pasa a otra opción que ocupe su sitio.
+  assert.equal(active, old);
+  await settle();
+  assert.notEqual(toggle(), old);
+  assert.equal(active, toggle());
+
+  // Al abrirla, sus ramas llegan más tarde y se rehace el botón donde ya podías estar.
+  p.side.querySelector = () =>
+    Object.assign(p.side.children[0], { replaceWith: x => p.side.children.splice(0, 1, x) });
+  p.run("openRoutine('web')");
+  const early = (active = p.side.children[0].children.find(x => x.tag === 'button'));
+  await settle();
+  const late = p.side.children[0].children.find(x => x.tag === 'button');
+  assert.notEqual(late, early);
+  assert.equal(active, late);
+});

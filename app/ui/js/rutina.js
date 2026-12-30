@@ -5,6 +5,8 @@ let shown = { id: null, run: null }; // qué rutina se ve y, si toca, qué ejecu
 const versions = new Map(); // rutina → lo último que se supo de sus ramas
 
 async function openRoutine(id, run) {
+  const came = $('rutina').hidden;
+  if (came) $('ru-head').replaceChildren(); // el título de la anterior no se anuncia
   view('rutina');
   const mine = opening;
   if (!saved(id) || run) await readShelf();
@@ -15,6 +17,7 @@ async function openRoutine(id, run) {
   $('ru-stage').replaceChildren();
   ahead = null;
   paintSetup();
+  if (came) $('ru-name').focus({ preventScroll: true });
   paintRun(true);
   $('ru-side').scrollTop = 0;
   beacon(false);
@@ -27,16 +30,17 @@ async function openRoutine(id, run) {
     versions.set(id, { error: String(e), branches: [] });
   }
   // Solo la versión: rehacerlo todo borraría lo que estuvieras escribiendo en una opción.
-  if (mine === opening)
-    $('ru-side')
-      .querySelector('.which')
-      ?.replaceWith(versionBox(saved(id)));
+  const which = mine === opening && $('ru-side').querySelector('.which');
+  if (which) keeping($('ru-side'), () => which.replaceWith(versionBox(saved(id))));
 }
 
 // --- Lo que se elige ---
 
+// El interruptor de los archivos sin confirmar llega después que lo demás: si tenía el foco, se le devuelve entonces.
+const onChanges = () => !!document.activeElement?.closest('.which .toggle');
 function versionBox(s) {
-  const box = el('section', 'which'),
+  const held = onChanges(),
+    box = el('section', 'which'),
     info = versions.get(s.id),
     source = s.memory.last.source,
     pick = button('', async () => {
@@ -88,7 +92,9 @@ function versionBox(s) {
         const label = n === 1 ? 'Incluir 1 archivo sin confirmar' : `Incluir ${n} archivos sin confirmar`,
           help = 'Se copian tal como están ahora. Tu carpeta no cambia.',
           set = v => useSource({ from: 'local', name, dirty: v === 'true' });
-        box.append(optionField(s.id, { id: '', label, help, kind: 'switch' }, String(dirty), set));
+        const toggle = optionField(s.id, { id: '', label, help, kind: 'switch' }, String(dirty), set);
+        box.append(toggle);
+        if (held) toggle.lastChild.focus({ preventScroll: true });
       })
       .catch(() => {});
   }
@@ -157,7 +163,7 @@ function paintSetup() {
   $('ru-head').replaceChildren(
     button('‹ Rutinas', VIEWS.rutinas),
     sigil(r.name, r.icon),
-    Object.assign(el('h2', '', r.name), { tabIndex: -1 }),
+    Object.assign(el('h2', '', r.name), { id: 'ru-name', tabIndex: -1 }),
     starButton(s.id, s.memory.favorite, () => paintSetup()),
   );
   $('ru-tools').replaceChildren(
@@ -184,7 +190,7 @@ function paintSetup() {
     parts.push(box);
   }
   if (r.repo || r.controls.length) parts.push(presetBox(s));
-  $('ru-side').replaceChildren(...parts);
+  keeping($('ru-side'), () => $('ru-side').replaceChildren(...parts));
   $('ru-both').classList.toggle('plain', !parts.length);
   paintGo();
 }
@@ -498,27 +504,22 @@ function paintRun(whole) {
     b.setAttribute('aria-pressed', String(shown.run === run));
     return b;
   };
-  $('ru-tabs').replaceChildren(
-    ...mine.map(r => {
-      const b = tab(r.version ? versionTag(r.version) : 'En marcha', r.id);
-      b.dataset.state = r.state;
-      return b;
-    }),
-    tab('Qué hará la próxima', null),
-  );
+  const tabs = mine.map(r => {
+    const b = tab(r.version ? versionTag(r.version) : 'En marcha', r.id);
+    b.dataset.state = r.state;
+    return b;
+  });
+  keeping($('ru-tabs'), () => $('ru-tabs').replaceChildren(...tabs, tab('Qué hará la próxima', null)));
   $('ru-past').hidden = !past.length;
   const list = el('ol');
   list.append(...past.map(pastRow));
-  $('ru-past').replaceChildren(
-    el('h3', '', 'Anteriores'),
-    list,
-    button('Olvidar el historial', async () => {
-      const what = el('p', '', 'Se borran sus registros. Lo que quede por recoger se conserva.');
-      if (!(await ask('¿Olvidar el historial?', [what], 'Olvidar'))) return;
-      await invoke('routine_forget', { id: s.id });
-      await readShelf();
-      paintRun(true);
-    }),
-  );
+  const forget = button('Olvidar el historial', async () => {
+    const what = el('p', '', 'Se borran sus registros. Lo que quede por recoger se conserva.');
+    if (!(await ask('¿Olvidar el historial?', [what], 'Olvidar'))) return;
+    await invoke('routine_forget', { id: s.id });
+    await readShelf();
+    paintRun(true);
+  });
+  keeping($('ru-past'), () => $('ru-past').replaceChildren(el('h3', '', 'Anteriores'), list, forget));
   paintGo();
 }
