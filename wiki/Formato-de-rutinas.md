@@ -133,7 +133,7 @@ Saltar pasos no cambia el resultado: queda lo mismo que saldría empezando de ce
 - Lo que dejó un paso que esta vez no toca por sus condiciones se quita, también si es un paso `copy`. Así no queda nada de una opción que apagaste.
 - Si un paso usa algo que trae un paso `copy`, se repite siempre. Y con él, lo que deje cosas en su misma carpeta.
 
-Para eso Maestro se fía de `outputs`, así que escríbelo en todos los pasos que dejan algo, aunque se repitan siempre. Un paso con `outputs` y sin `inputs` trabaja sobre lo que ya dejó: sirve para una compilación que aprovecha la anterior. Si encima hay otro con `inputs` que escribe en la misma carpeta, se empieza de cero cada vez. Para conservarla, pon `inputs` en los dos.
+Para eso Maestro se fía de `outputs`, así que escríbelo en todos los pasos que dejan algo, aunque se repitan siempre. Un paso con `outputs` y sin `inputs` trabaja sobre lo que ya dejó: sirve para una compilación que aprovecha la anterior. Si encima hay otro con `inputs` que escribe en la misma carpeta, se empieza de cero cada vez. Para seguir aprovechándola, haz que el de encima deje lo suyo en una carpeta que cree él, como `x/extra`. Con `inputs` en los dos solo se salta cuando no cambió nada.
 
 Los nombres de `inputs` cuentan con sus mayúsculas. Si uno no existe en esa versión, la rutina sigue y te avisa: no podría enterarse de sus cambios.
 
