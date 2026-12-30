@@ -20,7 +20,7 @@ ureq = { version = "3", default-features = false, features = ["rustls", "platfor
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Media_Control",
     "Storage_Streams",
     "Win32_Graphics_Gdi",
