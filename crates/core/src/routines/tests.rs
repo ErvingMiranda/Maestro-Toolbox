@@ -27,9 +27,11 @@ pub(super) mod vault {
         }
         Ok(get(id, control))
     }
+    /// Las que el almacén se niega a guardar.
+    pub static FULL: Mutex<Vec<String>> = Mutex::new(Vec::new());
     pub fn set(id: &str, control: &str, value: Option<&str>) -> Result<(), String> {
         let key = format!("{id}/{control}");
-        if value.is_none() && STUCK.lock().unwrap().contains(&key) {
+        if if value.is_none() { &STUCK } else { &FULL }.lock().unwrap().contains(&key) {
             return Err("El almacén no contesta.".into());
         }
         match value {
@@ -408,8 +410,16 @@ fn aparte() {
 
 #[test]
 fn una_sola_ventana_ejecuta_y_la_carpeta_se_puede_cambiar() {
-    let args = HELPER.map(|a| if a.ends_with("ayudante") { "routines::tests::aparte" } else { a });
-    let out = Command::new(env::current_exe().unwrap()).args(args).env_remove("MAESTRO_HOME").output().unwrap();
+    in_another_process("routines::tests::aparte");
+}
+
+fn in_another_process(test: &'static str) {
+    let args = HELPER.map(|a| if a.ends_with("ayudante") { test } else { a });
+    let log = env::temp_dir().join(format!("maestro-abierto-{}.txt", test.replace(':', "")));
+    let _ = fs::remove_file(&log);
+    let mut cmd = Command::new(env::current_exe().unwrap());
+    let out = cmd.args(args).env_remove("MAESTRO_HOME").env("MAESTRO_UI_LOG", &log).output().unwrap();
+    let _ = fs::remove_file(&log);
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }
 
@@ -743,6 +753,12 @@ fn project(name: &str) -> (PathBuf, PathBuf) {
     (origin, repo)
 }
 
+/// Sin ese programa no se puede comprobar. En la integración continua tiene que estar: allí es un fallo.
+fn absent(program: &str) {
+    assert!(env::var_os("CI").is_none(), "falta {program}");
+    eprintln!("Sin comprobar: falta {program}.");
+}
+
 /// Todo lo que un repositorio tuyo no debería ver cambiar.
 fn fingerprint(repo: &Path) -> String {
     let ask = |args: &[&str]| git(repo, args);
@@ -1035,6 +1051,14 @@ fn el_codigo_de_fuera_pide_permiso_y_no_recibe_tus_datos() {
     assert_eq!((kinds, state(&v, "Instalar")), (vec![false, true], Mark::Done));
     let said = log(&run, 5);
     assert!(said.contains("\nclave= token= cuaderno=\npase=\n"), "{said}");
+    // Con el mismo commit elegido por su número tampoco se cuela: no está en ninguna rama tuya.
+    remember(&id, |m| m.trusted.clear()).unwrap();
+    let sha = git(&origin, &["rev-parse", "refs/pull/7/head"]);
+    let run = start(&id, Setup { source: Some(Source::Commit { sha }), ..Setup::default() }).unwrap();
+    until(&run, "preguntar por el commit", |v| v.state == State::Asking);
+    answer(&run, true);
+    assert_eq!(finish(&run).state, State::Done);
+    assert!(log(&run, 5).contains("\nclave= token= cuaderno=\npase=\n"));
     // El permiso vale para ese commit exacto, y solo para ese.
     assert_eq!(finish(&start(&id, pull()).unwrap()).state, State::Done);
     let other = repo.with_file_name("ajeno");
@@ -1357,7 +1381,7 @@ fn lo_que_esta_dentro_de_un_proyecto_se_propone_en_una_copia() {
     let r = suggest(&repo.join("tareas/{rama}/mirar.py")).unwrap();
     assert_eq!((&r.repo, r.steps[0].kind, &r.folder), (&Some(repo.clone()), Kind::Run, &None));
     if steps::locate(if cfg!(windows) { "python" } else { "python3" }, None).is_none() {
-        return; // sin Python en el equipo no se puede comprobar más
+        return absent("Python");
     }
     let id = save(r).unwrap();
     let here = Setup { source: Some(Source::Local { name: "develop".into(), dirty: false }), ..Setup::default() };
@@ -1925,6 +1949,17 @@ fn cambiar_un_identificador_se_lleva_lo_suyo() {
     vault::STUCK.lock().unwrap().retain(|k| !k.starts_with(&id));
     assert_eq!((store::read(&file(&id)), store::read(&memory_file(&id))), before);
     assert_eq!(vault::get(&id, "clave").as_deref(), Some("inventada-1"));
+    // Tampoco se pierde si se niega después, al guardarla con el nombre nuevo. Y si no hay forma, se dice.
+    let full = |keys: &[&str]| {
+        vault::FULL.lock().unwrap().extend(keys.iter().map(|k| format!("{id}/{k}")));
+        let e = save_renamed(r.clone(), &names).unwrap_err();
+        vault::FULL.lock().unwrap().retain(|k| !k.starts_with(&id));
+        assert_eq!((store::read(&file(&id)), store::read(&memory_file(&id))), before);
+        (e.contains(LOST), vault::get(&id, "clave"), vault::get(&id, "cuenta"))
+    };
+    assert_eq!(full(&["cuenta"]), (false, Some("inventada-1".into()), None));
+    assert_eq!(full(&["cuenta", "clave"]), (true, None, None));
+    set_secret(&id, "clave", Some("inventada-1")).unwrap();
     save_renamed(r.clone(), &names).unwrap();
     assert_eq!((vault::get(&id, "clave"), vault::get(&id, "cuenta").as_deref()), (None, Some("inventada-1")));
     let m = memory(&id);
@@ -2282,7 +2317,7 @@ fn recoger_y_ejecutar_no_se_cruzan() {
     stop(&b);
     assert!(!finish(&b).can_clean);
     // Y al revés: la que empieza mientras se recoge espera a que se termine de apagar.
-    let cleaning = {
+    let collects = {
         let a = a.clone();
         thread::spawn(move || clean(&a))
     };
@@ -2291,8 +2326,9 @@ fn recoger_y_ejecutar_no_se_cruzan() {
         assert!(began.elapsed().as_secs() < 20);
         thread::sleep(Duration::from_millis(5));
     }
+    assert!(cleaning(), "cerrar Maestro ahora la dejaría a medias");
     let c = go();
-    cleaning.join().unwrap().unwrap();
+    collects.join().unwrap().unwrap();
     let said = |what: &str, run: &str| format!("{what} {run}");
     assert_eq!(
         lines(&notes),
@@ -2543,7 +2579,8 @@ fn otra_carpeta_de_datos_usa_otras_contrasenas() {
     let dir = place("casas");
     // La de siempre conserva el nombre con el que ya se guardaron.
     assert_eq!(credential(None, "web", "clave"), "web/clave");
-    let of = |p: PathBuf| credential(Some(p), "web", "clave");
+    assert_eq!(credential(Some("".into()), "web", "clave"), "web/clave");
+    let of = |p: PathBuf| credential(Some(p.into()), "web", "clave");
     assert!(of(dir.join("a")).ends_with("/web/clave") && of(dir.join("a")) != of(dir.join("b")));
     // Escrita de otra forma, y antes o después de existir, es la misma.
     let before = of(dir.join("a"));
@@ -2863,7 +2900,13 @@ fn los_servicios_no_se_estorban() {
     // Uno que cae pronto y se descubre tarde, porque una copia no los vigila, se reabre igual.
     let big = dir.join("grande");
     fs::create_dir(&big).unwrap();
-    (0..1500).for_each(|f| fs::write(big.join(f.to_string()), "x").unwrap());
+    // Los bastantes para que copiarlos dure más de tres segundos, sea como sea el disco.
+    let start = Instant::now();
+    let mut files = 0;
+    while files < 1500 || start.elapsed().as_millis() < 3500 {
+        fs::write(big.join(files.to_string()), "x").unwrap();
+        files += 1;
+    }
     let copy =
         Step { kind: Kind::Copy, label: "Copiar".into(), from: "grande".into(), to: "copia".into(), ..Step::default() };
     let c = go("Se descubre tarde", vec![serve("D", "duerme 1800|falla;duerme 60000", again(3)), copy]);
@@ -3188,7 +3231,9 @@ fn lo_que_se_recorto_tampoco_ensena_media_contrasena() {
 
 #[test]
 fn quien_deja_de_escribir_no_se_ha_cerrado() {
-    let Some(python) = ["python", "python3"].into_iter().find(|p| steps::locate(p, None).is_some()) else { return };
+    let Some(python) = ["python", "python3"].into_iter().find(|p| steps::locate(p, None).is_some()) else {
+        return absent("Python");
+    };
     let times = place("calla").join("veces");
     // Cierra su salida nada más abrirse, y se cae cuando ya llevaba un rato funcionando.
     let script = "import os, time\nopen(os.environ['ARCHIVO'], 'a').write('x\\n')\nos.close(1)\nos.close(2)\ntime.sleep(4)\nos._exit(1)";
@@ -4256,4 +4301,118 @@ fn hacer_contrasena_una_opcion_avisa_si_un_registro_no_se_puede_limpiar() {
     assert_eq!(get(&id).unwrap().controls[0].kind, ControlKind::Text, "sin limpiarlo no se da por hecho");
     save(now).unwrap();
     assert!(!said().contains("inventada-7"));
+}
+
+// --- Garantías que nadie comprobaba ---
+
+#[test]
+fn lo_de_fuera_se_recoge_como_se_autorizo_y_sin_tus_contrasenas() {
+    let (_, repo) = project("recoger-de-fuera");
+    let (notes, flag) = (repo.with_file_name("notas.txt"), repo.with_file_name("listo"));
+    let tell = |what: &str| {
+        let env = [("ARCHIVO", &*notes.to_string_lossy()), ("CUAL", "PASE"), ("PASE", what)];
+        // Hasta que exista esa carpeta no se puede hacer, como apagar contenedores con Docker cerrado.
+        Step { dir: flag.to_string_lossy().into(), ..step("Apagar", "ver", &env) }
+    };
+    let mut r = Routine {
+        name: "Recoger de fuera".into(),
+        repo: Some(repo.clone()),
+        controls: vec![control("clave", ControlKind::Secret, "")],
+        steps: vec![step("Nada", "durar", &[("MS", "1")])],
+        finally: vec![tell("[{clave}]")],
+        ..Routine::default()
+    };
+    r.id = save(r.clone()).unwrap();
+    set_secret(&r.id, "clave", Some("inventada-9")).unwrap();
+    let run = start(&r.id, Setup { source: Some(Source::Pull { number: 7 }), ..Setup::default() }).unwrap();
+    until(&run, "preguntar", |v| v.state == State::Asking);
+    answer(&run, true);
+    let v = finish(&run);
+    assert!(v.can_clean && v.version.unwrap().external, "{:?}", v.notes);
+    // Se recoge con los pasos que se autorizaron, no con los de ahora, y la contraseña no llega ni al volver.
+    r.controls[0].id = "llave".into();
+    r.finally = vec![tell("otra cosa {llave}")];
+    save_renamed(r.clone(), &[("clave".to_string(), "llave".to_string())].into()).unwrap();
+    fs::create_dir(&flag).unwrap();
+    clean(&run).unwrap();
+    assert_eq!(lines(&notes), ["[]"]);
+    // En una rama tuya, en cambio, sí llega.
+    finish(&start(&r.id, remote("develop")).unwrap());
+    assert_eq!(lines(&notes), ["[]", "otra cosa inventada-9"]);
+}
+
+#[test]
+fn si_caen_dos_a_la_vez_el_prescindible_no_tapa_al_otro() {
+    let dir = place("caen-dos");
+    let env = |label: &str, script: &str| {
+        step(label, "guion", &[("ARCHIVO", &dir.join(label).to_string_lossy()), ("GUION", script)])
+    };
+    let serve = |label: &str, script: &str, optional| {
+        let base = Step { kind: Kind::Serve, ready: "dice:listo".into(), ..env(label, script) };
+        Step { optional, ..base }
+    };
+    // Los dos se cierran mientras Maestro toma aire para repetir el paso, y lo descubre después.
+    let again = Step { retries: 1, ..env("Preparar", "falla;di ya") };
+    let steps =
+        vec![serve("Extra", "di listo|duerme 1500|falla", true), serve("Base", "di listo|duerme 1500", false), again];
+    let id = save(Routine { name: "Caen dos".into(), steps, ..Routine::default() }).unwrap();
+    let v = finish(&start(&id, Setup::default()).unwrap());
+    assert_eq!((v.state, state(&v, "Extra"), state(&v, "Base")), (State::Failed, Mark::Failed, Mark::Failed), "{v:#?}");
+    assert!(v.problem.as_deref().unwrap_or_default().contains("«Base»"), "{:?}", v.problem);
+}
+
+#[test]
+#[ignore = "lo ejecuta la siguiente"]
+fn aparte_al_cerrar() {
+    let dir = place("cerrar");
+    let notes = dir.join("notas.txt");
+    let note = |what: &str| step(what, "anotar", &[("ARCHIVO", &notes.to_string_lossy()), ("TEXTO", what)]);
+    let wait = Step { kind: Kind::Serve, ..step("Servidor", "esperar", &[]) };
+    let slow = step("Despacio", "durar", &[("MS", "1500")]);
+    let r = Routine {
+        name: "Cerrar".into(),
+        folder: Some(dir.clone()),
+        steps: vec![wait],
+        finally: vec![slow, note("recogido")],
+        ..Routine::default()
+    };
+    let id = save(r).unwrap();
+    let run = start(&id, Setup::default()).unwrap();
+    until(&run, "estar en marcha", |v| v.state == State::Ready);
+    // Con poca paciencia no se queda esperando, y con la bastante termina de recoger.
+    let began = Instant::now();
+    quit(Duration::from_millis(300));
+    assert!(began.elapsed() < Duration::from_millis(1400) && lines(&notes).is_empty());
+    quit(Duration::from_secs(60));
+    assert_eq!((lines(&notes), active().len()), (vec!["recogido".to_string()], 0));
+
+    // De cada rutina se recuerdan las últimas, y nunca se olvida la que dejó algo por recoger.
+    let steps = vec![Step {
+        kind: Kind::Open,
+        label: "Abrir".into(),
+        target: "https://example.org/hola".into(),
+        ..Step::default()
+    }];
+    let mut r = Routine { name: "Muchas".into(), steps, ..Routine::default() };
+    r.finally = vec![step("Cerrar", "fallar", &[])];
+    r.id = save(r.clone()).unwrap();
+    let left = finish(&start(&r.id, Setup::default()).unwrap());
+    assert!(left.can_clean);
+    r.finally.clear();
+    save(r.clone()).unwrap();
+    let runs: Vec<String> = (0..22).map(|_| finish(&start(&r.id, Setup::default()).unwrap()).id).collect();
+    let kept: Vec<String> = history().into_iter().filter(|v| v.routine == r.id).map(|v| v.id).collect();
+    assert!(kept.contains(&left.id) && kept.contains(&runs[21]) && !kept.contains(&runs[0]), "{kept:?}");
+    assert_eq!(kept.len(), 21);
+    // Los enlaces de una terminada se pueden volver a abrir.
+    let opened = PathBuf::from(env::var_os("MAESTRO_UI_LOG").unwrap());
+    fs::remove_file(&opened).unwrap();
+    run_open(&runs[21], 0).unwrap();
+    assert!(fs::read_to_string(&opened).unwrap().contains("https://example.org/hola"));
+    assert!(run_open(&runs[21], 9).unwrap_err().contains("ya no existe"));
+}
+
+#[test]
+fn al_cerrar_se_espera_lo_justo_y_no_se_olvida_nada() {
+    in_another_process("routines::tests::aparte_al_cerrar");
 }

@@ -31,7 +31,9 @@ use serde::{Deserialize, Serialize, de::IgnoredAny};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs, io,
+    env,
+    ffi::OsString,
+    fs, io,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex, PoisonError},
     time::SystemTime,
@@ -997,10 +999,11 @@ fn give_secrets(id: &str, taken: &[(String, String)]) -> bool {
     taken.iter().filter(|(c, v)| vault::set(id, c, Some(v)).is_err()).count() == 0
 }
 
-/// Cómo se llama una contraseña en el almacén, que es uno para todo el sistema. Con otra carpeta de datos (`home`) lleva
-/// delante de cuál es: probar ahí una rutina no puede leer, cambiar ni borrar las contraseñas de siempre.
+/// Cómo se llama una contraseña en el almacén, que es uno para todo el sistema. Con otra carpeta de datos, la que diga
+/// `MAESTRO_HOME`, lleva delante de cuál es: probar ahí una rutina no puede leer, cambiar ni borrar las de siempre.
 #[cfg_attr(test, allow(dead_code))]
-fn credential(home: Option<PathBuf>, id: &str, control: &str) -> String {
+fn credential(home: Option<OsString>, id: &str, control: &str) -> String {
+    let home = home.filter(|h| !h.is_empty()).map(PathBuf::from);
     let of = home.map(|h| format!("{}/", short(&steps::future(&h).unwrap_or(h))));
     format!("{}{id}/{control}", of.unwrap_or_default())
 }
@@ -1010,8 +1013,7 @@ mod vault {
     const SERVICE: &str = "ErvingMiranda.Maestro.Rutinas";
 
     fn entry(id: &str, control: &str) -> keyring::Result<keyring::Entry> {
-        let other = std::env::var_os("MAESTRO_HOME").is_some_and(|v| !v.is_empty());
-        let name = super::credential(other.then(crate::store::home), id, control);
+        let name = super::credential(std::env::var_os("MAESTRO_HOME"), id, control);
         if cfg!(windows) {
             keyring::Entry::new_with_target(&format!("{SERVICE}/{name}"), SERVICE, &name)
         } else {
