@@ -1128,6 +1128,7 @@ test('eliminar la que se iba a reemplazar no deja lo que llegó sin salida', asy
   await settle();
   assert.deepEqual(q.run('[reviewing.replace, reviewing.arrival.twins.length].join()'), ',0');
   assert.doesNotMatch(texts(q.ids.get('rv-body')), /Reemplazar la mía/);
+  assert.doesNotMatch(texts(q.ids.get('rv-body')), /La mía/);
 });
 
 test('importar otra no tira sin preguntar la que estabas revisando', async () => {
@@ -2012,4 +2013,197 @@ test('elegir versión no pierde el foco, ni en su tarjeta ni con el interruptor 
   const late = p.side.children[0].children.find(x => x.tag === 'button');
   assert.notEqual(late, early);
   assert.equal(active, late);
+});
+
+// --- Los botones que ejecutan, borran o cierran ---
+
+test('el permiso para el código de fuera hace lo que dice cada botón, y enseña qué cambia', async () => {
+  const p = page({ routine_answer: () => null, routine_runs: () => [], routines: () => shelf({ last: {} }) });
+  const version = { sha: '1'.repeat(40), touched: ['package.json', 'scripts/a.js'] };
+  const box = p.run('v => details(v)[0]')(
+    past({ id: 'e1', state: 'asking', question: '¿Confías?', version }),
+  );
+  assert.match(texts(box), /¿Confías\?.*package\.json\s+scripts\/a\.js/s);
+  await press(box, 'No ejecutarlo');
+  await press(box, 'Confío en este código');
+  assert.deepEqual(
+    p.of('routine_answer').map(c => c.args),
+    [
+      { run: 'e1', yes: false },
+      { run: 'e1', yes: true },
+    ],
+  );
+});
+
+test('«Recoger» recoge, y «Descartar» solo borra si lo confirmas', async () => {
+  const p = await inside({
+    history: [past({ id: 'e1', can_clean: true })],
+    routine_clean: () => null,
+    routine_discard: () => null,
+  });
+  const box = node('div');
+  box.append(...p.run('actions')(past({ id: 'e1', can_clean: true })));
+  const asked = answering(p, false);
+  await press(box, 'Recoger lo que quedó');
+  assert.deepEqual([p.of('routine_clean').map(c => c.args), asked], [[{ run: 'e1' }], []]);
+  await press(box, 'Descartar');
+  assert.deepEqual([p.of('routine_discard').length, asked.length], [0, 1]);
+  answering(p, true);
+  await press(box, 'Descartar');
+  assert.deepEqual(
+    p.of('routine_discard').map(c => c.args),
+    [{ run: 'e1' }],
+  );
+  assert.equal(p.of('routine_clean').length, 1);
+});
+
+test('reiniciar la detiene y la vuelve a arrancar con lo mismo', async () => {
+  const setup = { source: branch('feat/x'), values: { demo: 'true' } };
+  const history = [];
+  const one = past({ id: 'e1', state: 'running', setup });
+  let now = [one];
+  const p = await inside({
+    routines: () => ({ ...shelf({ last: { source: null, values: {} } }), history: [...history] }),
+    routine_runs: () => now,
+    routine_stop: () => {
+      history.push({ ...one, state: 'stopped' });
+      now = [];
+      return null;
+    },
+    routine_start: () => 'e2',
+  });
+  p.run('v => (runs = v)')([one]);
+  const box = node('div');
+  box.append(...p.run('actions')(one));
+  await press(box, 'Reiniciar');
+  await settle();
+  assert.deepEqual(
+    p.of('routine_stop').map(c => c.args),
+    [{ run: 'e1' }],
+  );
+  assert.deepEqual(
+    p.of('routine_start').map(c => c.args),
+    [{ id: 'web', setup }],
+  );
+});
+
+test('repetir el mismo commit fija ese commit, y volver a ejecutar no', async () => {
+  const sha = '1'.repeat(40),
+    setup = { source: branch('feat/x'), values: { demo: 'true' } };
+  const over = past({
+    id: 'e1',
+    state: 'done',
+    setup,
+    version: { sha, label: 'feat/x', changes: 0, touched: [] },
+  });
+  for (const [text, source] of [
+    ['Repetir este mismo commit', { from: 'commit', sha }],
+    ['Volver a ejecutar', branch('feat/x')],
+  ]) {
+    const p = await inside({ history: [over], routine_start: () => 'e2' });
+    const box = node('div');
+    box.append(...p.run('actions')(over));
+    await press(box, text);
+    assert.deepEqual(
+      p.of('routine_start').map(c => c.args),
+      [{ id: 'web', setup: { ...setup, source } }],
+    );
+  }
+});
+
+test('se comparte como plantilla, y como respaldo solo si lo eliges', async () => {
+  const p = await inside({
+    routine_export: ({ backup }) => ({ taken: [], notes: [], text: backup ? 'respaldo' : 'plantilla' }),
+    routine_export_save: () => 'web.maestro.json',
+  });
+  p.run("shareRoutine(saved('web'))");
+  await settle();
+  const box = p.ids.get('copies');
+  await press(box, 'Guardar archivo');
+  const [, modes] = box.children;
+  assert.match(texts(modes.children[1]), /Guardar como respaldo/);
+  modes.children[1].onclick();
+  await settle();
+  await press(box, 'Guardar archivo');
+  const sent = name => p.of(name).map(c => c.args);
+  const want = [false, true].map(backup => ({ id: 'web', backup, keep: [] }));
+  assert.deepEqual([sent('routine_export'), sent('routine_export_save')], [want, want]);
+});
+
+test('una opción que recuerda algo que ya no vale usa lo de fábrica, igual que el núcleo', () => {
+  const value = page({}).run('valueOf');
+  const list = { id: 'a', kind: 'choice', default: 'dos', options: [{ value: 'uno' }, { value: 'dos' }] };
+  const on = { id: 'a', kind: 'switch', default: 'true' };
+  const text = { id: 'a', kind: 'text', default: 'x' };
+  assert.deepEqual(
+    [
+      [list, { a: 'uno' }],
+      [list, { a: 'tres' }],
+      [{ ...list, default: 'tres' }, {}],
+      [on, {}],
+      [on, { a: 'false' }],
+      [on, { a: 'quizá' }],
+      [text, {}],
+      [text, { a: '' }],
+    ].map(x => value(...x)),
+    ['uno', 'dos', 'uno', 'true', 'false', 'true', 'x', ''],
+  );
+});
+
+// --- Lo que se contesta al importar ---
+
+test('al guardar lo que llega van las respuestas, y su memoria solo si la quieres', async () => {
+  const need = {
+    key: '{falta:carpeta:web}',
+    kind: 'folder',
+    name: 'web',
+    places: ['Dónde trabaja'],
+    was: null,
+    required: true,
+  };
+  const memory = { favorite: true, stars: [], trusted: [], presets: [], last: { source: null, values: {} } };
+  const p = await received(
+    { needs: [need], memory },
+    {
+      space_pick: () => 'C:/Mi web',
+      routine_receive: () => 'web',
+    },
+  );
+  const body = p.ids.get('rv-body');
+  await press(field(body, 'Carpeta: web'), 'Elegir');
+  await settle();
+  const box = all(field(p.ids.get('rv-body'), 'Recuperar también')).find(x => x.tag === 'input');
+  box.checked = false;
+  box.onchange();
+  await p.ids.get('rv-save').onclick();
+  const { reviewed, replace } = p.of('routine_receive')[0].args;
+  assert.equal(reviewed.routine.name, 'Web');
+  assert.deepEqual([reviewed.answers, reviewed.memory, replace], [{ [need.key]: 'C:/Mi web' }, null, null]);
+});
+
+test('la contraseña que no se pudo guardar no pasa a la rutina que la reemplaza', async () => {
+  const twins = [{ id: 'web', name: 'Web', same: false }];
+  for (const how of ['reemplazar', 'eliminar']) {
+    const p = await received(
+      { twins, free: 'Web (2)' },
+      {
+        routine_secret: () => null,
+        routine_receive: () => 'web',
+        routine_delete: () => null,
+        routine_start: () => 'e1',
+        routine_runs: () => [],
+      },
+    );
+    p.run("apart('web', 'clave', { value: 'mía', at: 0, why: 'almacén cerrado' })");
+    if (how === 'reemplazar') {
+      p.run("reviewing.replace = 'web'");
+      await p.ids.get('rv-save').onclick();
+      assert.equal(p.of('routine_receive')[0].args.replace, 'web');
+    } else await p.run("removeRoutine('web', 'Web')");
+    await settle();
+    // Otra con el mismo identificador y la misma opción.
+    await p.run("start('web', saved('web').memory.last)");
+    await settle();
+    assert.deepEqual([p.of('routine_secret').length, p.of('routine_start').length], [0, 1], how);
+  }
 });
