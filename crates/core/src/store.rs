@@ -79,6 +79,11 @@ impl Style {
 
 /// MAESTRO_HOME manda; si no, la carpeta de configuración del sistema.
 pub fn home() -> PathBuf {
+    // Una prueba que olvide pedir su carpeta no puede acabar escribiendo en la tuya.
+    #[cfg(test)]
+    if env::var_os("MAESTRO_HOME").is_none() {
+        return test_home();
+    }
     let var = |k| env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     if let Some(p) = var("MAESTRO_HOME") {
         return p;
@@ -102,10 +107,33 @@ pub(crate) fn write(name: &str, text: &str) -> Result<(), String> {
     if let Some(parent) = dir.join(name).parent() {
         fs::create_dir_all(parent).map_err(fail)?;
     }
-    // Escribir aparte y renombrar: un corte a mitad no deja el archivo vacío.
-    let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
-    fs::write(&tmp, text).map_err(fail)?;
-    fs::rename(&tmp, dir.join(name)).map_err(fail)
+    replace(&dir.join(name), text.as_bytes()).map_err(fail)
+}
+
+/// Escribe aparte y renombra: un corte a mitad, o un disco lleno, no deja vacío el archivo que había.
+pub fn replace(to: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut tmp = to.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, data).inspect_err(|_| drop(fs::remove_file(&tmp)))?;
+    put(&tmp, to)
+}
+
+/// Pone un archivo ya escrito en su sitio. En Windows un antivirus o una copia de seguridad puede tener abierto el de
+/// antes un instante; si no hay forma, el nuevo no se queda por ahí.
+pub(crate) fn put(tmp: &Path, to: &Path) -> std::io::Result<()> {
+    let mut done = fs::rename(tmp, to);
+    for _ in 0..10 {
+        if !(cfg!(windows) && done.as_ref().is_err_and(|e| matches!(e.raw_os_error(), Some(5 | 32)))) || to.is_dir() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        done = fs::rename(tmp, to);
+    }
+    if done.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    done
 }
 
 pub fn theme() -> Theme {

@@ -418,6 +418,9 @@ impl Routine {
     }
 }
 
+/// Una variable de Maestro en lo que se ejecuta, con su nombre entero.
+static VARIABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bMAESTRO_\w+").expect("regex fija"));
+
 impl Step {
     /// Solo los campos que usa este tipo de paso.
     fn lean(self) -> Self {
@@ -452,18 +455,21 @@ impl Step {
         self.texts().iter().any(|t| steps::names(t).is_ok_and(|n| n.contains(&id)))
     }
 
+    /// ¿Lee algún programa suyo la variable de ese dato? El nombre entero: `MAESTRO_DESTINO_2` es de otro. En Windows, y en
+    /// PowerShell, da igual cómo se escriba.
+    fn reads(&self, id: &str) -> bool {
+        let var = run::variable(id);
+        let named = |t: &String| VARIABLE.find_iter(t).any(|m| m.as_str().eq_ignore_ascii_case(&var));
+        !run::MINE.contains(&var.as_str()) && [&self.script].into_iter().chain(self.texts()).any(named)
+    }
+
     /// ¿Depende de esa opción? Por su marcador, por una condición o porque un programa lee su variable.
     fn uses(&self, id: &str) -> bool {
-        let var = run::variable(id);
-        self.marks(id)
-            || self.when.iter().any(|w| w.control == id)
-            || self.script.contains(&var)
-            || self.texts().iter().any(|t| t.contains(&var))
+        self.marks(id) || self.when.iter().any(|w| w.control == id) || self.reads(id)
     }
 
     fn rename(&mut self, renamed: &BTreeMap<String, String>) {
         static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{|\}\}|\{([a-z0-9_]+)\}").expect("regex fija"));
-        static VAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bMAESTRO_\w+").expect("regex fija"));
         let list: Vec<(&String, &String)> = renamed.iter().filter(|(_, now)| !now.is_empty()).collect();
         let now = |id: &str| list.iter().find(|(was, _)| *was == id).map(|(_, now)| *now);
         let mark = |t: &mut String| {
@@ -475,10 +481,10 @@ impl Step {
         };
         let var = |t: &mut String| {
             let put = |m: &regex::Captures| {
-                let new = list.iter().find(|(was, _)| run::variable(was) == m[0]);
+                let new = list.iter().find(|(was, _)| run::variable(was).eq_ignore_ascii_case(&m[0]));
                 new.map_or_else(|| m[0].to_string(), |(_, now)| run::variable(now))
             };
-            *t = VAR.replace_all(t, put).into_owned();
+            *t = VARIABLE.replace_all(t, put).into_owned();
         };
         let Step { dir, ready, from, to, target, .. } = self;
         [dir, ready, from, to, target].into_iter().for_each(mark);
@@ -634,11 +640,25 @@ pub fn get(id: &str) -> Result<Routine, String> {
         return Err("Esa rutina no existe.".into());
     }
     let path = store::home().join(file(id));
-    let text = fs::read_to_string(&path).map_err(|_| "Esa rutina ya no existe.".to_string())?;
-    let mut r = parse(&text)?;
+    if !path.exists() {
+        return Err("Esa rutina ya no existe.".into());
+    }
+    let mut r = parse(&read_text(&path)?)?;
     r.check()?;
     r.id = id.into();
     Ok(r)
+}
+
+/// Lee un archivo que pudo escribir otro programa y, si no puede, dice qué hacer.
+pub fn read_text(path: &Path) -> Result<String, String> {
+    let name = crate::file_name(path);
+    fs::read_to_string(path).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => format!("No encuentro {}.", path.display()),
+        io::ErrorKind::InvalidData => format!(
+            "«{name}» no está guardado en UTF-8. Ábrelo con un editor de texto, como el Bloc de notas, y guárdalo con esa codificación."
+        ),
+        _ => format!("No pude leer «{name}»: {e}"),
+    })
 }
 
 /// Lee una rutina escrita como texto. Puede estar a medias: se comprueba al guardarla.
@@ -668,13 +688,15 @@ pub fn save_renamed(r: Routine, renamed: &BTreeMap<String, String>) -> Result<St
     r.name = r.name.trim().into();
     r.check()?;
     r.clashes()?;
+    r.repo.as_deref().map_or(Ok(()), git::whole)?;
     if r.id.is_empty() {
         return create(r);
     }
     let id = r.id.clone();
-    let before = fs::read_to_string(get_file(&id)?).unwrap_or_default();
+    // Tal como estaba, para poder dejarlo igual si algo falla. Sin saber qué había, no se escribe encima.
+    let before = fs::read(get_file(&id)?).map_err(|e| format!("No pude leer la rutina para cambiarla: {e}"))?;
     // Si no se entiende lo que había, no se sabe qué sobra: cada opción sigue siendo la misma.
-    let old = parse(&before).ok();
+    let old = std::str::from_utf8(&before).ok().and_then(|t| parse(t).ok());
     let secret = |id: &String| old.as_ref().is_none_or(|o| o.secret_ids().contains(id));
     // De qué opción de antes sale lo guardado de cada una de ahora.
     let from = |id: &String| match renamed.iter().find(|(_, now)| *now == id) {
@@ -716,7 +738,13 @@ pub fn save_renamed(r: Routine, renamed: &BTreeMap<String, String>) -> Result<St
     touched.dedup();
 
     let _turn = REMEMBERING.lock().unwrap_or_else(PoisonError::into_inner);
-    let (remembered, known) = (store::read(&memory_file(&id)), memory(&id));
+    let kept = store::home().join(memory_file(&id));
+    let remembered = match fs::read(&kept) {
+        Ok(b) => Some(b),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("No pude leer lo que recordaba de esta rutina: {e}")),
+    };
+    let known: Memory = remembered.as_deref().and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default();
     let mut new = known.clone();
     new.each(|v| {
         let had = std::mem::take(v);
@@ -727,19 +755,23 @@ pub fn save_renamed(r: Routine, renamed: &BTreeMap<String, String>) -> Result<St
     new.keep_only(&r);
     let remember = |m: &Memory| store::write(&memory_file(&id), &serde_json::to_string_pretty(m).unwrap_or_default());
     // Las contraseñas, al final: si algo de lo anterior no se puede guardar, siguen donde estaban.
+    // Y lo primero, quitar del historial lo que ahora es contraseña: si no se puede, mejor saberlo antes de darlo por hecho.
+    if !texts.is_empty() {
+        run::revise(&id, &BTreeMap::new(), &texts)?;
+    }
     let done = store::write(&file(&id), &text(&r))
         .and_then(|()| if new == known { Ok(()) } else { remember(&new) })
         .and_then(|()| move_secrets(&id, &touched, &moves));
     if let Err(e) = done {
-        let _ = store::write(&file(&id), &before);
-        let _ = match remembered.is_empty() {
-            true => fs::remove_file(store::home().join(memory_file(&id))).map_err(|e| e.to_string()),
-            false => store::write(&memory_file(&id), &remembered),
+        let _ = store::replace(&store::home().join(file(&id)), &before);
+        let _ = match remembered {
+            None => fs::remove_file(kept),
+            Some(b) => store::replace(&kept, &b),
         };
         return Err(e);
     }
-    if !(texts.is_empty() && renamed.is_empty()) {
-        run::revise(&id, renamed, &texts);
+    if !renamed.is_empty() {
+        let _ = run::revise(&id, renamed, &BTreeSet::new());
     }
     Ok(id)
 }

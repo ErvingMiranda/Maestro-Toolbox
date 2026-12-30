@@ -2573,9 +2573,12 @@ pub fn receive_renamed(
             new.keep_only(&r);
             // Y lo que quedó en su historial, también.
             let hidden = old.map(|o| super::veiled(&o, &r, &renamed)).unwrap_or_default();
+            if !hidden.is_empty() {
+                run::revise(id, &BTreeMap::new(), &hidden)?;
+            }
             swap(id, &path, &r, &as_text(&new)?)?;
-            if !(hidden.is_empty() && renamed.is_empty()) {
-                run::revise(id, &renamed, &hidden);
+            if !renamed.is_empty() {
+                let _ = run::revise(id, &renamed, &BTreeSet::new());
             }
             Ok(id.into())
         }

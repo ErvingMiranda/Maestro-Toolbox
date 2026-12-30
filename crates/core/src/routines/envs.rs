@@ -59,9 +59,45 @@ pub fn root() -> PathBuf {
     if chosen.as_os_str().is_empty() || foreign(&chosen) { usual() } else { chosen }
 }
 
-/// ¿Es de otro Maestro? Sin marca, de nadie.
+/// ¿Es de otro Maestro? Sin marca, o si se cortó al escribirla, de nadie.
 fn foreign(root: &Path) -> bool {
-    fs::read_to_string(root.join(OWNER)).is_ok_and(|who| who.trim() != super::home_id())
+    fs::read_to_string(root.join(OWNER)).is_ok_and(|who| !who.trim().is_empty() && who.trim() != identity())
+}
+
+/// Quién es este Maestro. Se decide una vez: con el nombre del equipo, cambiárselo haría ajenas sus propias copias.
+/// Va donde Windows no sincroniza, para que otro equipo con tus mismos ajustes no diga ser este.
+fn identity() -> String {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = usual().with_file_name("equipo.txt");
+    let known = fs::read_to_string(&at).unwrap_or_default();
+    if !known.trim().is_empty() {
+        return known.trim().into();
+    }
+    let new = super::home_id();
+    let _ = at.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&at, &new));
+    new
+}
+
+/// La carpeta elegida, si está en un disco que ahora no aparece.
+fn away() -> Option<PathBuf> {
+    let at = root();
+    (at != usual() && !at.exists() && at.parent().is_some_and(|p| !p.is_dir())).then_some(at)
+}
+
+/// Que las copias estén a mano, antes de preparar una versión.
+pub(super) fn reachable() -> Result<(), String> {
+    away().map_or(Ok(()), |at| {
+        Err(format!(
+            "No encuentro {}, donde están las copias de trabajo. Si está en un disco externo, conéctalo; si no, elige otra carpeta en «Copias de trabajo».",
+            at.display()
+        ))
+    })
+}
+
+/// Donde van los archivos de cada ejecución. Sin el disco de las copias, lo que no usa ninguna también tiene que funcionar.
+pub(super) fn data() -> PathBuf {
+    if away().is_some() { usual() } else { root() }.join("datos")
 }
 
 fn usual() -> PathBuf {
@@ -135,8 +171,8 @@ fn change(old: &Path, to: &Path, chosen: bool) -> Result<(), String> {
 
 /// Deja dicho de quién es una carpeta elegida. Sin poder escribirlo, otro Maestro la vería como libre y nada más.
 fn claim(root: &Path) {
-    if !root.join(OWNER).exists() {
-        let _ = fs::write(root.join(OWNER), super::home_id());
+    if fs::read_to_string(root.join(OWNER)).unwrap_or_default().trim().is_empty() {
+        let _ = fs::write(root.join(OWNER), identity());
     }
 }
 
@@ -163,7 +199,7 @@ fn clear(root: &Path) {
         if at.extension().is_some_and(|x| x == "git") {
             Repo::sweep(&at, || true);
         }
-        let _ = fs::remove_dir_all(at.with_extension("tmp"));
+        let _ = remove(&at.with_extension("tmp"));
         let _ = fs::remove_file(at.with_extension("turno"));
     }
     let _ = fs::remove_file(root.join(OWNER));
@@ -221,7 +257,7 @@ pub(super) fn save(e: &Env) -> Result<(), String> {
     let text = serde_json::to_string_pretty(e).map_err(|e| e.to_string())?;
     // Aparte y renombrado: a medias, la copia seguiría ocupando sitio sin que Maestro supiera que es suya.
     let (to, tmp) = (meta(&e.name), root().join(format!("{}.json.tmp", e.name)));
-    let done = fs::write(&tmp, text).and_then(|_| fs::rename(&tmp, to));
+    let done = fs::write(&tmp, text).and_then(|_| store::put(&tmp, &to));
     done.map_err(|e| format!("No pude guardar los datos del entorno: {e}"))
 }
 
@@ -302,16 +338,45 @@ pub fn drop_env(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Un proceso recién cerrado puede tardar un momento en soltar sus archivos.
+/// Borra una carpeta de Maestro. Un proceso recién cerrado puede tardar un momento en soltar sus archivos.
 pub(super) fn remove(dir: &Path) -> std::io::Result<()> {
-    for _ in 0..10 {
+    for n in 0..10 {
         match fs::remove_dir_all(dir) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Ok(()) => return Ok(()),
+            // Quizá no sea de quien lo tiene abierto, sino de quien lo protegió.
+            Err(_) if n == 0 => unseal(dir),
             Err(_) => std::thread::sleep(std::time::Duration::from_millis(200)),
         }
     }
     fs::remove_dir_all(dir)
+}
+
+/// Quita la protección de lo que no se dejó borrar por ella: en exFAT, los archivos de solo lectura, como los de Git; en
+/// los demás sistemas, las carpetas donde no se puede escribir, como las que deja Go.
+fn unseal(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(kind) = e.file_type() else { continue };
+        if kind.is_dir() {
+            unseal(&e.path());
+        } else if cfg!(windows)
+            && !kind.is_symlink()
+            // Se prueba antes: un objeto de Git puede ser el mismo archivo que el de tu repositorio, y así no se toca.
+            && fs::remove_file(e.path()).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+            && let Ok(m) = e.metadata()
+            && m.permissions().readonly()
+        {
+            let mut free = m.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            free.set_readonly(false);
+            let _ = fs::set_permissions(e.path(), free).and_then(|()| fs::remove_file(e.path()));
+        }
+    }
 }
 
 /// Espacio libre donde viven los entornos.

@@ -82,6 +82,11 @@ fn ayudante() {
                 match act.split_once(' ').unwrap_or((act, "")) {
                     ("duerme", ms) => thread::sleep(Duration::from_millis(ms.parse().unwrap())),
                     ("di", what) => println!("{what}"),
+                    // Sin acabar la línea, como quien se queda esperando a que escribas.
+                    ("deja", what) => {
+                        print!("{what}");
+                        std::io::stdout().flush().unwrap();
+                    }
                     ("escribe", what) => {
                         let (file, text) = what.split_once('=').unwrap();
                         fs::create_dir_all(Path::new(file).parent().unwrap()).unwrap();
@@ -276,8 +281,11 @@ fn se_guarda_se_recuerda_y_explica_lo_que_falta() {
     assert!(found("tarde de musica") && !found("Mañana de repaso"));
     save(Routine { id: other.clone(), name: "Noche de cine".into(), ..r }).unwrap();
     assert!(found("Noche de cine") && !found("tarde de musica"));
-    for name in ["x.exe", "x.bat", "x.sh"] {
+    for name in ["x.exe", "x.bat", "x.sh", "x.lnk", "x.docm", "x"] {
         assert!(crate::system::open_path(Path::new(name)).is_err(), "{name}");
+    }
+    for name in ["x.odt", "x.DOC", "x.mp3", "x.zip", "x.pdf", "x.rs"] {
+        assert!(crate::system::opens(Path::new(name)).is_ok(), "{name}");
     }
 }
 
@@ -371,6 +379,30 @@ fn aparte() {
     assert_eq!(envs_root(), first);
     fs::remove_file(store::home().join("rutinas/memoria/entornos.txt")).unwrap();
     assert!(same());
+
+    // Una marca que se cortó al escribirla no es de nadie, y la de este equipo no depende de cómo se llame ahora.
+    let cut = place("aparte-cortada");
+    fs::create_dir_all(cut.join("Entornos de Maestro")).unwrap();
+    fs::write(cut.join("Entornos de Maestro/.maestro-de"), "").unwrap();
+    set_envs_root(Some(&cut)).unwrap();
+    assert_eq!(envs_root(), cut.join("Entornos de Maestro"));
+    let who = fs::read_to_string(first.with_file_name("equipo.txt")).unwrap();
+    assert_eq!(fs::read_to_string(cut.join("Entornos de Maestro/.maestro-de")).unwrap(), who);
+    set_envs_root(None).unwrap();
+    fs::write(first.with_file_name("equipo.txt"), "el de siempre").unwrap();
+    let renamed = place("aparte-renombrado").join("Entornos de Maestro");
+    fs::create_dir_all(&renamed).unwrap();
+    fs::write(renamed.join(".maestro-de"), "el de siempre").unwrap();
+    store::write("rutinas/memoria/entornos.txt", &renamed.to_string_lossy()).unwrap();
+    assert_eq!(envs_root(), renamed);
+
+    // Con el disco de las copias desconectado, lo que no las usa funciona, y lo demás dice qué falta.
+    let gone = place("aparte-sin-disco").join("desconectado").join("Entornos de Maestro");
+    store::write("rutinas/memoria/entornos.txt", &gone.to_string_lossy()).unwrap();
+    assert_eq!(finish(&start(&id, Setup::default()).unwrap()).state, State::Done);
+    let v = finish(&start(&own, remote("develop")).unwrap());
+    let why = v.problem.unwrap_or_default();
+    assert!(v.state == State::Failed && why.contains("conéctalo") && !gone.exists(), "{why}");
     fs::remove_dir_all(store::home()).unwrap();
 }
 
@@ -3799,4 +3831,429 @@ fn lo_que_no_se_pudo_quitar_se_quita_la_proxima_vez() {
     let deep = "mkdir x\\m\\a & echo hola> x\\m\\a\\a & mklink /J x\\m\\b x\\m\\a";
     let l = Layers::new("subcarpeta-enlace", &[shell("Enlazar", &["x/m"], deep)]);
     assert_eq!([(); 2].map(|()| l.run(false)), ["Enlazar: m/a/a=hola m/b/a=hola", ": m/a/a=hola m/b/a=hola"]);
+}
+
+// --- La copia y tu repositorio ---
+
+/// La copia de trabajo de una rutina que ya se ejecutó.
+fn copy_of(id: &str) -> PathBuf {
+    envs_root().join(envs().into_iter().find(|e| e.routine == id).unwrap().name)
+}
+
+/// Un paso que ejecuta Git en la copia.
+fn does(label: &str, args: &[&str]) -> Step {
+    let cmd = ["git"].iter().chain(args).map(|a| a.to_string()).collect();
+    Step { label: label.into(), cmd, ..Step::default() }
+}
+
+#[test]
+fn un_paso_que_publica_lo_hace_en_el_servidor_y_no_en_tu_carpeta() {
+    let (origin, repo) = project("publicar");
+    let before = fingerprint(&repo);
+    let steps = vec![does("Publicar", &["push", "-q", "origin", "HEAD:refs/heads/publicado"])];
+    let id = save(Routine { name: "Publicar".into(), repo: Some(repo.clone()), steps, ..Routine::default() }).unwrap();
+    let v = finish(&start(&id, remote("develop")).unwrap());
+    assert_eq!(v.state, State::Done, "{v:#?}");
+    assert_eq!(fingerprint(&repo), before, "escribió en tu repositorio");
+    let there = git(&origin, &["for-each-ref", "--format=%(refname)", "refs/heads/publicado"]);
+    assert_eq!(there, "refs/heads/publicado", "dijo que lo publicó y no está");
+    // Tus ramas no van con su nombre: subiría la tuya, y no la versión que se ejecuta.
+    let mine = git(&copy_of(&id), &["for-each-ref", "refs/heads"]);
+    assert!(mine.is_empty(), "{mine}");
+
+    // Lo de fuera no se publica aunque lo autorices a ejecutarse.
+    let pull = git(&origin, &["rev-parse", "refs/pull/7/head"]);
+    remember(&id, |m| m.trusted.push(pull.clone())).unwrap();
+    let v = finish(&start(&id, Setup { source: Some(Source::Pull { number: 7 }), ..Setup::default() }).unwrap());
+    assert!(v.state == State::Failed && log(&v.id, 2).contains("no publica código de fuera"), "{}", log(&v.id, 2));
+    let there = git(&origin, &["rev-parse", "refs/heads/publicado"]);
+    assert_ne!(there, pull, "publicó código de fuera");
+
+    // Una dirección relativa cuenta desde tu carpeta, y la que lleva una contraseña no la deja escrita en la copia.
+    git(&repo, &["remote", "set-url", "origin", "../origin.git"]);
+    assert_eq!(finish(&start(&id, remote("develop")).unwrap()).state, State::Done);
+    let at = |copy: &Path| git(copy, &["config", "remote.origin.url"]);
+    git(&repo, &["remote", "set-url", "origin", "https://ana:demo@localhost:1/x.git"]);
+    finish(
+        &start(&id, Setup { source: Some(Source::Local { name: "develop".into(), dirty: false }), ..Setup::default() })
+            .unwrap(),
+    );
+    assert_eq!(at(&copy_of(&id)), "https://localhost:1/x.git");
+    // Quien puso otra dirección para publicar, o una que no existe para no hacerlo sin querer, la conserva.
+    git(&repo, &["remote", "set-url", "origin", &origin.to_string_lossy()]);
+    git(&repo, &["remote", "set-url", "--push", "origin", "no-publicar"]);
+    let v = finish(&start(&id, remote("develop")).unwrap());
+    assert!(v.state == State::Failed && log(&v.id, 2).contains("no-publicar"), "{}", log(&v.id, 2));
+    // Sin remoto no hay dónde publicar, y tu carpeta sigue sin ser uno.
+    git(&repo, &["remote", "remove", "origin"]);
+    let before = fingerprint(&repo);
+    let local = Source::Local { name: "develop".into(), dirty: false };
+    let v = finish(&start(&id, Setup { source: Some(local), ..Setup::default() }).unwrap());
+    assert_eq!((v.state, state(&v, "Publicar")), (State::Failed, Mark::Failed), "{v:#?}");
+    assert_eq!(fingerprint(&repo), before);
+}
+
+#[test]
+fn la_copia_se_escribe_con_los_ajustes_de_tu_repositorio() {
+    let (_, repo) = project("ajustes");
+    // Un filtro que solo está en tu repositorio, como los que descifran, y finales de línea que también son suyos.
+    for (k, v) in [
+        ("filter.alto.clean", "tr A-Z a-z"),
+        ("filter.alto.smudge", "tr a-z A-Z"),
+        ("core.autocrlf", "false"),
+        ("core.eol", "crlf"),
+    ] {
+        git(&repo, &["config", k, v]);
+    }
+    fs::write(repo.join(".gitattributes"), "version.txt filter=alto\nguion.sh text\n").unwrap();
+    fs::write(repo.join("guion.sh"), "uno\ndos\n").unwrap();
+    commit(&repo, "version.txt", "DEVELOP", "Con filtro");
+    git(&repo, &["push", "-q", "origin", "develop"]);
+    git(&repo, &["config", "http.extraHeader", "Authorization: demo"]);
+    // Y uno que guarda su llave en tu `.git`: en la copia no la encuentra.
+    git(&repo, &["config", "filter.llave.smudge", "falta-la-llave"]);
+    git(&repo, &["config", "filter.llave.clean", "cat"]);
+    git(&repo, &["config", "filter.llave.required", "true"]);
+    let steps = vec![does("Estado", &["status", "--porcelain"]), does("Ajustes", &["config", "--list"])];
+    let r = Routine { name: "Ajustes".into(), repo: Some(repo.clone()), steps, ..Routine::default() };
+    let id = save(r).unwrap();
+    let v = finish(&start(&id, remote("develop")).unwrap());
+    assert_eq!((v.state, v.notes.len()), (State::Done, 0), "{v:#?}");
+    let copy = copy_of(&id);
+    let read = |f: &str| fs::read_to_string(copy.join(f)).unwrap();
+    assert_eq!((read("version.txt").as_str(), read("guion.sh").as_str()), ("DEVELOP", "uno\r\ndos\r\n"));
+    // Los pasos ven la copia igual que en tu carpeta, y ninguna credencial.
+    assert_eq!(log(&v.id, 2).lines().filter(|l| l.starts_with(" M")).count(), 0, "{}", log(&v.id, 2));
+    assert!(log(&v.id, 3).contains("filter.alto.smudge") && !log(&v.id, 3).to_lowercase().contains("authorization"));
+    let kept = git(&copy, &["config", "--list"]).to_lowercase();
+    assert!(!kept.contains("authorization") && !kept.contains("filter.alto"), "{kept}");
+    // Al quitar un ajuste se vuelve a escribir también lo que no cambia entre versiones.
+    git(&repo, &["config", "core.eol", "lf"]);
+    finish(&start(&id, remote("develop")).unwrap());
+    assert_eq!(read("guion.sh"), "uno\ndos\n");
+    // Si un filtro no funciona, la versión se prepara igual y se dice.
+    commit(&repo, ".gitattributes", "version.txt filter=llave\n", "Con llave");
+    git(&repo, &["push", "-q", "origin", "develop"]);
+    let v = finish(&start(&id, remote("develop")).unwrap());
+    assert!(v.state == State::Done && v.notes.iter().any(|n| n.contains("filtro")), "{v:#?}");
+    // Lo que un paso cambie en los ajustes no pasa a la siguiente.
+    git(&copy, &["config", "filter.alto.smudge", "echo cambiado"]);
+    finish(&start(&id, remote("develop")).unwrap());
+    assert!(!git(&copy, &["config", "--list"]).contains("cambiado"));
+}
+
+#[test]
+fn dos_ramas_que_solo_cambian_en_mayusculas_no_se_confunden() {
+    let (origin, repo) = project("mayusculas");
+    for name in ["Login", "login"] {
+        let sha = commit(&repo, "version.txt", name, name);
+        // Así las guarda un servidor: en Windows, sueltas serían el mismo archivo.
+        git(&origin, &["fetch", "-q", &repo.to_string_lossy(), &sha]);
+        git(&origin, &["update-ref", &format!("refs/heads/{name}"), &sha]);
+        git(&origin, &["pack-refs", "--all"]);
+    }
+    let id = save(routine("Mayúsculas", &repo, &repo.with_file_name("notas.txt"))).unwrap();
+    for name in ["Login", "login", "Login"] {
+        let v = finish(&start(&id, remote(name)).unwrap());
+        assert_eq!((v.state, v.version.unwrap().subject.as_str()), (State::Done, name));
+        assert_eq!(fs::read_to_string(copy_of(&id).join("version.txt")).unwrap(), name);
+    }
+}
+
+#[test]
+fn git_funciona_dentro_de_la_copia() {
+    let (origin, repo) = project("git-dentro");
+    // Solo en el servidor: a tu carpeta todavía no llegó.
+    git(&origin, &["tag", "v1.2.0", "develop"]);
+    // Así se comporta Git donde no sabe de quién es cada carpeta, como en un disco externo.
+    let other = ("GIT_TEST_ASSUME_DIFFERENT_OWNER".to_string(), "1".to_string());
+    let own = [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "maestro.demo"), ("GIT_CONFIG_VALUE_0", "sí")];
+    let own = own.map(|(k, v)| (k.to_string(), v.to_string()));
+    let steps = vec![
+        Step { env: [other.clone()].into(), ..does("Versión", &["describe", "--tags", "--exact-match"]) },
+        // Los ajustes que ya diera el paso siguen contando.
+        Step { env: own.into_iter().chain([other]).collect(), ..does("Ajuste", &["config", "maestro.demo"]) },
+    ];
+    let id = save(Routine { name: "Dentro".into(), repo: Some(repo), steps, ..Routine::default() }).unwrap();
+    let v = finish(&start(&id, remote("develop")).unwrap());
+    assert_eq!(v.state, State::Done, "{}\n{v:#?}", log(&v.id, 2));
+    assert!(log(&v.id, 2).contains("v1.2.0") && log(&v.id, 3).contains("sí"));
+}
+
+#[test]
+fn una_copia_parcial_o_un_repositorio_dentro_de_otro_tambien_valen() {
+    let (origin, repo) = project("parcial");
+    git(&repo, &["checkout", "-qb", "vieja", "develop~1"]);
+    commit(&repo, "version.txt", "de antes", "Vieja");
+    git(&repo, &["push", "-q", "origin", "vieja"]);
+    git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+    git(&origin, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    let slash = origin.to_string_lossy().replace('\\', "/");
+    let url = format!("file://{}{slash}", if slash.starts_with('/') { "" } else { "/" });
+    let part = repo.with_file_name("parcial");
+    git(&origin, &["clone", "-q", "--filter=blob:none", &url, &part.to_string_lossy()]);
+    let id = save(routine("Parcial", &part, &repo.with_file_name("notas.txt"))).unwrap();
+    let v = finish(&start(&id, remote("vieja")).unwrap());
+    assert_eq!(v.state, State::Done, "{v:#?}");
+    assert_eq!(fs::read_to_string(copy_of(&id).join("version.txt")).unwrap(), "de antes");
+
+    // Lo que tiene su propio Git no viaja en un commit: la carpeta llega vacía, y se dice.
+    git(&repo, &["checkout", "-q", "develop"]);
+    git(&repo, &["init", "-q", "libreria"]);
+    let id = save(routine("Anidado", &repo, &repo.with_file_name("notas.txt"))).unwrap();
+    let dirty = || Setup { source: Some(Source::Local { name: "develop".into(), dirty: true }), ..Setup::default() };
+    let v = finish(&start(&id, dirty()).unwrap());
+    let why = v.problem.unwrap_or_default();
+    assert!(v.state == State::Failed && why.contains("«libreria»") && !why.contains("Git dice"), "{why}");
+    commit(&repo.join("libreria"), "a.txt", "a", "Uno");
+    let v = finish(&start(&id, dirty()).unwrap());
+    assert_eq!(v.state, State::Done, "{v:#?}");
+    assert!(v.notes.iter().any(|n| n.contains("«libreria»")), "{:?}", v.notes);
+}
+
+/// Un ajuste de seguridad de Git, puesto para todo el equipo.
+#[test]
+fn con_git_desconfiado_las_versiones_tambien_se_preparan() {
+    let dir = place("desconfiado");
+    fs::write(dir.join("git.ini"), "[safe]\n\tbareRepository = explicit\n").unwrap();
+    let args = ["--exact", "routines::tests::cada_version_en_su_copia_sin_tocar_tu_repositorio"];
+    let mut c = Command::new(env::current_exe().unwrap());
+    c.args(args).env("GIT_CONFIG_GLOBAL", dir.join("git.ini")).env_remove("MAESTRO_HOME");
+    let out = c.output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn una_carpeta_de_dentro_de_un_proyecto_no_se_toma_por_el_proyecto() {
+    let (_, repo) = project("dentro-de-otro");
+    let inner = repo.join("web");
+    fs::create_dir_all(&inner).unwrap();
+    let e = save(routine("Dentro de otro", &inner, &repo.with_file_name("notas.txt"))).unwrap_err();
+    assert!(e.contains(&*repo.to_string_lossy()) && e.contains("web"), "{e}");
+}
+
+#[test]
+fn lo_protegido_de_una_copia_tambien_se_borra() {
+    let dir = place("protegido");
+    let inner = dir.join("go/pkg");
+    fs::create_dir_all(&inner).unwrap();
+    fs::write(inner.join("a.txt"), "1").unwrap();
+    let mut only = fs::metadata(inner.join("a.txt")).unwrap().permissions();
+    only.set_readonly(true);
+    fs::set_permissions(inner.join("a.txt"), only).unwrap();
+    // Go deja así las carpetas de lo que descarga.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o555)).unwrap();
+    }
+    envs::remove(&dir).unwrap();
+    assert!(!dir.exists());
+}
+
+/// Un antivirus o una copia de seguridad que mira el archivo justo al guardarlo.
+#[cfg(windows)]
+#[test]
+fn guardar_espera_a_quien_tiene_abierto_el_archivo() {
+    use std::os::windows::fs::OpenOptionsExt;
+    store::write("ocupado.txt", "antes").unwrap();
+    let at = store::home().join("ocupado.txt");
+    let busy = fs::File::options().read(true).share_mode(0).open(&at).unwrap();
+    let other = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(150));
+        drop(busy);
+    });
+    store::write("ocupado.txt", "después").unwrap();
+    other.join().unwrap();
+    assert_eq!(fs::read_to_string(&at).unwrap(), "después");
+}
+
+#[test]
+fn lo_que_guarda_git_lfs_llega_a_la_copia() {
+    let there = Command::new("git").args(["lfs", "version"]).output().is_ok_and(|o| o.status.success());
+    if !there {
+        assert!(env::var_os("CI").is_none(), "falta Git LFS, y sin él esto no se prueba");
+        return eprintln!("sin Git LFS no se prueba nada aquí");
+    }
+    let (_, repo) = project("lfs");
+    git(&repo, &["lfs", "install", "--local"]);
+    fs::write(repo.join(".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n").unwrap();
+    commit(&repo, "modelo.bin", "publicado", "Con LFS");
+    git(&repo, &["push", "-q", "origin", "develop"]);
+    // Publicado, y en tu carpeta no está: solo se puede sacar del servidor.
+    fs::remove_dir_all(repo.join(".git/lfs/objects")).unwrap();
+    let id = save(routine("Con LFS", &repo, &repo.with_file_name("notas.txt"))).unwrap();
+    let runs = |setup: Setup| {
+        let v = finish(&start(&id, setup).unwrap());
+        assert_eq!(v.state, State::Done, "{v:#?}");
+        fs::read_to_string(copy_of(&id).join("modelo.bin")).unwrap()
+    };
+    assert_eq!(runs(remote("develop")), "publicado");
+    // Y lo que solo está en tu carpeta, confirmado o no, sale de ella sin escribir nada ahí.
+    git(&repo, &["checkout", "-qb", "mia"]);
+    commit(&repo, "modelo.bin", "sin publicar", "Mío");
+    assert_eq!(runs(local("mia", false)), "sin publicar");
+    fs::write(repo.join("modelo.bin"), "sin confirmar").unwrap();
+    let count = || {
+        let mut left = vec![repo.join(".git/lfs/objects")];
+        let mut n = 0;
+        while let Some(d) = left.pop() {
+            for e in fs::read_dir(d).into_iter().flatten().flatten() {
+                if e.path().is_dir() { left.push(e.path()) } else { n += 1 }
+            }
+        }
+        n
+    };
+    let before = count();
+    assert_eq!(runs(local("mia", true)), "sin confirmar");
+    assert_eq!(count(), before, "guardó algo en tu repositorio");
+}
+
+// --- Lo que una ejecución deja a la siguiente ---
+
+fn free(s: Step) -> Step {
+    Step { inputs: Vec::new(), ..s }
+}
+
+/// Ejecuta con esas opciones, una tras otra. En cada una tiene que quedar lo mismo que en una copia nueva.
+fn same_as_new(name: &str, steps: &[Step], runs: &[bool], prepare: impl Fn(&Path)) {
+    let inside = |l: &Layers, on: bool| l.run(on).split_once(": ").unwrap().1.to_string();
+    let l = Layers::new(name, steps);
+    prepare(&l.repo);
+    for (n, on) in runs.iter().enumerate() {
+        let got = inside(&l, *on);
+        let new = Layers::new(&format!("{name}-{n}"), steps);
+        prepare(&new.repo);
+        assert_eq!(got, inside(&new, *on), "en la {}.ª", n + 1);
+    }
+}
+
+#[test]
+fn quien_mira_una_carpeta_no_ve_lo_que_otro_pondra_despues() {
+    let base = layer("Instalar", "deps.lock", &["x"], "escribe x/base=1");
+    let look = layer("Listar", "x", &["x/visto"], "indice x/visto");
+    let extra = layer("Extras", "otro.txt", &["x/bin"], "escribe x/bin/extra=1");
+    same_as_new("mira-antes", &[base, look, extra], &[false, false], |_| ());
+}
+
+#[test]
+fn encima_de_lo_que_se_repite_siempre_tambien_se_empieza_de_cero() {
+    let base = free(layer("Migrar", "", &["x"], "escribe x/base=1"));
+    let data = layer("Ejemplos", "otro.txt", &["x"], "suma x/datos=1");
+    same_as_new("encima-de-siempre", &[base, data], &[false, false, false], |_| ());
+}
+
+#[test]
+fn lo_instalado_con_lo_que_elige_otro_paso_no_se_mezcla() {
+    let base = layer("Instalar", "deps.lock", &["x"], "escribe x/base=1");
+    let pick = free(layer("Elegir", "", &["canal.txt"], "escribe ./canal.txt={pide}"));
+    let extra = layer("Extras", "canal.txt", &["x"], "instala canal.txt=x");
+    let ready = |repo: &Path| drop(commit(repo, "canal.txt", "false", "Canal"));
+    same_as_new("elige-canal", &[base, pick, extra], &[false, true, false, false], ready);
+}
+
+#[test]
+fn una_opcion_que_solo_lee_un_script_tambien_cuenta() {
+    place("opcion-leida");
+    // Sin elegirla, el script trabajaría en la carpeta que le tocara.
+    let read = |what: &str| step("Respaldar", "ver", &[("ARCHIVO", "notas.txt"), ("NOTA", what)]);
+    let r = |what: &str, id: &str| Routine {
+        name: "Respaldo".into(),
+        controls: vec![control(id, ControlKind::Folder, "")],
+        steps: vec![read(what)],
+        ..Routine::default()
+    };
+    let runs = |r: Routine| finish(&start(&save(r).unwrap(), Setup::default()).unwrap());
+    for what in ["$MAESTRO_DESTINO", "%MAESTRO_DESTINO%", "$env:maestro_destino"] {
+        let v = runs(r(what, "destino"));
+        assert!(v.problem.as_deref().unwrap_or_default().contains("Falta elegir"), "{what}: {v:#?}");
+    }
+    // Otra que empieza igual es otra, y la carpeta de datos de Maestro no es una opción.
+    assert_eq!(runs(r("$MAESTRO_DESTINO_FINAL", "destino")).state, State::Done);
+    assert_eq!(runs(r("$MAESTRO_HOME", "home")).state, State::Done);
+
+    // Y lo instalado con otro valor no se da por hecho, lo escriba como lo escriba.
+    let base = layer("Instalar", "deps.lock", &["x"], "escribe x/a=1");
+    let base =
+        Step { env: base.env.into_iter().chain([("NOTA".into(), "$env:maestro_pide".into())]).collect(), ..base };
+    let l = Layers::new("variable-minuscula", &[base]);
+    let runs = [false, false, true].map(|on| l.run(on));
+    assert_eq!(runs, ["Instalar: a=1", ": a=1", "Instalar: a=1"]);
+}
+
+#[test]
+fn el_aviso_de_que_esta_listo_no_necesita_acabar_la_linea() {
+    place("sin-salto");
+    let steps = vec![Step {
+        kind: Kind::Serve,
+        ready: "dice:Servidor listo".into(),
+        limit: 20,
+        ..step("Servidor", "guion", &[("ARCHIVO", "veces.txt"), ("GUION", "deja Servidor listo> |duerme 60000")])
+    }];
+    let id = save(Routine { name: "Sin salto".into(), steps, ..Routine::default() }).unwrap();
+    let run = start(&id, Setup::default()).unwrap();
+    let v = until(&run, "estar listo", |v| v.state == State::Ready || v.state.over());
+    assert_eq!(v.state, State::Ready, "{v:#?}");
+    stop(&run);
+    finish(&run);
+}
+
+// --- Guardar sin perder nada ---
+
+#[test]
+fn un_archivo_que_no_se_puede_leer_se_explica_y_no_se_pierde() {
+    place("ilegible");
+    let steps = vec![step("Decir", "anotar", &[("ARCHIVO", "nada.txt"), ("TEXTO", "x")])];
+    let r = Routine { name: "Archivo ilegible".into(), steps, ..Routine::default() };
+    let id = save(r.clone()).unwrap();
+    let at = store::home().join(file(&id));
+    // Como lo deja un editor antiguo: la eñe, en otra codificación.
+    let odd = fs::read_to_string(&at).unwrap().replace("ilegible", "ma\u{1}ana").into_bytes();
+    let odd: Vec<u8> = odd.into_iter().map(|b| if b == 1 { 0xf1 } else { b }).collect();
+    fs::write(&at, &odd).unwrap();
+    let e = get(&id).unwrap_err();
+    assert!(e.contains("UTF-8") && !e.contains("ya no existe"), "{e}");
+    assert_eq!(get("nunca-existio").unwrap_err(), "Esa rutina ya no existe.");
+
+    // Si al guardar encima algo falla después, vuelve a estar como estaba, byte a byte.
+    let ask = Control { id: "clave".into(), label: "Clave".into(), kind: ControlKind::Secret, ..Control::default() };
+    let new = Routine { id: id.clone(), name: "Otra".into(), controls: vec![ask], ..r };
+    vault::set(&id, "vieja", Some("inventada")).unwrap();
+    vault::SEALED.lock().unwrap().push(format!("{id}/vieja"));
+    let renamed = [("vieja".to_string(), "clave".to_string())].into();
+    let failed = save_renamed(new, &renamed);
+    vault::SEALED.lock().unwrap().retain(|k| !k.starts_with(&id));
+    assert!(failed.is_err());
+    assert_eq!(fs::read(&at).unwrap(), odd);
+}
+
+#[test]
+fn hacer_contrasena_una_opcion_avisa_si_un_registro_no_se_puede_limpiar() {
+    place("registro-abierto");
+    let r = Routine {
+        name: "Registro abierto".into(),
+        controls: vec![control("clave", ControlKind::Text, "")],
+        steps: vec![step("Decir", "ver", &[("ARCHIVO", "nada.txt"), ("VER", "{clave}")])],
+        ..Routine::default()
+    };
+    let id = save(r.clone()).unwrap();
+    let v = finish(&start(&id, with(&[("clave", "inventada-7")])).unwrap());
+    let past = store::home().join(DIR).join("historial").join(&v.id);
+    let said = || fs::read_to_string(past.join("ejecucion.json")).unwrap();
+    assert!(said().contains("inventada-7"));
+    let mut now = Routine { id: id.clone(), ..r };
+    now.controls[0].kind = ControlKind::Secret;
+    now.steps[0].env = [("HACER", "ver"), ("ARCHIVO", "nada.txt"), ("CUAL", "PASE"), ("PASE", "{clave}")]
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .into();
+    // Una carpeta en el sitio del archivo temporal: no se puede escribir en ninguno de los tres sistemas.
+    let blocked = past.join(format!("ejecucion.json.{}.tmp", std::process::id()));
+    fs::create_dir(&blocked).unwrap();
+    let e = save(now.clone()).unwrap_err();
+    fs::remove_dir(&blocked).unwrap();
+    assert!(e.contains("borra el historial"), "{e}");
+    assert_eq!(get(&id).unwrap().controls[0].kind, ControlKind::Text, "sin limpiarlo no se da por hecho");
+    save(now).unwrap();
+    assert!(!said().contains("inventada-7"));
 }

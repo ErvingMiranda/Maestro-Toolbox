@@ -23,8 +23,9 @@ pub fn routines() -> Shelf {
     Shelf { list: core::all(), history: core::history() }
 }
 
-/// Lo que cambia mientras algo está en marcha. Se pide a menudo.
-#[tauri::command]
+/// Lo que cambia mientras algo está en marcha. Se pide a menudo, y fuera del hilo de la ventana: empezar otra puede
+/// tener que esperar al llavero del sistema.
+#[tauri::command(async)]
 pub fn routine_runs() -> Vec<RunView> {
     core::active()
 }
@@ -34,12 +35,12 @@ pub fn routine_start(id: String, setup: Setup) -> Result<String, String> {
     core::start(&id, setup)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn routine_stop(run: String) {
     core::stop(&run);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn routine_answer(run: String, yes: bool) {
     core::answer(&run, yes);
 }
@@ -129,7 +130,7 @@ pub fn routine_sample(window: WebviewWindow, schema: bool) -> Result<Option<Stri
 fn write(window: &WebviewWindow, name: &str, text: &str) -> Result<Option<String>, String> {
     let ask = window.dialog().file().set_parent(window).set_file_name(name).add_filter("Rutina de Maestro", &["json"]);
     let Some(path) = ask.blocking_save_file().and_then(|f| f.into_path().ok()) else { return Ok(None) };
-    std::fs::write(&path, text).map_err(|e| format!("No pude guardar el archivo: {e}"))?;
+    maestro_core::store::replace(&path, text.as_bytes()).map_err(|e| format!("No pude guardar el archivo: {e}"))?;
     Ok(Some(maestro_core::file_name(&path)))
 }
 
@@ -141,7 +142,7 @@ pub fn routine_arrive(path: Option<PathBuf>, text: Option<String>) -> Result<Arr
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > LIMIT) {
         return Err("Ese archivo es demasiado grande para ser una rutina.".into());
     }
-    core::arrive(&std::fs::read_to_string(&path).map_err(|e| format!("No pude leer el archivo: {e}"))?)
+    core::arrive(&core::read_text(&path)?)
 }
 
 /// Lo que se contestó al revisar una rutina.

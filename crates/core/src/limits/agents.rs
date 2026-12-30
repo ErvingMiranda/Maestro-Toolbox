@@ -399,7 +399,7 @@ fn output(mut cmd: Command, name: &str, timeout: Duration) -> Result<(bool, Stri
     let mut bytes = Vec::new();
     loop {
         // Primero el estado: así lo que escribió justo antes de terminar todavía se recoge.
-        let done = tree.child.try_wait().map_err(|e| format!("{name} falló: {e}"))?;
+        let done = tree.try_wait().map_err(|e| format!("{name} falló: {e}"))?;
         // Un servicio que quede en segundo plano puede tener la tubería abierta: no se espera a que la cierre.
         while let Ok(chunk) = rx.recv_timeout(Duration::from_millis(if done.is_some() { 300 } else { 50 })) {
             bytes.extend(chunk);

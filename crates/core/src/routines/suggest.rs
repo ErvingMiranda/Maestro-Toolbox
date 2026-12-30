@@ -20,11 +20,12 @@ pub fn suggest(path: &Path) -> Result<Routine, String> {
         // Lo que se interpreta o se ejecuta es un paso que corre; lo demás se abre.
         let program = steps::needs(&target).is_some() || ["exe", "cmd", "bat", ""].contains(&&*system::ext(path));
         if !program {
+            system::opens(path)?;
             let target = steps::literal(&target);
             let step = Step { label: format!("Abrir {name}"), kind: Kind::Open, target, ..Step::default() };
             return Ok(Routine { name: title, folder, steps: vec![step], ..Routine::default() });
         }
-        let mut step = Step { label: format!("Ejecutar {name}"), ..Step::default() };
+        let mut step = Step { label: format!("Ejecutar {name}"), limit: USED, ..Step::default() };
         let repo = git::root(path);
         step.cmd = vec![steps::literal(&match &repo {
             // Con la ruta completa se ejecutaría el original, aunque se eligiera otra versión.
@@ -95,6 +96,9 @@ fn of(what: &str, part: &str) -> String {
     if part.is_empty() { what.into() } else { format!("{what} de {part}") }
 }
 
+/// Doce horas: un programa que se usa no se cierra a la media hora, y se ve en el editor.
+const USED: u64 = 12 * 60 * 60;
+
 /// Un puerto con nombre propio para cada parte que sirve páginas.
 fn port(r: &mut Routine, part: &str, usual: u16) -> String {
     let plain: String = crate::plain(part).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
@@ -120,12 +124,19 @@ fn node(r: &mut Routine, root: &Path, part: &str) {
     let (tool, install) = lock.map_or(("npm", "npm install"), |(_, t, i)| (t, i));
     let mut inputs = vec![within(part, "package.json")];
     inputs.extend(lock.map(|(f, ..)| within(part, f)));
+    let mut outputs = vec![within(part, "node_modules")];
+    // Con varios paquetes, cada uno puede tener también su `node_modules`, y no se sabe cuáles hasta instalar.
+    // Conservar solo el de arriba los dejaría con otras versiones: se instala siempre.
+    let pnpm = fs::read_to_string(dir.join("pnpm-workspace.yaml")).unwrap_or_default();
+    if !package["workspaces"].is_null() || pnpm.lines().any(|l| l.starts_with("packages:")) {
+        (inputs, outputs) = Default::default();
+    }
     r.steps.push(Step {
         label: of("Instalar dependencias", part),
         cmd: words(install),
         dir: part.into(),
         inputs,
-        outputs: vec![within(part, "node_modules")],
+        outputs,
         ..Step::default()
     });
     let mut serve = Step {
@@ -178,7 +189,7 @@ fn python(r: &mut Routine, root: &Path, part: &str) {
         let ready = format!("http://127.0.0.1:{port}/");
         r.steps.push(Step { kind: Kind::Serve, ready, ..step("Servidor", cmd) });
     } else {
-        r.steps.push(step("Ejecutar", words(&format!("{python} {main}"))));
+        r.steps.push(Step { limit: USED, ..step("Ejecutar", words(&format!("{python} {main}"))) });
     }
 }
 
@@ -192,7 +203,7 @@ fn rust(r: &mut Routine, root: &Path, part: &str) {
             ..Step::default()
         };
         r.steps.push(Step { outputs: vec![within(part, "target")], ..step("Compilar", "cargo build") });
-        r.steps.push(step("Ejecutar", "cargo run"));
+        r.steps.push(Step { limit: USED, ..step("Ejecutar", "cargo run") });
     }
 }
 
@@ -228,4 +239,34 @@ fn propone_pasos_que_se_pueden_guardar() {
     assert_eq!(steps, [("cargo build".into(), "target".into()), ("cargo run".to_string(), String::new())]);
     assert!(suggest(&dir.join("nada")).is_err());
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn lo_que_propone_sirve_tambien_la_segunda_vez() {
+    let dir = std::env::temp_dir().join(format!("maestro-sugerir-varios-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let put = |f: &str, text: &str| {
+        fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+        fs::write(dir.join(f), text).unwrap();
+    };
+    put("npm/package.json", r#"{"workspaces":["packages/*"],"scripts":{"dev":"vite"}}"#);
+    put("pnpm/package.json", r#"{"scripts":{"dev":"vite"}}"#);
+    put("pnpm/pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+    put("uno/package.json", r#"{"scripts":{"dev":"vite"}}"#);
+    // También se usa para ajustes de un proyecto con un solo paquete.
+    put("uno/pnpm-workspace.yaml", "onlyBuiltDependencies:\n  - esbuild\n");
+    put("app/app.py", "");
+    put("suelto.py", "");
+    let steps = |f: &str| suggest(&dir.join(f)).unwrap().steps;
+    for (what, saved) in [("npm", 0), ("pnpm", 0), ("uno", 1)] {
+        let install = &steps(what)[0];
+        assert_eq!((install.inputs.len(), install.outputs.len()), (saved, saved), "{what}");
+    }
+    // Un programa que se usa no se cierra a la media hora.
+    put("macro.docm", "");
+    assert!(suggest(&dir.join("macro.docm")).unwrap_err().contains("docm"));
+    for what in ["app", "suelto.py"] {
+        assert_eq!(steps(what).pop().unwrap().limit, USED, "{what}");
+    }
+    fs::remove_dir_all(dir).unwrap();
 }

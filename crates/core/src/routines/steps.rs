@@ -131,22 +131,35 @@ impl Vars {
 
 /// Dónde está un programa. Con una ruta relativa se busca desde `dir`; con un nombre, en el PATH.
 pub(super) fn locate(name: &str, dir: Option<&Path>) -> Option<PathBuf> {
-    let tries: &[&str] =
-        if cfg!(windows) && Path::new(name).extension().is_none() { &[".exe", ".cmd", ".bat"] } else { &[""] };
-    let find =
-        |base: PathBuf| tries.iter().map(|e| PathBuf::from(format!("{}{e}", base.display()))).find(|p| is_program(p));
-    if name.contains(['/', '\\']) {
-        return find(dir.map_or_else(|| name.into(), |d| d.join(name)));
+    if !name.contains(['/', '\\']) {
+        return among(&program_dirs(), name);
     }
+    find_at(dir.map_or_else(|| name.into(), |d| d.join(name)))
+}
+
+/// En Windows, un programa puede escribirse sin su extensión.
+fn find_at(base: PathBuf) -> Option<PathBuf> {
+    let tries: &[&str] = if cfg!(windows) && base.extension().is_none() { &[".exe", ".cmd", ".bat"] } else { &[""] };
+    tries.iter().map(|e| PathBuf::from(format!("{}{e}", base.display()))).find(|p| is_program(p))
+}
+
+fn among(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
     // El bash de Windows es el de WSL: otro sistema, que no entiende las rutas de este. El que sirve viene con Git.
     let shell = cfg!(windows) && matches!(name, "bash" | "sh");
     let wsl = |d: &Path| {
         let d = d.to_string_lossy().to_lowercase();
         d.contains("system32") || d.contains("windowsapps")
     };
-    let git = if shell { locate("git", None) } else { None };
-    let own = git.and_then(|g| g.ancestors().skip(1).find_map(|a| find(a.join("bin").join(name))));
-    own.or_else(|| program_dirs().into_iter().filter(|d| !(shell && wsl(d))).find_map(|d| find(d.join(name))))
+    let look = |name: &str, any: bool| dirs.iter().filter(|d| any || !wsl(d)).find_map(|d| find_at(d.join(name)));
+    let git = if shell { among(dirs, "git") } else { None };
+    let own = git.and_then(|g| g.ancestors().skip(1).find_map(|a| find_at(a.join("bin").join(name))));
+    // El instalador de Windows lo llama `python`, y macOS y muchos Linux, `python3`. El `python3` que Windows trae sin
+    // instalar nada solo lleva a la tienda: se prueba el último.
+    match name {
+        "python" => look(name, true).or_else(|| look("python3", false)),
+        "python3" => look(name, false).or_else(|| look("python", false)).or_else(|| look(name, true)),
+        _ => own.or_else(|| look(name, !shell)),
+    }
 }
 
 /// Con qué se interpreta un script: extensión del archivo y argumentos que van delante.
@@ -209,11 +222,15 @@ pub(super) fn command(cmd: &[String], script: Option<&Path>, dir: &Path, externa
     if external {
         out.env_clear().envs(safe_env());
     }
-    // Un programa puede necesitar a otro: `npm` busca `node` por su cuenta.
-    if cfg!(unix)
-        && let Ok(path) = env::join_paths(program_dirs())
-    {
-        out.env("PATH", path);
+    // Un programa puede necesitar a otro: `npm` busca `node` por su cuenta. Si se escribió la ruta completa, como con los
+    // que instala nvm, el otro suele estar a su lado.
+    if cfg!(unix) {
+        let mut dirs = program_dirs();
+        let own = Path::new(first).parent().filter(|p| p.is_absolute() && !dirs.iter().any(|d| d == p));
+        dirs.splice(..0, own.map(Path::to_path_buf));
+        if let Ok(path) = env::join_paths(dirs) {
+            out.env("PATH", path);
+        }
     }
     // Que la salida llegue línea a línea, sin colores y con tildes.
     out.envs([("NO_COLOR", "1"), ("PYTHONUNBUFFERED", "1"), ("PYTHONIOENCODING", "utf-8")]);
@@ -267,6 +284,16 @@ pub(super) struct Output {
     pub stderr: String,
 }
 
+/// Con el equipo suspendido el reloj sigue, y al despertar parecería que todo tardó de más. Entre dos vueltas de quien
+/// espera pasa menos de un segundo: si pasó mucho más, no cuenta.
+pub(super) fn awake(start: &mut Instant, last: &mut Instant) {
+    let gap = last.elapsed();
+    if gap > Duration::from_secs(5) {
+        *start += gap;
+    }
+    *last = Instant::now();
+}
+
 /// Ejecuta y devuelve lo que dijo. Si se detiene o se pasa de tiempo, no deja nada vivo.
 pub(super) fn capture(cmd: &mut Command, limit: Duration, stop: Stop) -> Result<Output, String> {
     let name = crate::file_name(Path::new(cmd.get_program()));
@@ -280,9 +307,11 @@ pub(super) fn capture(cmd: &mut Command, limit: Duration, stop: Stop) -> Result<
         })
     }
     let (out, err) = (drain(tree.child.stdout.take()), drain(tree.child.stderr.take()));
-    let start = Instant::now();
+    let mut start = Instant::now();
+    let mut last = start;
     let ended = loop {
-        match tree.child.try_wait() {
+        awake(&mut start, &mut last);
+        match tree.try_wait() {
             Ok(Some(status)) => break Ok(status.success()),
             Ok(None) if stopped(stop) => break Err(STOPPED.to_string()),
             Ok(None) if start.elapsed() > limit => break Err(format!("{name} no respondió en {} s.", limit.as_secs())),
@@ -711,4 +740,62 @@ fn un_puerto_ocupado_se_cambia_por_otro() {
     let second = Duration::from_secs(1);
     assert!(responds(&format!("127.0.0.1:{p}"), second) && !responds(&format!("http://127.0.0.1:{other}/"), second));
     assert_ne!(port(other, &[other]).unwrap(), other);
+}
+
+#[test]
+fn el_tiempo_con_el_equipo_suspendido_no_cuenta() {
+    let ago = |s| Instant::now().checked_sub(Duration::from_secs(s)).unwrap();
+    // Doce segundos trabajando y ocho suspendido.
+    let (mut start, mut last) = (ago(20), ago(8));
+    awake(&mut start, &mut last);
+    assert_eq!((start.elapsed().as_secs(), last.elapsed().as_secs()), (12, 0));
+    // Una vuelta lenta sí.
+    let (mut start, mut last) = (ago(20), ago(2));
+    awake(&mut start, &mut last);
+    assert_eq!(start.elapsed().as_secs(), 20);
+}
+
+#[test]
+fn python_se_encuentra_se_llame_como_se_llame() {
+    let dir = crate::store::test_home().join("buscar-python");
+    let _ = fs::remove_dir_all(&dir);
+    let add = |folder: &str, name: &str| {
+        let p = dir.join(folder).join(format!("{name}{}", env::consts::EXE_SUFFIX));
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        p
+    };
+    let (three, plain) = (add("mac", "python3"), add("win", "python"));
+    let find = |folders: &[&str], name: &str| among(&folders.iter().map(|f| dir.join(f)).collect::<Vec<_>>(), name);
+    assert_eq!(find(&["mac"], "python"), Some(three.clone()));
+    assert_eq!(find(&["win"], "python3"), Some(plain.clone()));
+    // Con los dos, el que se pide.
+    assert_eq!(find(&["win", "mac"], "python3"), Some(three));
+    assert_eq!(find(&["mac"], "node"), None);
+    // El de adorno, solo si no hay otro: puede ser uno instalado desde la tienda.
+    let store = add("WindowsApps", "python3");
+    assert_eq!(find(&["WindowsApps", "win"], "python3"), Some(plain));
+    assert_eq!(find(&["WindowsApps"], "python3"), Some(store));
+}
+
+/// Como `npm` instalado con nvm: por su ruta completa se encuentra, y él busca a su vecino en el PATH.
+#[cfg(unix)]
+#[test]
+fn un_programa_con_su_ruta_encuentra_al_que_tiene_al_lado() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::store::test_home().join("vecinos");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    for (name, text) in [("gestor", "#!/bin/sh\nmaestro-vecino\n"), ("maestro-vecino", "#!/bin/sh\necho aquí\n")] {
+        fs::write(dir.join(name), text).unwrap();
+        fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let cmd = [dir.join("gestor").to_string_lossy().into_owned()];
+    let out = command(&cmd, None, &dir, false).unwrap().output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "aquí");
 }

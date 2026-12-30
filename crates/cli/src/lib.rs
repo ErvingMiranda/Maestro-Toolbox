@@ -85,7 +85,7 @@ pub fn main() -> ExitCode {
     if let [verb, path] = &args[..]
         && verb == "comprobar"
     {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("No pude leer {path}: {e}"));
+        let text = maestro_core::routines::read_text(Path::new(path));
         return text.and_then(|t| maestro_core::routines::validate(&t)).map_or_else(|e| fail(&e), |s| say(&s));
     }
     // Varios archivos a la vez, por ejemplo los que expande la shell.

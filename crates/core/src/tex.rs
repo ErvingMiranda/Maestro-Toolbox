@@ -174,7 +174,7 @@ fn run(cmd: &mut Command, log: &Path, timeout: Duration) -> io::Result<Option<Ex
     let mut tree = Tree::spawn(cmd)?;
     let start = Instant::now();
     loop {
-        if let Some(status) = tree.child.try_wait()? {
+        if let Some(status) = tree.try_wait()? {
             return Ok(Some(status));
         }
         if start.elapsed() >= timeout {
@@ -259,6 +259,16 @@ pub(crate) struct Tree {
     pub child: Child,
     #[cfg(windows)]
     job: std::os::windows::io::OwnedHandle,
+    #[cfg(unix)]
+    over: bool,
+}
+
+#[cfg(windows)]
+impl Tree {
+    /// ¿Terminó el proceso principal? Lo que dejara abierto se cierra al soltar el árbol.
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
 }
 
 #[cfg(windows)]
@@ -304,21 +314,37 @@ impl Tree {
     pub fn spawn(cmd: &mut Command) -> io::Result<Self> {
         use std::os::unix::process::CommandExt;
         let child = cmd.process_group(0).spawn()?;
-        Ok(Tree { child })
+        Ok(Tree { child, over: false })
+    }
+
+    /// ¿Terminó el proceso principal? Lo que dejara abierto se cierra en ese momento: mientras quede alguien en su grupo,
+    /// el sistema no le da ese número a otro. Más tarde ya no se podría saber de quién es.
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        let status = self.child.try_wait()?;
+        if status.is_some() && !self.over {
+            self.over = true;
+            self.kill();
+        }
+        Ok(status)
+    }
+
+    /// Solo vale mientras el proceso siga sin recoger, o en el mismo momento de recogerlo.
+    fn kill(&self) {
+        unsafe extern "C" {
+            fn kill(pid: i32, signal: i32) -> i32;
+        }
+        if let Ok(pid) = i32::try_from(self.child.id()) {
+            // SAFETY: `kill` no toca memoria, y el grupo es el que se creó en `spawn`.
+            unsafe { kill(-pid, 9) };
+        }
     }
 }
 
 #[cfg(unix)]
 impl Drop for Tree {
     fn drop(&mut self) {
-        unsafe extern "C" {
-            fn kill(pid: i32, signal: i32) -> i32;
-        }
-        // ponytail: si el proceso principal ya terminó, no se tocan los nietos que dejara,
-        // porque su número de grupo podría ser ya de otro. En Linux lo resolvería un cgroup.
-        if let (Ok(None), Ok(pid)) = (self.child.try_wait(), i32::try_from(self.child.id())) {
-            // SAFETY: el proceso sigue sin recoger, así que el grupo todavía es el nuestro.
-            unsafe { kill(-pid, 9) };
+        if matches!(self.try_wait(), Ok(None)) {
+            self.kill();
         }
         let _ = self.child.wait();
     }
@@ -469,6 +495,25 @@ mod tests {
         assert!(!mine.exists());
         assert!(root.join("ajena").exists() && root.join("tex-archivo").exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Un programa que termina bien y deja otro detrás. En Windows lo cierra el trabajo; aquí, su grupo.
+    #[cfg(unix)]
+    #[test]
+    fn lo_que_deja_un_programa_que_termino_bien_tambien_se_cierra() {
+        use std::io::Read;
+        let mut cmd = Command::new("sh");
+        let mut tree = Tree::spawn(cmd.args(["-c", "sleep 60 & exit 0"]).stdout(Stdio::piped())).unwrap();
+        let mut out = tree.child.stdout.take().unwrap();
+        let start = Instant::now();
+        while tree.try_wait().unwrap().is_none() {
+            assert!(start.elapsed().as_secs() < 20);
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(tree);
+        // `sleep` hereda la tubería: leer hasta el final solo termina si murió.
+        out.read_to_string(&mut String::new()).unwrap();
+        assert!(start.elapsed().as_secs() < 30);
     }
 
     /// El nieto hereda la tubería, así que leer hasta el final solo termina si murió también.

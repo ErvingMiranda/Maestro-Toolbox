@@ -11,10 +11,12 @@ use serde_json::Value;
 use std::{
     collections::HashMap,
     env,
+    ffi::OsStr,
     fs::{self, File, TryLockError},
     io,
     path::{Path, PathBuf},
     process::Command,
+    sync::OnceLock,
     thread,
     time::{Duration, UNIX_EPOCH},
 };
@@ -97,6 +99,16 @@ pub struct Pull {
     pub url: String,
 }
 
+/// La rama del servidor que se eligió, siempre en el mismo sitio.
+const CHOSEN: &str = "refs/maestro/remota";
+/// Los ajustes con los que nació el almacén. Todos los demás salen de ellos.
+const BASE: &str = "maestro-config";
+/// Con qué ajustes se escribió una copia.
+const HOW: &str = "maestro-ajustes";
+
+/// Ajustes de Git, con su valor.
+pub(super) type Settings = Vec<(String, String)>;
+
 /// Una versión concreta, lista para ejecutarse y para decir cuál es.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Version {
@@ -177,6 +189,8 @@ pub(super) struct Repo {
     /// Donde Git guarda los objetos, aunque `path` sea un worktree.
     common: PathBuf,
     pub mirror: PathBuf,
+    /// Los ajustes de tu repositorio que cambian lo que se descarga o cómo se escribe. Los lee `learn`.
+    mine: OnceLock<Settings>,
 }
 
 fn git(dir: &Path) -> Result<Command, String> {
@@ -190,7 +204,7 @@ fn git(dir: &Path) -> Result<Command, String> {
     c.args(["-c", "core.splitIndex=false", "-c", "log.showSignature=false"]);
     // En un disco externo Git no sabe de quién es cada carpeta. Las de Maestro son de Maestro.
     if dir.starts_with(super::envs::root()) {
-        c.args(["-c", "safe.directory=*"]);
+        c.args(["-c", "safe.directory=*", "-c", "safe.bareRepository=all"]);
     }
     c.arg("-C").arg(dir);
     c.env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never").env("LC_ALL", "C");
@@ -219,12 +233,25 @@ pub(super) fn root(path: &Path) -> Option<PathBuf> {
     Some(root.into())
 }
 
+/// Que sea el proyecto y no una carpeta suya: la copia es de todo, y los pasos trabajarían en otro sitio sin saberlo.
+pub(super) fn whole(path: &Path) -> Result<(), String> {
+    match root(path).filter(|top| path.is_dir() && top != path) {
+        Some(top) => Err(format!(
+            "{} está dentro del proyecto {}. Elige esa otra como proyecto y escribe «{}» como carpeta de los pasos que trabajen ahí.",
+            path.display(),
+            top.display(),
+            path.strip_prefix(&top).unwrap_or(path).display()
+        )),
+        None => Ok(()),
+    }
+}
+
 fn ask(cmd: &mut Command, limit: Duration, stop: Stop) -> Result<String, String> {
     let out = capture(cmd, limit, stop)?;
     if out.ok { Ok(out.stdout) } else { Err(explain(&out.stderr)) }
 }
 
-/// Lo que dice Git, en palabras y con qué hacer.
+/// Lo que dice Git de algo que se hace en este equipo, en palabras y con qué hacer.
 fn explain(text: &str) -> String {
     let has = |w: &[&str]| w.iter().any(|w| text.contains(w));
     if has(&["dubious ownership"]) {
@@ -233,6 +260,27 @@ fn explain(text: &str) -> String {
     if has(&["not a git repository"]) {
         return "Esa carpeta no es un repositorio de Git.".into();
     }
+    if has(&["failed to remove", "unable to unlink", "unable to create file", "cannot unlink"]) {
+        return "Hay algo abierto en la copia de trabajo: un archivo, un editor o una terminal en esa carpeta. Ciérralo y vuelve a intentarlo.".into();
+    }
+    if has(&["does not have a commit checked out"]) {
+        let inner = text.split('\'').nth(1).unwrap_or_default().trim_end_matches('/');
+        return format!(
+            "La carpeta «{inner}» tiene su propio repositorio de Git, todavía sin ningún commit, y no se puede incluir. Confirma algo en ella, quítale su carpeta «.git» o ejecuta la rama sin los cambios sin confirmar."
+        );
+    }
+    if has(&["git-lfs", "filter lfs"]) {
+        return "No pude descargar los archivos que este proyecto guarda con Git LFS. Comprueba la conexión y que «git lfs pull» funcione en tu carpeta.".into();
+    }
+    let last = text.lines().rfind(|l| l.starts_with("fatal:") || l.starts_with("error:"));
+    let line = last.or_else(|| text.lines().rfind(|l| !l.trim().is_empty())).unwrap_or("no dio ninguna explicación");
+    format!("Git dice: {}", hide_login(line.trim_start_matches("fatal: ").trim_start_matches("error: ")))
+}
+
+/// Lo mismo cuando habla con el servidor. Aparte: aquí «Permission denied» es que no te reconoce, y en una carpeta, que
+/// hay algo abierto.
+fn online(text: &str) -> String {
+    let has = |w: &[&str]| w.iter().any(|w| text.contains(w));
     if has(&["Could not resolve host", "Failed to connect", "Connection", "timed out", "unable to connect"]) {
         return "No hay conexión con el servidor del repositorio.".into();
     }
@@ -242,9 +290,56 @@ fn explain(text: &str) -> String {
     if has(&["Repository not found"]) {
         return "El repositorio remoto no existe o tu cuenta no puede verlo.".into();
     }
-    let last = text.lines().rfind(|l| l.starts_with("fatal:") || l.starts_with("error:"));
-    let line = last.or_else(|| text.lines().rfind(|l| !l.trim().is_empty())).unwrap_or("no dio ninguna explicación");
-    format!("Git dice: {}", hide_login(line.trim_start_matches("fatal: ").trim_start_matches("error: ")))
+    explain(text)
+}
+
+/// Da ajustes a una orden, detrás de los que ya llevara. Así no quedan escritos en ningún sitio.
+pub(super) fn give(c: &mut Command, all: &[(String, String)], inherits: bool) {
+    const COUNT: &str = "GIT_CONFIG_COUNT";
+    let own = c.get_envs().find(|(k, _)| *k == COUNT).and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
+    let known = own.or_else(|| env::var(COUNT).ok().filter(|_| inherits));
+    let first: usize = known.and_then(|n| n.trim().parse().ok()).unwrap_or(0);
+    for (n, (k, v)) in (first..).zip(all) {
+        c.env(format!("GIT_CONFIG_KEY_{n}"), k).env(format!("GIT_CONFIG_VALUE_{n}"), v);
+    }
+    c.env(COUNT, (first + all.len()).to_string());
+}
+
+/// Los ajustes que valen en una carpeta, vengan de donde vengan.
+fn settings(dir: &Path) -> Result<Settings, String> {
+    let mut c = git(dir)?;
+    // Donde no hay repositorio, que no lo busque más arriba.
+    if let Some(up) = dir.parent() {
+        c.env("GIT_CEILING_DIRECTORIES", up);
+    }
+    let out = ask(c.args(["config", "--list", "--includes", "-z"]), LOCAL, None)?;
+    // Lo que no lleva valor cuenta como puesto.
+    let one = |l: &str| l.split_once('\n').map_or((l.into(), "true".into()), |(k, v)| (k.into(), v.into()));
+    Ok(out.split_terminator('\0').map(one).collect())
+}
+
+/// Lo que dice cómo se escribe un archivo. Vale también para lo de fuera: no lleva nada tuyo.
+fn shape(key: &str) -> bool {
+    ["core.autocrlf", "core.eol", "core.safecrlf"].contains(&key)
+}
+
+/// ¿Puede llevar una credencial? Eso no sale de las órdenes de Maestro.
+fn private(key: &str, value: &str) -> bool {
+    key.starts_with("credential.") || key.starts_with("http.") || hide_login(value) != value
+}
+
+/// ¿Se pueden enlazar los archivos de una carpeta en la otra, en vez de copiarlos? Ni entre discos ni en exFAT.
+fn linkable(from: &Path, to: &Path) -> bool {
+    #[cfg(windows)]
+    let disk = |p: &Path| {
+        std::path::absolute(p).ok().and_then(|p| p.components().next().map(|c| c.as_os_str().to_ascii_lowercase()))
+    };
+    #[cfg(unix)]
+    let disk = |p: &Path| fs::metadata(p).ok().map(|m| std::os::unix::fs::MetadataExt::dev(&m));
+    let (a, b) = (to.join(".enlace"), to.join(".enlace-2"));
+    let done = disk(from) == disk(to) && fs::write(&a, "").and_then(|()| fs::hard_link(&a, &b)).is_ok();
+    let _ = (fs::remove_file(a), fs::remove_file(b));
+    done
 }
 
 /// Una dirección puede llevar dentro usuario y contraseña.
@@ -265,7 +360,7 @@ impl Repo {
         let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
         let common = PathBuf::from(ask(git(path)?.args(args), LOCAL, None)?.trim());
         let mirror = super::envs::root().join("git").join(format!("{}.git", super::short(&common)));
-        Ok(Self { path: path.into(), common, mirror })
+        Ok(Self { path: path.into(), common, mirror, mine: OnceLock::new() })
     }
 
     fn read(&self, args: &[&str]) -> Result<String, String> {
@@ -279,7 +374,14 @@ impl Repo {
     }
 
     pub fn own(&self, args: &[&str], limit: Duration, stop: Stop) -> Result<String, String> {
-        ask(git(&self.mirror)?.args(args), limit, stop)
+        ask(self.ours()?.args(args), limit, stop)
+    }
+
+    /// Una orden en el almacén. A una copia parcial puede faltarle algo y tener que descargarlo.
+    fn ours(&self) -> Result<Command, String> {
+        let mut c = git(&self.mirror)?;
+        give(&mut c, self.mine.get().map_or(&[], |m| m), true);
+        Ok(c)
     }
 
     /// `origin`, o el único que haya.
@@ -295,7 +397,12 @@ impl Repo {
 
     fn url(&self) -> Option<String> {
         let name = self.remote_name()?;
-        Some(self.read(&["remote", "get-url", &name]).ok()?.trim().into())
+        Some(self.absolute(self.read(&["remote", "get-url", &name]).ok()?.trim()))
+    }
+
+    /// Una dirección relativa cuenta desde tu carpeta, y Maestro la usa desde la suya.
+    fn absolute(&self, url: &str) -> String {
+        if url.starts_with('.') { self.path.join(url).to_string_lossy().into_owned() } else { url.into() }
     }
 
     /// La versión de siempre, cuando nadie eligió otra.
@@ -306,40 +413,137 @@ impl Repo {
         Ok(if remote { Source::Remote { name } } else { Source::Local { name, dirty: false } })
     }
 
-    /// Prepara el almacén. En el mismo disco comparte los archivos con tu repositorio y apenas ocupa.
-    fn prepare(&self, stop: Stop) -> Result<(), String> {
-        if self.mirror.join("HEAD").is_file() {
-            return Ok(());
-        }
+    /// Lee los ajustes de tu repositorio, sin los que ya valen en todo el equipo: repetida, una cabecera se mandaría dos
+    /// veces. No se guardan, sino que se dan a cada orden: pueden llevar credenciales, y el almacén y sus copias los
+    /// leen también las versiones de fuera. Devuelve lo que hace falta para seguir una copia parcial.
+    fn learn(&self) -> Result<Settings, String> {
         let parent = self.mirror.parent().ok_or("La carpeta de entornos no es válida.")?;
         fs::create_dir_all(parent).map_err(|e| format!("No pude crear {}: {e}", parent.display()))?;
-        let tmp = self.mirror.with_extension("tmp");
-        let _ = fs::remove_dir_all(&tmp);
-        let mut c = git(parent)?;
-        c.args(["clone", "--bare", "--no-tags", "--template="]).arg(&self.common).arg(&tmp);
-        ask(&mut c, NETWORK * 3, stop)?;
-        // Sin HEAD, lo que haya en su sitio son restos de un borrado a medias.
-        match fs::remove_dir_all(&self.mirror) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                return Err(format!("No pude quitar los restos de {}: {e}", self.mirror.display()));
+        let mut all = settings(&self.path)?;
+        for known in settings(parent)? {
+            if let Some(i) = all.iter().position(|s| *s == known) {
+                all.remove(i);
             }
-            _ => {}
         }
-        fs::rename(&tmp, &self.mirror).map_err(|e| format!("No pude preparar el almacén de Maestro: {e}"))
+        let remote = self.remote_name().map(|n| format!("remote.{n}.")).unwrap_or_default();
+        let part = |k: &str| match k.strip_prefix(&remote)? {
+            k @ ("promisor" | "partialclonefilter") => Some(k.to_string()),
+            _ => None,
+        };
+        let part: Settings = all.iter().filter_map(|(k, v)| Some((part(k)?, v.clone()))).collect();
+        let taken = |k: &str| {
+            let whole = ["credential.", "filter.", "http.", "lfs.", "user."];
+            shape(k) || k == "core.sshcommand" || whole.iter().any(|p| k.starts_with(p))
+        };
+        // Un filtro puede guardar su llave dentro de tu `.git`, y en la copia no la encuentra. Sin él la versión se
+        // prepara igual, como hasta ahora, y se dice.
+        let must = |k: &str| k.starts_with("filter.") && k.ends_with(".required") && k != "filter.lfs.required";
+        let mut mine: Settings = all.into_iter().filter(|(k, _)| taken(k) && !must(k)).collect();
+        // Si la dirección lleva dentro cómo entrar, no se guarda: se cambia al usarla.
+        mine.extend(self.url().filter(|u| hide_login(u) != *u).map(|u| (format!("url.{u}.insteadof"), hide_login(&u))));
+        let _ = self.mine.set(mine);
+        Ok(part)
+    }
+
+    /// Lo que también vale para los pasos y para mirar la copia, sin nada que pueda llevar una credencial. Lo de fuera
+    /// solo recibe cómo se escriben los archivos, y no publica: quien lo prueba no es quien decide qué se publica.
+    pub fn given(&self, external: bool) -> Settings {
+        let mine = self.mine.get().into_iter().flatten();
+        let fits = |k: &str, v: &str| if external { shape(k) } else { !private(k, v) && !k.starts_with("url.") };
+        let mut out: Settings = mine.filter(|(k, v)| fits(k, v)).cloned().collect();
+        let urls = |push: &[&str]| {
+            let name = self.remote_name().unwrap_or_default();
+            self.read(&[&["remote", "get-url"], push, &["--all", &name]].concat()).unwrap_or_default()
+        };
+        if external {
+            out.push(("remote.origin.pushurl".into(), "Maestro no publica código de fuera".into()));
+        } else if let push = urls(&["--push"])
+            && push != urls(&[])
+        {
+            // Hay quien publica en otro sitio, o en ninguno para no hacerlo por error.
+            out.extend(push.lines().map(|u| ("remote.origin.pushurl".into(), hide_login(&self.absolute(u)))));
+        }
+        out
+    }
+
+    /// Prepara el almacén. En el mismo disco comparte los archivos con tu repositorio y apenas ocupa.
+    fn prepare(&self, stop: Stop) -> Result<(), String> {
+        let part = self.learn()?;
+        if !self.mirror.join("HEAD").is_file() {
+            let parent = self.mirror.parent().unwrap_or(&self.mirror);
+            let tmp = self.mirror.with_extension("tmp");
+            let clear = |p: &Path| {
+                super::envs::remove(p).map_err(|e| format!("No pude quitar los restos de {}: {e}", p.display()))
+            };
+            clear(&tmp)?;
+            let mut c = git(parent)?;
+            c.args(["clone", "--bare", "--template="]);
+            // Una copia parcial no puede dar lo que no tiene: ahí se copia lo que haya.
+            if part.is_empty() && !linkable(&self.common, parent) {
+                // Sin enlaces, Git copiaría los objetos uno a uno, y en un disco externo cada uno puede ocupar un bloque
+                // de 1 MB. Así va todo en un paquete, y lo que llegue después también.
+                c.args(["--no-local", "-c", "fetch.unpackLimit=1"]);
+            }
+            c.arg(&self.common).arg(&tmp);
+            ask(&mut c, NETWORK * 3, stop)?;
+            // Sin HEAD, lo que haya en su sitio son restos de un borrado a medias.
+            clear(&self.mirror)?;
+            fs::rename(&tmp, &self.mirror).map_err(|e| format!("No pude preparar el almacén de Maestro: {e}"))?;
+        }
+        self.adopt(&part, stop)
+    }
+
+    /// Deja los ajustes del almacén como el primer día, y su `origin` en el servidor. Recién copiado es tu carpeta, y un
+    /// paso que hiciera `git push` escribiría en ella. Cada vez, porque un paso pudo cambiarlos: lo que haga una versión
+    /// no puede decidir lo que hace otra.
+    fn adopt(&self, part: &[(String, String)], stop: Stop) -> Result<(), String> {
+        let (base, config) = (self.mirror.join(BASE), self.mirror.join("config"));
+        let fail = |e: io::Error| format!("No pude guardar en {}: {e}", self.mirror.display());
+        if !base.is_file() {
+            let _ = self.own(&["config", "--remove-section", "remote.origin"], LOCAL, stop);
+            // Tus ramas sirven para no volver a descargar lo que ya tienes. Con su nombre, un `git push origin main`
+            // publicaría la tuya de hoy, y no la versión que se ejecuta.
+            self.fetch(".", &["+refs/heads/*:refs/maestro/tuyas/*"], stop)?;
+            self.fetch(".", &["+refs/maestro/ninguna/*:refs/heads/*"], stop)?;
+            if let Some(name) = self.remote_name() {
+                let refs = format!("+refs/remotes/{name}/*:refs/maestro/remotas/*");
+                let _ = self.fetch(&self.common.to_string_lossy(), &[&refs], stop);
+            }
+            self.own(&["pack-refs", "--all"], LOCAL, stop)?;
+            fs::copy(&config, &base).map_err(fail)?;
+        }
+        let mut text = fs::read_to_string(&base).map_err(fail)?;
+        if let Some(url) = self.url() {
+            text.push_str("[remote \"origin\"]\n");
+            for (k, v) in [("url", &hide_login(&url))].into_iter().chain(part.iter().map(|(k, v)| (k.as_str(), v))) {
+                let v = v.replace('\\', "\\\\").replace('"', "\\\"");
+                text.push_str(&format!("\t{k} = \"{v}\"\n"));
+            }
+        }
+        if fs::read_to_string(&config).unwrap_or_default() != text {
+            let tmp = self.mirror.join("config.nuevo");
+            fs::write(&tmp, text).and_then(|()| crate::store::put(&tmp, &config)).map_err(fail)?;
+        }
+        Ok(())
     }
 
     fn fetch(&self, from: &str, refs: &[&str], stop: Stop) -> Result<(), String> {
         // La dirección la pone el repositorio: sin `--`, una que empiece por guion sería una orden para Git.
         // Con una copia superficial (`--depth 1`), sin `--update-shallow` Git no trae lo nuevo y dice que todo fue bien.
-        let mut args = vec!["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--prune", "--update-shallow"];
+        // Con las etiquetas: hay programas que calculan su versión con ellas.
+        let mut args = vec!["fetch", "--quiet", "--no-write-fetch-head", "--prune", "--update-shallow"];
         args.extend(["--", from]);
         args.extend(refs);
-        self.own(&args, NETWORK, stop).map(drop)
+        let out = capture(self.ours()?.args(&args), NETWORK, stop)?;
+        if out.ok { Ok(()) } else { Err(online(&out.stderr)) }
     }
 
-    fn fetch_remote(&self, stop: Stop) -> Result<(), String> {
+    /// Lo que hay en el servidor. `also` se trae aparte: en Windows, `Login` y `login` acabarían en el mismo archivo.
+    fn fetch_remote(&self, also: Option<&str>, stop: Stop) -> Result<(), String> {
         let url = self.url().ok_or("Este repositorio no tiene un remoto llamado «origin».")?;
-        self.fetch(&url, &["+refs/heads/*:refs/remotes/origin/*"], stop)?;
+        let chosen = also.map(|name| format!("+refs/heads/{name}:{CHOSEN}"));
+        let refs: Vec<&str> = ["+refs/heads/*:refs/remotes/origin/*"].into_iter().chain(chosen.as_deref()).collect();
+        self.fetch(&url, &refs, stop)?;
         // Perder la marca solo hace que la lista parezca más vieja.
         let _ = fs::write(self.mirror.join(FRESH), "");
         Ok(())
@@ -440,13 +644,15 @@ impl Repo {
 
     /// Un commit con lo que hay sin confirmar en `tree`, escrito en el almacén de Maestro.
     /// Usa un índice temporal: ni el tuyo, ni tus archivos, ni tus ramas cambian.
-    fn snapshot(&self, tree: &Path, head: &str, stop: Stop) -> Result<String, String> {
+    fn snapshot(&self, tree: &Path, head: &str, notes: &mut Notes, stop: Stop) -> Result<String, String> {
         static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let index = self.mirror.join(format!("maestro-indice-{}-{n}", std::process::id()));
         let there = |args: &[&str]| -> Result<String, String> {
             let mut c = git(tree)?;
-            c.env("GIT_INDEX_FILE", &index).env("GIT_OBJECT_DIRECTORY", self.mirror.join("objects")).args(args);
+            c.env("GIT_INDEX_FILE", &index).env("GIT_OBJECT_DIRECTORY", self.mirror.join("objects"));
+            // Git LFS también guarda lo que añade, y si no se le dice nada, en tu carpeta.
+            c.arg("-c").arg(format!("lfs.storage={}", self.mirror.join("lfs").display())).args(args);
             ask(&mut c, NETWORK, stop)
         };
         // Lo que Git ignora no entra con `add --all`, aunque lo añadieras a propósito.
@@ -466,6 +672,15 @@ impl Repo {
         let _ = fs::remove_file(&index);
         let _ = fs::remove_file(index.with_extension("lock"));
         let id = id?;
+        let new = self.own(&["diff-tree", "-r", "-z", "--diff-filter=A", head, id.trim()], LOCAL, stop)?;
+        let mut new = new.split('\0');
+        while let (Some(what), Some(path)) = (new.next(), new.next()) {
+            if what.starts_with(":000000 160000") {
+                notes.push(format!(
+                    "«{path}» tiene su propio repositorio de Git, y en la copia esa carpeta está vacía."
+                ));
+            }
+        }
         let mut c = git(&self.mirror)?;
         c.args(["commit-tree", id.trim(), "-p", head, "-m", "Con los cambios sin confirmar"]);
         for who in ["AUTHOR", "COMMITTER"] {
@@ -515,11 +730,18 @@ impl Repo {
         };
         match source {
             Source::Remote { name } => {
-                let online = self.fetch_remote(stop);
+                let mut online = self.fetch_remote(Some(name), stop);
+                let mut at = CHOSEN.to_string();
+                if online.is_err() {
+                    // Pedir una rama que ya no está hace fallar lo demás.
+                    if online.as_ref().is_err_and(|e| e.contains(&format!("remote ref refs/heads/{name}"))) {
+                        online = self.fetch_remote(None, stop);
+                    }
+                    at = format!("refs/remotes/origin/{name}");
+                }
                 if stopped(stop) {
                     return Err(STOPPED.into());
                 }
-                let at = format!("refs/remotes/origin/{name}");
                 let tip = self.describe(&at);
                 match (online, tip) {
                     (Ok(()), Ok(tip)) => {
@@ -570,7 +792,7 @@ impl Repo {
                         ));
                     }
                     if *dirty && state.changes > 0 {
-                        let sha = self.snapshot(&tree, &v.sha, stop)?;
+                        let sha = self.snapshot(&tree, &v.sha, &mut notes, stop)?;
                         (v.sha, v.changes) = (sha, state.changes);
                     } else if state.changes > 0 {
                         let n = count(state.changes, "archivo");
@@ -582,7 +804,7 @@ impl Repo {
             }
             Source::Pull { number } => {
                 let url = self.url().ok_or("Este repositorio no tiene un remoto donde buscar Pull Requests.")?;
-                self.fetch_remote(stop)?;
+                self.fetch_remote(None, stop)?;
                 let kept = format!("refs/maestro/pr/{number}");
                 self.fetch(&url, &[&format!("+refs/pull/{number}/head:{kept}")], stop).map_err(|e| {
                     if e.starts_with("Git dice") {
@@ -612,7 +834,7 @@ impl Repo {
                 }
                 let missing = format!("No encuentro el commit {sha} en este proyecto.");
                 let find = || self.both(&["rev-parse", "--verify", "--quiet", &format!("{sha}^{{commit}}")]);
-                let full = find().or_else(|_| self.fetch_remote(stop).and_then(|_| find()));
+                let full = find().or_else(|_| self.fetch_remote(None, stop).and_then(|_| find()));
                 if stopped(stop) {
                     return Err(STOPPED.into());
                 }
@@ -628,7 +850,7 @@ impl Repo {
                 let ours = published()
                     || some(self.read(&["for-each-ref", "--contains", &full, "refs/heads"]))
                     // Quizá se publicó después de la última consulta.
-                    || (self.fetch_remote(stop).is_ok() && published());
+                    || (self.fetch_remote(None, stop).is_ok() && published());
                 if stopped(stop) {
                     return Err(STOPPED.into());
                 }
@@ -638,28 +860,60 @@ impl Repo {
         }
     }
 
-    /// Pone `sha` en una copia de trabajo de Maestro. Lo que hubiera ahí se descarta, salvo `keep`. Dice si tuvo que
-    /// crearla: entonces no queda nada.
-    pub fn place(&self, dir: &Path, sha: &str, keep: &[String], stop: Stop) -> Result<bool, String> {
+    /// Escribe una versión. Encuentra lo que Git LFS guarda en tu carpeta y aún no publicaste. Lo de fuera no recibe tus
+    /// filtros, que pueden descifrar, ni tus credenciales: él elige de dónde descarga LFS.
+    fn write(&self, dir: &Path, external: bool, args: &[&OsStr], stop: Stop) -> Result<bool, String> {
+        let mut c = git(dir)?;
+        c.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", self.common.join("objects"));
+        match self.mine.get().filter(|_| !external) {
+            Some(all) => give(&mut c, all, true),
+            None => give(&mut c, &self.given(external), true),
+        }
+        let out = capture(c.args(args), NETWORK, stop)?;
+        if out.ok { Ok(out.stderr.contains("external filter")) } else { Err(explain(&out.stderr)) }
+    }
+
+    /// Pone una versión en una copia de trabajo de Maestro. Lo que hubiera ahí se descarta, salvo `keep`. Dice si tuvo
+    /// que crearla: entonces no queda nada.
+    pub fn place(&self, dir: &Path, v: &Version, keep: &[String], stop: Stop) -> Result<(bool, Notes), String> {
         let _turn = turn(&self.mirror, stop)?;
-        let link = fs::read_to_string(dir.join(".git")).unwrap_or_default();
-        let data = link.trim().strip_prefix("gitdir: ").map(|d| dir.join(d)).filter(|d| d.is_dir());
+        let sha = v.sha.as_str();
+        let data = || {
+            let link = fs::read_to_string(dir.join(".git")).unwrap_or_default();
+            link.trim().strip_prefix("gitdir: ").map(|d| dir.join(d)).filter(|d| d.is_dir())
+        };
+        let how: Settings =
+            self.given(v.external).into_iter().filter(|(k, _)| shape(k) || k.starts_with("filter.")).collect();
+        let how = format!("{how:?}");
+        let done = |new: bool, failed: bool| {
+            // Perderlo solo hace que se vuelva a escribir todo.
+            let _ = data().map(|d| fs::write(d.join(HOW), &how));
+            let text = "Un filtro de Git de este proyecto no funcionó en la copia: los archivos que lo usan están como se guardan en el repositorio, quizá cifrados.";
+            (new, failed.then(|| text.into()).into_iter().collect())
+        };
         // Git la marca así mientras la crea: si sigue marcada, se cortó y no está entera.
-        if let Some(data) = data.filter(|d| !d.join("locked").exists()) {
+        if let Some(data) = data().filter(|d| !d.join("locked").exists()) {
             unlock(&data);
+            if fs::read_to_string(data.join(HOW)).unwrap_or_default() != how {
+                // Con otros ajustes, lo que no cambia entre versiones también se escribe distinto, y Git no lo mira.
+                let _ = fs::remove_file(data.join("index"));
+            }
         } else {
-            let _ = fs::remove_dir_all(dir);
+            super::envs::remove(dir).map_err(|e| {
+                format!("No pude quitar los restos de {}. Quizá haya un archivo abierto ahí: {e}", dir.display())
+            })?;
             self.own(&["worktree", "prune"], LOCAL, stop)?;
-            let mut c = git(&self.mirror)?;
             // Dos veces: una sola no vale si esa marca es de una copia con el mismo nombre que ya no está.
-            c.args(["worktree", "add", "--force", "--force", "--detach"]).arg(dir).arg(sha);
-            return ask(&mut c, NETWORK, stop).map(|_| true);
+            let args = ["worktree", "add", "--force", "--force", "--detach"].map(OsStr::new);
+            let args = [&args[..], &[dir.as_os_str(), OsStr::new(sha)]].concat();
+            return self.write(&self.mirror, v.external, &args, stop).map(|failed| done(true, failed));
         }
         if cfg!(windows) {
             let keep: Vec<PathBuf> = keep.iter().map(|k| dir.join(k)).collect();
             cut_links(dir, &keep).map_err(|e| format!("No pude limpiar {}: {e}", dir.display()))?;
         }
-        ask(git(dir)?.args(["checkout", "--quiet", "--force", "--detach", sha]), NETWORK, stop)?;
+        let args = ["checkout", "--quiet", "--force", "--detach", sha].map(OsStr::new);
+        let failed = self.write(dir, v.external, &args, stop)?;
         let mut c = git(dir)?;
         c.args(["clean", "-ffdxq"]);
         for k in keep {
@@ -667,7 +921,7 @@ impl Repo {
             let own = |c: char| "[*?".contains(c).then_some('\\').into_iter().chain([c]);
             c.args(["-e", &format!("/{}", k.replace('\\', "/").chars().flat_map(own).collect::<String>())]);
         }
-        ask(&mut c, NETWORK, stop).map(|_| false)
+        ask(&mut c, NETWORK, stop).map(|_| done(false, failed))
     }
 
     /// Suelta lo que ya no usa ninguna copia de trabajo. Si nadie lo usa, el almacén entero: se rehace solo.
@@ -676,9 +930,9 @@ impl Repo {
         if unused() {
             // Apartado antes: a medio borrar seguiría pareciendo un almacén.
             let gone = mirror.with_extension("tmp");
-            let _ = fs::remove_dir_all(&gone);
+            let _ = super::envs::remove(&gone);
             let _ = fs::rename(mirror, &gone);
-            let _ = fs::remove_dir_all(gone);
+            let _ = super::envs::remove(&gone);
             return;
         }
         // Cada ejecución con cambios sin confirmar guarda aquí esos archivos. Lo reciente puede ser de otra que empieza.
@@ -689,22 +943,36 @@ impl Repo {
 }
 
 /// ¿Están en la copia tal como en su versión? Lo que trajo o cambió otro paso no se ve al mirar solo el commit.
-pub(super) fn untouched(dir: &Path, inputs: &[String], outputs: &[String]) -> bool {
+pub(super) fn untouched(dir: &Path, given: &[(String, String)], inputs: &[String], outputs: &[String]) -> bool {
     let list = |how: &str, l: &[String]| -> Vec<String> {
         l.iter().map(|p| format!(":({how}){}", p.replace('\\', "/"))).collect()
     };
     let which = [list("literal", inputs), list("exclude,literal", outputs)].concat();
     let args = ["status", "--porcelain", "--ignored", "--untracked-files=normal", "--"];
-    git(dir).and_then(|mut c| ask(c.args(args).args(which), LOCAL, None)).is_ok_and(|out| out.is_empty())
+    clean(dir, given, args.iter().map(|a| a.to_string()).chain(which))
 }
 
 /// ¿Siguen como en su versión los archivos de esas carpetas que ya vienen en ella? Al volver a prepararla se deshará
 /// cualquier cambio en ellos.
-pub(super) fn intact(dir: &Path, places: &[String]) -> bool {
+pub(super) fn intact(dir: &Path, given: &[(String, String)], places: &[String]) -> bool {
     let which = places.iter().map(|p| format!(":(literal){}", p.replace('\\', "/")));
-    git(dir)
-        .and_then(|mut c| ask(c.args(["status", "--porcelain", "--untracked-files=no", "--"]).args(which), LOCAL, None))
-        .is_ok_and(|out| out.is_empty())
+    let args = ["status", "--porcelain", "--untracked-files=no", "--"];
+    clean(dir, given, args.iter().map(|a| a.to_string()).chain(which))
+}
+
+/// ¿No dice nada Git? Con los ajustes con los que se escribió: sin ellos vería cambios donde no los hay.
+fn clean(dir: &Path, given: &[(String, String)], args: impl Iterator<Item = String>) -> bool {
+    let out = git(dir).and_then(|mut c| {
+        give(&mut c, given, true);
+        ask(c.args(args), LOCAL, None)
+    });
+    out.is_ok_and(|out| out.is_empty())
+}
+
+/// Los ajustes para los pasos que recogen lo de una ejecución anterior.
+pub(super) fn given(path: &Path, external: bool) -> Settings {
+    let repo = Repo::open(path).and_then(|r| r.learn().map(|_| r));
+    repo.map(|r| r.given(external)).unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -826,7 +1094,7 @@ pub fn refresh(path: &Path) -> Result<(), String> {
     let repo = Repo::open(path)?;
     let _turn = turn(&repo.mirror, None)?;
     repo.prepare(None)?;
-    repo.fetch_remote(None)
+    repo.fetch_remote(None, None)
 }
 
 /// Los Pull Requests abiertos.
@@ -895,4 +1163,30 @@ fn lee_direcciones_y_numeros() {
     assert_eq!((pull_number("feat/12", None), pull_number("1234567", None)), (Ok(None), Ok(None)));
     assert_eq!(hide_login("no pude con https://ana:clave@host/x"), "no pude con https://host/x");
     assert!(runs("frontend/package.json") && runs("mvnw.cmd") && !runs("README.md") && !runs("src/app.ts"));
+}
+
+#[test]
+fn un_archivo_abierto_no_es_un_problema_de_conexion() {
+    let open = [
+        "warning: failed to remove build/: Permission denied",
+        "error: unable to unlink old 'src/ConnectionPool.java': Invalid argument",
+    ];
+    for said in open {
+        let e = explain(said);
+        assert!(e.contains("abierto") && !e.contains("servidor"), "{e}");
+    }
+    assert!(online("fatal: unable to access 'https://x/': Could not resolve host: x").contains("conexión"));
+    assert!(online("git@github.com: Permission denied (publickey).").contains("identificarte"));
+    assert!(explain("error: external filter 'git-lfs filter-process' failed").contains("LFS"));
+}
+
+/// Con datos como los de GitHub: es lo que decide si se pide permiso y si llegan las contraseñas.
+#[test]
+fn un_pull_request_de_otra_copia_es_de_fuera() {
+    let from = |repo: Value| {
+        let v = serde_json::json!({"number": 7, "title": "x", "head": {"ref": "main", "repo": repo}});
+        read_pull(&v, "ana/app").unwrap().external
+    };
+    assert!(!from(serde_json::json!({"full_name": "Ana/App"})));
+    assert!(from(serde_json::json!({"full_name": "otra/app"})) && from(Value::Null));
 }
