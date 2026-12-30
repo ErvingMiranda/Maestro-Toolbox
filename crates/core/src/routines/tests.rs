@@ -4129,6 +4129,14 @@ fn una_rama_que_quitaron_del_servidor_no_vuelve() {
     assert!(runs[0].problem.as_ref().unwrap().contains("ya no existe"), "{:?}", runs[0].problem);
     let used = runs[1..].iter().map(|v| (v.state, v.version.as_ref().map_or("", |v| &*v.label)));
     assert_eq!(used.collect::<Vec<_>>(), [(State::Done, "develop"); 3]);
+    // La que trajiste tú y Maestro aún no vio sirve para comparar, sin darla por publicada.
+    git(&origin, &["branch", "main", "develop"]);
+    git(&repo, &["fetch", "-q", "origin"]);
+    git(&repo, &["checkout", "-q", "develop"]);
+    assert_eq!(finish(&start(&id, local("develop", false)).unwrap()).state, State::Done);
+    let copy = copy_of(&id);
+    assert_eq!(git(&copy, &["rev-parse", "main"]), git(&origin, &["rev-parse", "main"]));
+    assert_eq!(git(&copy, &["for-each-ref", "refs/remotes/origin/main", "refs/remotes/origin/master"]), "");
 }
 
 #[test]

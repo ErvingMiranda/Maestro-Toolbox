@@ -1028,7 +1028,7 @@ fn paths(text: &str, spot: Spot, ordered: bool) -> Vec<Range<usize>> {
     static NEXT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"^\s(?:[-/&|<>"'$%{]|[A-Za-z]:[\\/]|\\\\|\w+://)"#).expect("regex fija"));
     static FILE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)\.(?:bat|cmd|com|exe|ps1|py|vbs)$").expect("regex fija"));
+        LazyLock::new(|| Regex::new(r"(?i)\.(?:bat|cmd|exe|ps1|py|vbs)$").expect("regex fija"));
     let mut out: Vec<Range<usize>> = Vec::new();
     let mut starts: Vec<usize> = [&*DRIVE, &*NETWORK, &*UNIX]
         .iter()
@@ -1293,15 +1293,14 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                     // En `wsl ls "/mnt/c/Mis cosas"` ya es un argumento, y el espacio es suyo.
                     let on = |a: &String| last(a).to_lowercase().trim_end_matches(".exe") != "wsl";
                     let wsl: Vec<String> = list().skip_while(on).skip(1).collect();
-                    let option = |i: usize| wsl[i].starts_with('-') && wsl[i] != "--";
+                    let option = |i: usize| wsl[i].starts_with('-') && !["--", "-e", "--exec"].contains(&&*wsl[i]);
                     let first = (0..wsl.len()).all(|i| wsl[i].starts_with('-') || i > 0 && option(i - 1));
                     let remote = !this.starts_with('-')
-                        && first
-                        && exact(&["ssh", "plink", "wsl", "concurrently"])
+                        && (exact(&["ssh", "plink", "concurrently"]) || first && exact(&["wsl"]))
                         && (!flag || ["-t", "-tt", "-T", "-n", "--"].contains(&&*before));
                     let shell = before.ends_with('c')
                         && !before.starts_with("--")
-                        && exact(&["bash", "sh", "zsh", "dash", "ksh", "fish"]);
+                        && exact(&["bash", "sh", "zsh", "dash", "ash", "ksh", "tcsh", "fish"]);
                     // `aws configure set aws_secret_access_key X`: lo dice la orden, no el argumento anterior.
                     let line = list().chain([this.clone()]).collect::<Vec<_>>().join(" ");
                     let stored = |from: usize| {
@@ -1310,7 +1309,15 @@ fn place(doc: &Value, path: &[String]) -> Option<Place> {
                     };
                     let name = match before.trim_start_matches('-') {
                         "pw" if after(&["plink", "pscp", "psftp"]) => "password",
-                        "/c" | "/C" | "/k" | "/K" | "c" | "lc" | "command" | "Command" => ORDERED,
+                        "/c" | "/C" | "/k" | "/K" | "command" | "Command" => ORDERED,
+                        // En `nginx -c /etc/nginx.conf` es un archivo.
+                        "c" | "lc"
+                            if shell
+                                || !this.starts_with('/')
+                                || exact(&["su", "runuser", "script", "flock", "pwsh", "powershell"]) =>
+                        {
+                            ORDERED
+                        }
                         // En `git` o `tar` es la carpeta.
                         "C" if exact(&["powershell", "pwsh"]) => ORDERED,
                         _ if flag && shell || remote && this.contains(' ') => ORDERED,
@@ -3771,6 +3778,24 @@ fn compartir_no_estropea_una_orden() {
             json!(["bash", "-c", "\"{falta:archivo:x.sh}\"   && ls"]),
         ),
         (json!(["wsl", "ls", "/mnt/c/Users/ana/Boda Laura"]), json!(["wsl", "ls", "{falta:carpeta:Boda Laura}"])),
+        (
+            json!(["wsl", "-e", "ls", "/mnt/c/Users/ana/Boda Laura"]),
+            json!(["wsl", "-e", "ls", "{falta:carpeta:Boda Laura}"]),
+        ),
+        (
+            json!(["wsl", "ssh", "srv", "/home/ana/bin/x.sh prod"]),
+            json!(["wsl", "ssh", "srv", "{falta:archivo:x.sh} prod"]),
+        ),
+        (
+            json!(["nginx", "-c", "/Users/ana/Google Drive/Cliente Laura/nginx.conf"]),
+            json!(["nginx", "-c", "{falta:archivo:nginx.conf}"]),
+        ),
+        (json!(["su", "-c", "/home/ana/bin/x.sh prod"]), json!(["su", "-c", "{falta:archivo:x.sh} prod"])),
+        (json!(["pwsh", "-c", "/home/ana/bin/x.ps1 prod"]), json!(["pwsh", "-c", "{falta:archivo:x.ps1} prod"])),
+        (
+            json!(["cmd", "/c", r"C:\Sitios\laura.com copia\deploy.bat"]),
+            json!(["cmd", "/c", "{falta:archivo:deploy.bat}"]),
+        ),
         (
             json!(["wsl", "-d", "Ubuntu", "--", "/home/ana/venv/bin/python src/manage.py migrate"]),
             json!(["wsl", "-d", "Ubuntu", "--", "{falta:carpeta:python} src/manage.py migrate"]),

@@ -634,9 +634,10 @@ impl Repo {
         let there = list(false, &yours);
         let mut names: BTreeSet<String> = self.head().into_iter().chain(TRUNKS.map(String::from)).collect();
         // La más nueva de las dos: la que descargó Maestro o la que trajiste tú a tu carpeta.
+        let mut here = HashMap::new();
         if remote.is_some() {
-            let here = list(true, FAR);
-            // Si el servidor ya contestó y no la tiene, es que la quitaron: tu carpeta la recuerda, pero no vuelve.
+            here = list(true, FAR);
+            // Si el servidor ya contestó y no la tiene, no se da por suya: puede que la quitaran.
             let asked = self.mirror.join(FRESH).is_file();
             let newer = |n: &&String| match (here.get(&format!("{FAR}/{n}")), there.get(&format!("{yours}/{n}"))) {
                 (Some(a), Some(b)) => a != b && self.both(&["merge-base", "--is-ancestor", a, b]).is_ok(),
@@ -644,13 +645,12 @@ impl Repo {
             };
             let refs: Vec<String> = names.iter().filter(newer).map(|n| format!("+{yours}/{n}:{FAR}/{n}")).collect();
             let refs: Vec<&str> = refs.iter().map(String::as_str).collect();
-            let brought = !refs.is_empty() && self.fetch(&self.common.to_string_lossy(), &refs, stop).is_ok();
-            let here = if brought { list(true, FAR) } else { here };
-            names.retain(|n| here.contains_key(&format!("{FAR}/{n}")));
-        } else {
-            names.retain(|n| there.contains_key(&format!("{yours}/{n}")));
+            if !refs.is_empty() && self.fetch(&self.common.to_string_lossy(), &refs, stop).is_ok() {
+                here = list(true, FAR);
+            }
         }
-        let (from, at) = if remote.is_some() { (FAR, ".".into()) } else { (&*yours, self.common.to_string_lossy()) };
+        let far = |n: &String| here.contains_key(&format!("{FAR}/{n}"));
+        names.retain(|n| far(n) || there.contains_key(&format!("{yours}/{n}")));
         let mine = ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(worktreepath)", "refs/heads"];
         let Ok(mine) = self.own(&mine, LOCAL, stop) else { return };
         let used: Vec<_> = super::envs::envs().into_iter().filter(|e| e.busy || e.held).collect();
@@ -664,10 +664,14 @@ impl Repo {
                 let _ = git(Path::new(tree)).and_then(|mut c| ask(c.args(free), LOCAL, stop));
             }
         }
-        if !names.is_empty() {
+        // Las que solo tiene tu carpeta también sirven para comparar.
+        let (server, folder): (Vec<_>, Vec<_>) = names.into_iter().partition(far);
+        for (names, from, at) in [(server, FAR, ".".into()), (folder, &*yours, self.common.to_string_lossy())] {
             let refs: Vec<String> = names.iter().map(|n| format!("+{from}/{n}:refs/heads/{n}")).collect();
-            // Sin ella la versión se ejecuta igual.
-            let _ = self.fetch(&at, &refs.iter().map(String::as_str).collect::<Vec<_>>(), stop);
+            if !refs.is_empty() {
+                // Sin ella la versión se ejecuta igual.
+                let _ = self.fetch(&at, &refs.iter().map(String::as_str).collect::<Vec<_>>(), stop);
+            }
         }
     }
 
