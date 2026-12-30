@@ -251,7 +251,7 @@ async function showCopies() {
   say();
   const paintCopies = async () => {
     const e = await invoke('routine_envs');
-    head.textContent = `Están en ${e.root}. Quedan ${size(e.free)} libres en ese disco.`;
+    head.textContent = `Están en ${e.root}.${e.free == null ? '' : ` Quedan ${size(e.free)} libres en ese disco.`}`;
     head.className = e.free != null && e.free < 5 * 2 ** 30 ? 'notice' : 'muted';
     body.replaceChildren(
       ...(e.list.length ? [] : [el('p', 'muted', 'Ahora mismo no hay ninguna.')]),
@@ -284,12 +284,14 @@ async function showCopies() {
     );
   };
   const move = async path => {
+    const { root, list } = await invoke('routine_envs'),
+      // Con su disco sin conectar no se ve ninguna, y lo que no se ve no se borra.
+      now = list.length
+        ? 'Las copias de ahora se borran y se preparan otra vez en la nueva cuando hagan falta.'
+        : `Ahora mismo no veo ninguna copia en ${root}. Si están en un disco sin conectar, se quedan ahí ocupando sitio: conéctalo antes para que se borren.`;
     const sure = await ask(
       '¿Cambiar de carpeta?',
-      [
-        el('p', '', 'Las copias de ahora se borran y se preparan otra vez en la nueva cuando hagan falta.'),
-        el('p', 'muted', 'Tus proyectos no se tocan.'),
-      ],
+      [el('p', '', now), el('p', 'muted', 'Tus proyectos no se tocan.')],
       'Cambiar de carpeta',
     );
     if (!sure) return;

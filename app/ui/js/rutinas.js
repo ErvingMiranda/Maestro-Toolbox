@@ -478,7 +478,7 @@ function liveRow(v) {
       const drop = async () => {
         if (v.can_clean && !(await discard(v))) return;
         unseen.delete(v.id);
-        paintLive();
+        paintLive(true); // también su tarjeta, que cuenta cómo quedó
       };
       acts.replaceChildren(button('Ver qué pasó', open.onclick, 'solid'), button('Descartar', drop));
       return;
@@ -616,7 +616,10 @@ function paintCards() {
   const q = plain($('ru-q').value.trim()),
     text = s => plain(`${s.name} ${s.routine?.about ?? ''}`);
   const list = shelf.list.filter(s => text(s).includes(q));
-  $('ru-list').replaceChildren(...list.map(routineCard));
+  const none = `No encuentro ninguna rutina con «${$('ru-q').value.trim()}».`;
+  $('ru-list').replaceChildren(
+    ...(list.length || !shelf.list.length ? list.map(routineCard) : [el('p', 'muted', none)]),
+  );
   $('ru-empty').hidden = shelf.list.length > 0;
   if (!shelf.list.length && !$('ru-empty').firstChild) $('ru-empty').append(...starters());
 }
@@ -703,7 +706,7 @@ function routineTile(r) {
 VIEWS.rutina = async id => {
   await readShelf();
   const s = saved(id);
-  if (!s?.routine) return problem('Esa rutina ya no existe.');
+  if (!s?.routine) return problem(s?.error ?? 'Esa rutina ya no existe.');
   const on = !s.routine.repo && runs.find(r => r.routine === id);
   // Primero la pantalla: cambiar de una a otra borraría el aviso si no se puede ejecutar.
   openRoutine(id, on?.id);

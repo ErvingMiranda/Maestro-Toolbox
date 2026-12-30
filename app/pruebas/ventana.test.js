@@ -1448,6 +1448,126 @@ test('lo que se lee dentro de los campos no se atenúa', () => {
   assert.match(rule, /opacity: 1;/);
 });
 
+// --- La lista ---
+
+// Contesta lo mismo a todo lo que se pregunte, y recuerda qué se preguntó.
+const answering = (p, sure) => {
+  const asked = [];
+  p.run('f => (ask = f)')(async (...q) => (asked.push(q[0]), sure));
+  return asked;
+};
+
+test('una rutina que no se puede leer dice por qué, y solo la que no está «ya no existe»', async () => {
+  const broken = {
+    id: 'web',
+    name: 'Web',
+    routine: null,
+    error: 'El archivo de «Web» está dañado.',
+    memory: null,
+  };
+  const p = page({ routines: () => ({ list: [broken], history: [] }) });
+  const said = () => texts(p.ids.get('answer'));
+  await p.run("VIEWS.rutina('web')");
+  assert.match(said(), /está dañado/);
+  assert.doesNotMatch(said(), /ya no existe/);
+  await p.run("VIEWS.rutina('otra')");
+  assert.match(said(), /Esa rutina ya no existe/);
+});
+
+test('descartar desde la lista pregunta, y su tarjeta deja de contarlo', async () => {
+  const gone = [];
+  const p = page({
+    routines: () => ({
+      ...shelf({ last: { source: null, values: {} } }),
+      history: gone.length ? [] : [past({ id: 'e1', can_clean: true })],
+    }),
+    routine_discard: ({ run }) => (gone.push(run), null),
+  });
+  await p.run('readShelf()');
+  p.run('paintLive(true)');
+  const card = () => texts(p.ids.get('ru-list'));
+  assert.match(card(), /Falló, sin recoger/);
+  const row = p.run("rows.get('e1')");
+  const no = answering(p, false);
+  await press(row, 'Descartar');
+  assert.deepEqual([no, gone], [['¿Descartar lo que quedó?'], []]);
+  answering(p, true);
+  await press(row, 'Descartar');
+  assert.deepEqual(gone, ['e1']);
+  assert.doesNotMatch(card(), /sin recoger/);
+});
+
+test('buscar algo que no está lo dice', async () => {
+  const one = shelf({ last: { source: null, values: {} } }).list[0];
+  const list = 'abcdefgh'
+    .split('')
+    .map(x => ({ ...one, id: x, name: x, routine: { ...one.routine, id: x, name: x } }));
+  const p = page({ routines: () => ({ list, history: [] }) });
+  await p.run('readShelf()');
+  const look = q => {
+    p.ids.get('ru-q').value = q;
+    p.run('paintCards()');
+    return texts(p.ids.get('ru-list'));
+  };
+  assert.match(look(' zzz '), /No encuentro ninguna rutina con «zzz»/);
+  assert.doesNotMatch(look('a'), /No encuentro/);
+  // Sin ninguna guardada no se buscó nada.
+  p.run('shelf.list = []');
+  assert.doesNotMatch(look('zzz'), /No encuentro/);
+});
+
+test('eliminar una rutina pregunta antes', async () => {
+  const p = page({
+    routines: () => shelf({ last: { source: null, values: {} } }),
+    routine_delete: () => null,
+  });
+  await p.run('readShelf()');
+  const asked = answering(p, false);
+  await p.run("removeRoutine('web', 'Web')");
+  assert.deepEqual([asked, p.of('routine_delete').length], [['¿Eliminar «Web»?'], 0]);
+  answering(p, true);
+  await p.run("removeRoutine('web', 'Web')");
+  assert.deepEqual(p.of('routine_delete')[0].args, { id: 'web' });
+});
+
+test('copiar dos veces seguidas no deja el botón en «Copiado»', async () => {
+  const p = page({});
+  p.clipboard.writeText = async () => {};
+  const b = p.run("copied = button('Copiar', () => copyText(copied, () => 'hola'))");
+  p.later.length = 0;
+  await b.onclick();
+  await b.onclick();
+  assert.equal(b.textContent, 'Copiado');
+  for (const f of p.later) f();
+  assert.equal(b.textContent, 'Copiar');
+});
+
+test('cambiar de carpeta de copias no promete borrar lo que no se ve', async () => {
+  const one = { id: 'c1', label: 'main', sha: '1'.repeat(40), used: 100, busy: false, held: false };
+  const see = async envs => {
+    const p = page({ routine_envs: () => envs, routine_env_size: () => 1, routine_envs_move: () => null });
+    const asked = [];
+    p.run('f => (ask = f)')(async (_, about) => (asked.push(about.map(texts).join(' ')), true));
+    await p.run('showCopies()');
+    await settle();
+    await press(p.ids.get('copies'), 'Volver a la de siempre');
+    await settle();
+    assert.deepEqual(p.of('routine_envs_move')[0].args, { path: null });
+    return [texts(p.ids.get('copies')), asked[0]];
+  };
+  const [here, with_some] = await see({ root: 'C:/Copias', free: 9e9, list: [one] });
+  assert.match(here, /Están en C:\/Copias\. Quedan .* libres/);
+  assert.match(with_some, /se borran y se preparan otra vez/);
+  // Su disco no está conectado: ni se borran ni se sabe cuánto queda.
+  const [away, unseen] = await see({ root: 'E:/Copias', free: null, list: [] });
+  assert.doesNotMatch(away, /Quedan/);
+  assert.doesNotMatch(unseen, /se borran y se preparan/);
+  assert.match(
+    unseen,
+    /no veo ninguna copia en E:\/Copias\. Si están en un disco sin conectar, se quedan ahí/,
+  );
+});
+
 // --- El editor, entero ---
 
 // El formulario de verdad, con los pasos y opciones que se pidan.

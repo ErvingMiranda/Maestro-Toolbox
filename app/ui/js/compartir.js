@@ -5,7 +5,7 @@ const GAP = { folder: 'Carpeta', file: 'Archivo', text: 'Dato', secret: 'Contras
 const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
 const hasGap = r => /\{falta:(carpeta|archivo|texto|secreto):/.test(JSON.stringify(r));
 async function copyText(b, text) {
-  const was = b.textContent;
+  const was = (b.dataset.was ??= b.textContent); // al pulsar dos veces, la segunda ya dice «Copiado»
   try {
     await navigator.clipboard.writeText(await text());
     b.textContent = 'Copiado';
