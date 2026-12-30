@@ -3940,13 +3940,18 @@ fn un_paso_que_publica_lo_hace_en_el_servidor_y_no_en_tu_carpeta() {
     );
     git(&repo, &["config", "include.path", &short.to_string_lossy()]);
     git(&repo, &["config", "remote.origin.url", "mi:origin.git"]);
-    let mine = [("GIT_CONFIG_GLOBAL".to_string(), short.to_string_lossy().into_owned())].into();
-    r.steps = vec![Step { env: mine, ..direct("mi:origin.git") }];
-    save(r.clone()).unwrap();
-    let v = finish(&start(&id, Setup { source: Some(Source::Pull { number: 7 }), ..Setup::default() }).unwrap());
-    assert!(v.state == State::Failed && log(&v.id, 2).contains("no publica código de fuera"), "{}", log(&v.id, 2));
-    assert_eq!(git(Path::new(&url), &["for-each-ref", "refs/heads/directo"]), "");
+    git(&repo, &["config", "--replace-all", "remote.origin.pushurl", "mi:espejo.git"]);
+    for to in ["mi:origin.git", "mi:espejo.git"] {
+        let mine = [("GIT_CONFIG_GLOBAL".to_string(), short.to_string_lossy().into_owned())].into();
+        r.steps = vec![Step { env: mine, ..direct(to) }];
+        save(r.clone()).unwrap();
+        let v = finish(&start(&id, Setup { source: Some(Source::Pull { number: 7 }), ..Setup::default() }).unwrap());
+        assert!(v.state == State::Failed && log(&v.id, 2).contains("no publica código de fuera"), "{}", log(&v.id, 2));
+        assert_eq!([&url, &other].map(|at| git(Path::new(at), &["for-each-ref", "refs/heads/directo"])), ["", ""]);
+    }
     git(&repo, &["config", "remote.origin.url", &url]);
+    git(&repo, &["config", "--replace-all", "remote.origin.pushurl", &url]);
+    git(&repo, &["config", "--add", "remote.origin.pushurl", &other]);
     git(&repo, &["config", "--unset", "include.path"]);
     // Lo tuyo llega a todas, y lo que publique de otro repositorio va al suyo.
     let third = url.replace("origin.git", "tercero.git");
@@ -4110,6 +4115,20 @@ fn en_la_copia_se_puede_comparar_con_la_rama_principal() {
     stop(&busy);
     finish(&busy);
     assert_eq!((v.state, there), (State::Done, git(&origin, &["rev-parse", "develop~1"])));
+}
+
+#[test]
+fn una_rama_que_quitaron_del_servidor_no_vuelve() {
+    let (origin, repo) = project("renombrada");
+    git(&repo, &["push", "-q", "origin", "develop:master"]);
+    git(&repo, &["remote", "set-head", "origin", "master"]);
+    git(&origin, &["branch", "-qD", "master"]);
+    let id = save(routine("Renombrada", &repo, &repo.with_file_name("notas.txt"))).unwrap();
+    // Tu carpeta aún la recuerda y dice que es la principal: la primera vez se avisa, y desde ahí se usa la que queda.
+    let runs = [(); 4].map(|()| finish(&start(&id, Setup::default()).unwrap()));
+    assert!(runs[0].problem.as_ref().unwrap().contains("ya no existe"), "{:?}", runs[0].problem);
+    let used = runs[1..].iter().map(|v| (v.state, v.version.as_ref().map_or("", |v| &*v.label)));
+    assert_eq!(used.collect::<Vec<_>>(), [(State::Done, "develop"); 3]);
 }
 
 #[test]

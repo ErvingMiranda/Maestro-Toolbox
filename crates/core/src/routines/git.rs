@@ -28,7 +28,7 @@ const LOCAL: Duration = Duration::from_secs(60);
 const FRESH: &str = "maestro-actualizado";
 /// Donde se publica lo de fuera. Git lo enseña al fallar.
 const NOWHERE: &str = "Maestro no publica código de fuera";
-/// Va delante de una dirección que sirve para descargar y para publicar, cuando se usa para publicar.
+/// Va delante de las direcciones de publicar, en el almacén. Quién la quita, o no, lo decide `gate`.
 const ALIAS: &str = "maestro-publica:";
 const TRUNKS: [&str; 3] = ["develop", "main", "master"];
 
@@ -474,31 +474,18 @@ impl Repo {
         let mine = self.mine.get().into_iter().flatten();
         let fits = |k: &str, v: &str| if external { shape(k) } else { !private(k, v) && !k.starts_with("url.") };
         let mut out: Settings = mine.filter(|(k, v)| fits(k, v)).cloned().collect();
-        // Sin una dirección para publicar no hay nada que separar, y cada pregunta a Git cuesta.
-        if !external
-            && self.read(&["config", "--get-regexp", r"^(remote\..*\.pushurl|url\..*\.pushinsteadof)$"]).is_err()
-        {
-            return out;
-        }
-        let (urls, push) = (self.urls(&[]), self.urls(&["--push"]));
-        let (both, only): (Vec<_>, Vec<_>) = push.iter().filter(|_| push != urls).partition(|u| urls.contains(u));
+        out.extend(gate(external));
         if external {
-            out.push(brake());
             // Tampoco escribiendo la dirección, tal cual o como la tienes tú, pero sin el usuario: puede ser un token, y esto
             // llega a su código. No es una jaula: un programa que se empeñe puede dar un rodeo.
-            let key = self.remote_name().map(|n| format!("remote.{n}.url")).unwrap_or_default();
-            let raw = self.read(&["config", "--get-all", &key]).unwrap_or_default();
-            let raw = raw.lines().map(|u| self.absolute(u.trim()));
-            let known: BTreeSet<String> = urls.iter().cloned().chain(raw).map(|u| hide_login(&u)).collect();
-            let to = |how: &str, u: &str| (format!("url.{NOWHERE}.{how}"), u.to_string());
-            out.extend(known.iter().map(|u| to("pushinsteadof", u.trim_end_matches(".git"))));
-            // Las de publicar están escritas en el almacén, y `pushInsteadOf` no las cambia.
-            out.extend(only.iter().map(|u| to("insteadof", &hide_login(u))));
-            out.extend(both.iter().map(|u| to("insteadof", &format!("{ALIAS}{}", hide_login(u)))));
-        } else {
-            out.extend(
-                both.iter().map(|u| hide_login(u)).map(|u| (format!("url.{u}.insteadof"), format!("{ALIAS}{u}"))),
-            );
+            let written = |what: &str| {
+                let key = self.remote_name().map(|n| format!("remote.{n}.{what}")).unwrap_or_default();
+                let all = self.read(&["config", "--get-all", &key]).unwrap_or_default();
+                all.lines().map(|u| self.absolute(u.trim())).collect::<Vec<_>>()
+            };
+            let known = [self.urls(&[]), self.urls(&["--push"]), written("url"), written("pushurl")].concat();
+            let known: BTreeSet<String> = known.iter().map(|u| hide_login(u).trim_end_matches(".git").into()).collect();
+            out.extend(known.into_iter().map(|u| (format!("url.{NOWHERE}.pushinsteadof"), u)));
         }
         out
     }
@@ -556,10 +543,10 @@ impl Repo {
         if !urls.is_empty() {
             text.push_str("[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n");
             // Hay quien publica en otro sitio, o en ninguno para no hacerlo por error. Escrito aquí solo vale para este
-            // proyecto: un paso puede publicar también otro repositorio, con su propio `origin`. Si es la misma de la que se
-            // descarga, con otro nombre: así se puede cortar una sin la otra.
+            // proyecto: un paso puede publicar también otro repositorio, con su propio `origin`. Con otro nombre, porque puede
+            // ser la misma de la que se descarga, y así se corta una sin la otra.
             let push = if push == urls { Vec::new() } else { push };
-            let push = push.iter().map(|u| format!("{}{}", if urls.contains(u) { ALIAS } else { "" }, hide_login(u)));
+            let push = push.iter().map(|u| format!("{ALIAS}{}", hide_login(u)));
             let all = urls.iter().map(|u| ("url", hide_login(u))).chain(push.map(|u| ("pushurl", u)));
             for (k, v) in all.chain(part.iter().map(|(k, v)| (k.as_str(), v.clone()))) {
                 let v = v.replace('\\', "\\\\").replace('"', "\\\"");
@@ -649,17 +636,17 @@ impl Repo {
         // La más nueva de las dos: la que descargó Maestro o la que trajiste tú a tu carpeta.
         if remote.is_some() {
             let here = list(true, FAR);
+            // Si el servidor ya contestó y no la tiene, es que la quitaron: tu carpeta la recuerda, pero no vuelve.
+            let asked = self.mirror.join(FRESH).is_file();
             let newer = |n: &&String| match (here.get(&format!("{FAR}/{n}")), there.get(&format!("{yours}/{n}"))) {
                 (Some(a), Some(b)) => a != b && self.both(&["merge-base", "--is-ancestor", a, b]).is_ok(),
-                (a, b) => a.is_none() && b.is_some(),
+                (a, b) => a.is_none() && b.is_some() && !asked,
             };
             let refs: Vec<String> = names.iter().filter(newer).map(|n| format!("+{yours}/{n}:{FAR}/{n}")).collect();
-            if !refs.is_empty() {
-                let refs: Vec<&str> = refs.iter().map(String::as_str).collect();
-                let _ = self.fetch(&self.common.to_string_lossy(), &refs, stop);
-            }
-            names
-                .retain(|n| [(&here, FAR), (&there, &*yours)].iter().any(|(l, f)| l.contains_key(&format!("{f}/{n}"))));
+            let refs: Vec<&str> = refs.iter().map(String::as_str).collect();
+            let brought = !refs.is_empty() && self.fetch(&self.common.to_string_lossy(), &refs, stop).is_ok();
+            let here = if brought { list(true, FAR) } else { here };
+            names.retain(|n| here.contains_key(&format!("{FAR}/{n}")));
         } else {
             names.retain(|n| there.contains_key(&format!("{yours}/{n}")));
         }
@@ -1102,12 +1089,16 @@ fn clean(dir: &Path, given: &[(String, String)], args: impl Iterator<Item = Stri
 /// carpeta siga ahí.
 pub(super) fn given(path: &Path, external: bool) -> Settings {
     let repo = Repo::open(path).and_then(|r| r.learn().map(|_| r));
-    repo.map_or_else(|_| if external { vec![brake()] } else { Vec::new() }, |r| r.given(external))
+    repo.map_or_else(|_| gate(external), |r| r.given(external))
 }
 
-/// `git push origin` no llega a ningún sitio, en ningún repositorio.
-fn brake() -> (String, String) {
-    ("remote.origin.pushurl".into(), NOWHERE.into())
+/// A dónde lleva `git push origin`. Lo tuyo, a donde publicas; lo de fuera, a ningún sitio y en ningún repositorio.
+fn gate(external: bool) -> Settings {
+    let to = |k: &str, v: &str| (k.to_string(), v.to_string());
+    match external {
+        true => vec![to("remote.origin.pushurl", NOWHERE), to(&format!("url.{NOWHERE}/.insteadof"), ALIAS)],
+        false => vec![to("url..insteadof", ALIAS)],
+    }
 }
 
 #[derive(Default)]
@@ -1353,7 +1344,31 @@ fn una_cabecera_que_ya_tenia_el_almacen_no_se_manda_dos_veces() {
 #[test]
 fn sin_tu_carpeta_lo_de_fuera_tampoco_publica() {
     let gone = env::temp_dir().join("maestro-no-existe");
-    assert_eq!((given(&gone, true), given(&gone, false)), (vec![brake()], Vec::new()));
+    let dir = env::temp_dir().join(format!("maestro-publica-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let run = |args: &[&str], external| {
+        let mut c = git(&dir).unwrap();
+        give(&mut c, &given(&gone, external), true);
+        ask(c.args(args), LOCAL, None)
+    };
+    for args in [&["init", "-q"][..], &["init", "-q", "--bare", "uno.git"], &["init", "-q", "--bare", "dos.git"]] {
+        run(args, false).unwrap();
+    }
+    let who = ["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "-c", "commit.gpgsign=false"];
+    run(&[&who[..], &["commit", "-q", "--allow-empty", "-m", "x"]].concat(), false).unwrap();
+    // Como queda en el almacén: se descarga de una y se publica en las dos.
+    run(&["config", "remote.origin.url", "./uno.git"], false).unwrap();
+    for to in ["./uno.git", "./dos.git"] {
+        run(&["config", "--add", "remote.origin.pushurl", &format!("{ALIAS}{to}")], false).unwrap();
+    }
+    let push = |external| run(&["push", "-q", "origin", "HEAD:refs/heads/x"], external);
+    let there = || ["uno.git", "dos.git"].map(|r| dir.join(r).join("refs/heads/x").is_file());
+    assert!(push(true).is_err() && there() == [false; 2]);
+    push(false).unwrap();
+    assert_eq!(there(), [true; 2]);
+    run(&["fetch", "-q", "origin", "x"], true).unwrap();
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
