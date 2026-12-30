@@ -11,7 +11,7 @@ const fn entry(title: &'static str, about: &'static str, examples: &'static [&'s
     Entry { title, about, examples }
 }
 
-pub const GUIDE: [Entry; 12] = [
+pub const GUIDE: [Entry; 13] = [
     entry(
         "Un archivo",
         "Ábrelo con el botón Archivo o suéltalo en la ventana. Maestro muestra Markdown, PDF, LaTeX, HTML, CSV, cuadernos de Jupyter, JSON, texto e imágenes; Word, Excel y PowerPoint se abren en su programa.",
@@ -31,6 +31,11 @@ pub const GUIDE: [Entry; 12] = [
         "Una aplicación",
         "Escribe «abrir» y su nombre. En Apps puedes marcar tus favoritas para tenerlas en Inicio.",
         &["abrir calculadora", "apps"],
+    ),
+    entry(
+        "Una rutina",
+        "Varios pasos con un solo botón: preparar y abrir un proyecto en la rama que elijas, ejecutar tus scripts o hacer una copia de seguridad. Créalas en Rutinas y ejecútalas también por su nombre. Un archivo .maestro.json que sueltes aquí se abre para revisarlo: importarlo no ejecuta nada.",
+        &["rutinas"],
     ),
     entry("Un color", "En hexadecimal, con # o sin él. Te da su valor RGB y una muestra.", &["#7d9f88", "#fa0"]),
     entry(
@@ -66,5 +71,5 @@ fn todos_los_ejemplos_se_reconocen() {
         assert!(!matches!(t, Thing::Empty | Thing::BadJson | Thing::Unknown(..)), "{text}: {t:?}");
     }
     assert!(matches!(detect(GUIDE[1].examples[1]), Thing::Number(_)));
-    assert!(matches!(detect(GUIDE[5].examples[0]), Thing::Formula(_)));
+    assert!(matches!(detect(GUIDE[6].examples[0]), Thing::Formula(_)));
 }

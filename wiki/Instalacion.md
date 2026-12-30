@@ -1,6 +1,6 @@
 ## Windows 10 y 11
 
-1. Abre la [última versión publicada](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest) y descarga el instalador, `Maestro_1.2.0_x64-setup.exe` (el número cambia con cada versión).
+1. Abre la [última versión publicada](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest) y descarga el instalador, `Maestro_1.3.0_x64-setup.exe` (el número cambia con cada versión).
 2. Ejecútalo. Se instala solo para tu usuario y no pide permisos de administrador.
 3. Si aparece el aviso azul de SmartScreen, lee la sección siguiente.
 4. Al terminar tendrás **Maestro** en el menú Inicio, y los comandos `mst` y `maestro` en el PATH.
@@ -18,13 +18,13 @@ El instalador no tiene firma de código, así que Windows puede decir que proteg
 Para ir un paso más allá, compara el archivo con `SHA256SUMS.txt`, publicado en la misma página:
 
 ```powershell
-Get-FileHash .\Maestro_1.2.0_x64-setup.exe
+Get-FileHash .\Maestro_1.3.0_x64-setup.exe
 ```
 
 Si usas [GitHub CLI](https://cli.github.com), esta orden comprueba que el archivo se construyó en GitHub a partir de este repositorio:
 
 ```powershell
-gh attestation verify .\Maestro_1.2.0_x64-setup.exe --repo ErvingMiranda/Maestro-Toolbox
+gh attestation verify .\Maestro_1.3.0_x64-setup.exe --repo ErvingMiranda/Maestro-Toolbox
 ```
 
 Y si prefieres no confiar en un instalador sin firmar, [compílalo tú](#compilar-desde-el-código).
@@ -84,9 +84,12 @@ cp target/release/mst target/release/maestro target/release/maestro-app ~/.local
 
 `mst actualizar` te dice qué versión tienes y abre la página de Releases. Descarga el instalador nuevo y ejecútalo encima. Maestro no se actualiza solo ni comprueba versiones por su cuenta.
 
+Cierra Maestro antes. En Windows, el instalador pregunta si quitar primero la versión anterior: elige **No desinstalar** y conservarás también el icono que tengas anclado en la barra de tareas. Con cualquiera de las dos opciones siguen ahí tus notas, ajustes, favoritas, rutinas y el atajo de teclado.
+
 ## Desinstalar
 
 1. Si conectaste Moodle, [[cierra la sesión|Academia#cerrar-la-sesión]] antes. El desinstalador no borra el almacén de credenciales.
-2. En Windows, ve a **Configuración → Aplicaciones → Aplicaciones instaladas → Maestro → Desinstalar**. Si lo compilaste, borra los tres programas.
-3. Tus notas, el tema y los recientes siguen en `%APPDATA%\Maestro` (Windows) o `~/.config/maestro` (macOS y Linux). Borra esa carpeta solo si no quieres conservarlos.
-4. Si conectaste Claude Code, escribe `mst desconectar claude` antes de desinstalar. Mira [[Límites|Limites#quitarlo]].
+2. Si usas rutinas, elimina las que guardan una contraseña, por lo mismo, y borra lo que haya en **Copias de trabajo**, que puede ocupar mucho. Si ya desinstalaste, las copias están en `%LOCALAPPDATA%\Maestro\entornos` (Windows), `~/Library/Caches/Maestro/entornos` (macOS) o `~/.cache/maestro/entornos` (Linux).
+3. En Windows, ve a **Configuración → Aplicaciones → Aplicaciones instaladas → Maestro → Desinstalar**. Si lo compilaste, borra los tres programas.
+4. Tus notas, el tema y los recientes siguen en `%APPDATA%\Maestro` (Windows) o `~/.config/maestro` (macOS y Linux). Borra esa carpeta solo si no quieres conservarlos.
+5. Si conectaste Claude Code, escribe `mst desconectar claude` antes de desinstalar. Mira [[Límites|Limites#quitarlo]].

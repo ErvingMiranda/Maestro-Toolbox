@@ -23,10 +23,11 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test                 # núcleo y comandos
 cargo test --workspace     # también la ventana
-npx prettier@3.6.2 --write app/ui
+npx prettier@3.6.2 --write app/ui app/pruebas
+node --test app/pruebas/ventana.test.js   # lo que decide la ventana
 ```
 
-- Si cambias lógica, deja una prueba que falle sin tu cambio. Van al final del mismo archivo y usan solo `cargo test`.
+- Si cambias lógica, deja una prueba que falle sin tu cambio. Van al final del mismo archivo y usan solo `cargo test`. Lo que decide la ventana se prueba en `app/pruebas`, con Node y sin instalar nada.
 - Las pruebas no se conectan a un Moodle real, no ejecutan agentes de código de verdad y no leen tus credenciales.
 - Usa datos inventados. La dirección de ejemplo es `https://moodle.example.test`. Nada de correos, tokens ni rutas personales, tampoco en capturas.
 - Si tocas la ventana, pruébala con los dos temas, solo con el teclado y con el movimiento reducido.
@@ -48,6 +49,24 @@ docs: aclara la instalación en Linux
 chore: actualiza dependencias
 ```
 
+## Publicar la wiki
+
+La wiki se escribe en `wiki/`, para que cada cambio se revise junto con el código. La que se lee en GitHub es otro repositorio y **no se actualiza sola**: se copia al publicar una versión, cuando el cambio ya está en `main` y la etiqueta creada. Antes hablaría de cosas que nadie puede descargar, y sus imágenes, que apuntan a `main`, no existirían.
+
+Desde la raíz del repositorio, en `main` y al día:
+
+```sh
+git clone https://github.com/ErvingMiranda/Maestro-Toolbox.wiki.git ../Maestro-Toolbox.wiki
+cp wiki/*.md ../Maestro-Toolbox.wiki/
+cd ../Maestro-Toolbox.wiki
+git add -A
+git status --short         # solo debe salir lo que cambió en esta versión
+git commit -m "docs: wiki de la versión X.Y.Z"
+git push
+```
+
+Si una página se quitó de `wiki/`, bórrala también allí. Después abre las páginas nuevas desde el [README](README.md) y desde el índice de la wiki: un enlace a una página que no existe lleva a la portada, sin avisar.
+
 ## Qué encaja
 
 - **Una cosa que se reconoce por sí misma.** Si la persona tiene que recordar una opción, probablemente no es para la bandeja.
@@ -61,11 +80,11 @@ El paso a paso para añadir una está en la [wiki](https://github.com/ErvingMira
 
 ## Qué no encaja
 
-- Orquestar agentes o lanzar tareas de IA. Se quitó a propósito al pasar a la 1.0.
+- Orquestar agentes o lanzar tareas de IA. Se quitó a propósito al pasar a la 1.0. Las rutinas ejecutan los programas que cada persona elige, sin saber qué son: nada en ellas debe depender de un proyecto o una herramienta concretos.
 - Telemetría, cuentas propias o servicios intermedios.
 - Borrar sin pasar por la Papelera, cerrar programas ajenos o «optimizar» el equipo.
 - Escribir en Moodle sin mostrar antes el efecto y pedir confirmación.
-- Sistemas de complementos, archivos de configuración largos u opciones para casos que nadie ha tenido. Los ajustes son pocos y se ven al momento: tema, estilo de lectura y atajo.
+- Sistemas de complementos, archivos de configuración largos u opciones para casos que nadie ha tenido. Los ajustes son pocos y se ven al momento: tema, estilo de lectura y atajo. Una rutina se crea y se cambia en la ventana; escribir su archivo a mano es posible, nunca necesario.
 - Una dependencia nueva para lo que se resuelve en pocas líneas.
 
 ## Seguridad y convivencia

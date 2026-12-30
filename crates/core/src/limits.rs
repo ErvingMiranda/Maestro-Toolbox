@@ -11,7 +11,7 @@ use std::{
 use chrono::DateTime;
 use serde_json::{Map, Value, json};
 
-use crate::{tex::path_dirs, when};
+use crate::{tex::program_dirs, when};
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Window {
@@ -73,12 +73,12 @@ pub fn read() -> Vec<Report> {
     })
 }
 
-/// El PATH y las carpetas de los instaladores: una ventana abierta desde el menú no siempre hereda el de la terminal.
+/// Las de siempre y las que usan estos agentes.
 fn dirs() -> Vec<PathBuf> {
-    let home = env::home_dir().unwrap_or_default();
-    let mut dirs = path_dirs(&env::var_os("PATH").unwrap_or_default());
-    let grok = env::var_os("GROK_HOME").map_or_else(|| home.join(".grok"), PathBuf::from);
-    dirs.extend([home.join(".local/bin"), grok.join("bin")]);
+    let mut dirs = program_dirs();
+    let grok =
+        env::var_os("GROK_HOME").map_or_else(|| env::home_dir().unwrap_or_default().join(".grok"), PathBuf::from);
+    dirs.push(grok.join("bin"));
     dirs.extend(env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("agy/bin")));
     dirs
 }

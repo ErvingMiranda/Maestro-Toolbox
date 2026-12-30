@@ -30,15 +30,16 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
   interfaz:
-    name: Formato de la ventana
+    name: Formato y lógica de la ventana
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: npx --yes prettier@3.6.2 --check app/ui
+      - run: npx --yes prettier@3.6.2 --check app/ui app/pruebas
       - run: for f in app/ui/js/*.js; do node --check "$f"; done
+      - run: node --test app/pruebas/ventana.test.js
   titulo:
     # El título del Pull Request puede acabar siendo un commit.
     name: Título en Conventional Commits

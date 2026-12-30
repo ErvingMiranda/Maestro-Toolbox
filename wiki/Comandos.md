@@ -81,6 +81,18 @@ La tubería acepta cualquier texto UTF-8, no solo JSON, hasta 16 MiB.
 | `mst estilo cuaderno` | Cómo se ven los documentos: `maestro`, `académico`, `cuaderno` o `pizarra` |
 | `mst ajustes` | Abre los ajustes en la ventana |
 
+## Rutinas
+
+| Escribes | Qué pasa |
+| --- | --- |
+| `mst rutinas` | Tus rutinas y cómo terminó cada una |
+| `mst rutina respaldo` | La ejecuta en la ventana, con lo último que elegiste. Basta parte del nombre. También vale `ejecutar` |
+| `mst rutina id:respaldo-2` | Una en concreto, si varias encajan. Maestro te dice el `id` de cada una |
+| `mst comprobar mia.maestro.json` | Dice si una rutina escrita a mano es válida y qué le falta en este equipo. No la guarda ni la ejecuta |
+| `mst mia.maestro.json` | La abre en la ventana para revisarla antes de guardarla |
+
+Se crean en la ventana. Mira [[Rutinas|Rutinas]] y, para escribirlas a mano, [[su formato|Formato-de-rutinas]].
+
 ## Equipo y aplicaciones
 
 | Escribes | Qué pasa |
@@ -119,7 +131,7 @@ Los detalles están en [[Academia|Academia]] y [[Límites|Limites]].
 
 ## Cómo decide
 
-Maestro prueba en este orden y se queda con lo primero que encaje: orden conocida, archivo que existe, color, JSON, enlace, cuenta, aplicación, fórmula, errata de una orden, archivo que no existe y, por último, nota.
+Maestro prueba en este orden y se queda con lo primero que encaje: orden conocida, archivo que existe, color, JSON, enlace, cuenta, rutina, aplicación, fórmula, errata de una orden, archivo que no existe y, por último, nota.
 
 - **Si te equivocas, sugiere.** `mst viw` responde `¿Querías decir «view»?`.
 - **Tres palabras o más forman una frase**, y las frases se guardan como nota. `mst ver si llueve mañana` es una nota, no la orden `ver`.

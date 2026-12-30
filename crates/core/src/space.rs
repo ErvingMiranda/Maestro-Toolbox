@@ -73,7 +73,7 @@ impl Scan {
     pub fn new(root: &Path, p: &Progress) -> Result<Self, String> {
         let root = std::path::absolute(root).map_err(|e| e.to_string())?;
         fs::read_dir(&root).map_err(|e| format!("No pude leer {}: {e}", root.display()))?;
-        let tree = walk(&root, String::new(), p);
+        let tree = walk(&root, String::new(), p, block(&root));
         if p.stop.load(Relaxed) {
             return Err("Medición cancelada.".into());
         }
@@ -145,8 +145,25 @@ impl Scan {
     }
 }
 
-fn walk(dir: &Path, name: String, p: &Progress) -> Node {
-    let mut node = Node { name, dir: true, ..Default::default() };
+/// Lo mínimo que gasta cada archivo o carpeta. En una memoria exFAT puede ser 1 MB, y miles de archivos diminutos la
+/// llenan. Con los 4 KB de siempre basta con el tamaño: Windows guarda los más pequeños dentro de su propio índice.
+#[cfg(windows)]
+fn block(root: &Path) -> u64 {
+    use windows::{Win32::Storage::FileSystem::GetDiskFreeSpaceW, core::HSTRING};
+    let (mut sectors, mut bytes) = (0, 0);
+    // SAFETY: la ruta y los dos números viven hasta que la llamada termina.
+    let done = unsafe { GetDiskFreeSpaceW(&HSTRING::from(root), Some(&mut sectors), Some(&mut bytes), None, None) };
+    let size = u64::from(sectors) * u64::from(bytes);
+    if done.is_ok() && size > 4096 { size } else { 1 }
+}
+#[cfg(unix)]
+fn block(_: &Path) -> u64 {
+    1
+}
+
+fn walk(dir: &Path, name: String, p: &Progress, block: u64) -> Node {
+    let own = if block > 1 { block } else { 0 };
+    let mut node = Node { name, dir: true, size: own, ..Default::default() };
     if p.stop.load(Relaxed) {
         return node;
     }
@@ -164,7 +181,7 @@ fn walk(dir: &Path, name: String, p: &Progress) -> Node {
         } else if kind.is_file()
             && let Ok(m) = e.metadata()
         {
-            let size = on_disk(&e, &m);
+            let size = on_disk(&e, &m).next_multiple_of(block);
             node.size += size;
             node.files += 1;
             if size >= SMALL {
@@ -174,7 +191,7 @@ fn walk(dir: &Path, name: String, p: &Progress) -> Node {
     }
     p.files.fetch_add(node.files, Relaxed);
     p.bytes.fetch_add(node.size, Relaxed);
-    let folders: Vec<Node> = dirs.into_par_iter().map(|(path, name)| walk(&path, name, p)).collect();
+    let folders: Vec<Node> = dirs.into_par_iter().map(|(path, name)| walk(&path, name, p, block)).collect();
     for f in folders {
         node.size += f.size;
         node.files += f.files;
@@ -315,6 +332,19 @@ mod tests {
         let s = Scan::new(&dir, &Progress::default()).unwrap();
         assert!(s.tree.size < 1 << 20, "{}", s.tree.size);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn en_un_disco_de_bloques_grandes_cuenta_el_bloque() {
+        let dir = crate::store::test_home().join("bloques");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("dentro")).unwrap();
+        for f in ["a.txt", "dentro/b.txt", "dentro/c.txt"] {
+            fs::write(dir.join(f), "x").unwrap();
+        }
+        // Tres archivos y dos carpetas.
+        assert_eq!(walk(&dir, String::new(), &Progress::default(), 1 << 20).size, 5 << 20);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(windows)]

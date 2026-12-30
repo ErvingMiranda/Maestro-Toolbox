@@ -26,12 +26,13 @@ Las que Maestro usa directamente:
 | [tauri-plugin-dialog](https://crates.io/crates/tauri-plugin-dialog) | Elegir archivos y carpetas | Apache-2.0 o MIT |
 | [ratatui](https://crates.io/crates/ratatui) | Interfaz de terminal | MIT |
 | [pulldown-cmark](https://crates.io/crates/pulldown-cmark) | Markdown | MIT |
-| [ureq](https://crates.io/crates/ureq) | HTTPS con Moodle | MIT o Apache-2.0 |
+| [ureq](https://crates.io/crates/ureq) | HTTPS con Moodle y GitHub, y saber si un programa ya responde | MIT o Apache-2.0 |
 | [keyring](https://crates.io/crates/keyring) | Almacén de credenciales | MIT o Apache-2.0 |
 | [serde](https://crates.io/crates/serde) y [serde_json](https://crates.io/crates/serde_json) | JSON | MIT o Apache-2.0 |
 | [chrono](https://crates.io/crates/chrono) | Fechas | MIT o Apache-2.0 |
 | [regex](https://crates.io/crates/regex) | Búsqueda en texto | MIT o Apache-2.0 |
 | [sha2](https://crates.io/crates/sha2) | Resúmenes SHA-256 | MIT o Apache-2.0 |
+| [getrandom](https://crates.io/crates/getrandom) | Contraseñas desechables de las rutinas | MIT o Apache-2.0 |
 | [sysinfo](https://crates.io/crates/sysinfo) | Procesador, memoria y discos | MIT |
 | [rayon](https://crates.io/crates/rayon) | Medir carpetas en paralelo | MIT o Apache-2.0 |
 | [trash](https://crates.io/crates/trash) | Papelera | MIT |

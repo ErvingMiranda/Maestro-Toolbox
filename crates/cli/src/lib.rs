@@ -28,6 +28,8 @@ Escribe algo y Maestro lo resuelve según lo que sea. `maestro` y `mst` son lo m
   mst conectar claude      deja que Maestro lea la cuota de Claude Code (mst desconectar claude lo deshace)
 
   mst abrir spotify        abre una aplicación (mst apps las muestra todas)
+  mst rutina respaldo      ejecuta una de tus rutinas en la ventana (mst rutinas las muestra todas)
+  mst comprobar mia.json   revisa una rutina escrita a mano, sin guardarla ni ejecutarla
   mst equipo               procesador, memoria, discos y qué programas pesan más
   mst espacio C:\\Users     qué ocupa una carpeta (sin ruta, el disco del sistema)
 
@@ -79,6 +81,12 @@ pub fn main() -> ExitCode {
             _ => (claude::disconnect(), "Listo. La línea de estado de Claude Code quedó como estaba."),
         };
         return done.map_or_else(|e| fail(&e), |()| say(said));
+    }
+    if let [verb, path] = &args[..]
+        && verb == "comprobar"
+    {
+        let text = maestro_core::routines::read_text(Path::new(path));
+        return text.and_then(|t| maestro_core::routines::validate(&t)).map_or_else(|e| fail(&e), |s| say(&s));
     }
     // Varios archivos a la vez, por ejemplo los que expande la shell.
     if args.len() > 1 && args.iter().all(|a| Path::new(a).is_file()) {
