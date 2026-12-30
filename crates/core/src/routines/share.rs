@@ -3580,7 +3580,7 @@ fn una_contrasena_sale_se_escriba_como_se_escriba() {
         ),
         (sh, ": \"${API_TOKEN:?falta}\" ${API_TOKEN:-}\nif [ -z \"$TOKEN\" ]; then echo \"uso: --token <token>\"; fi"),
         (other, "$token = Get-Clave\n$h = \"Bearer $token\""),
-        (js, "x = `\n  MOICA_TOKEN: \"\\${OTRA:-}\"\n  B_TOKEN: \"\\${OTRA:?}\"\n`"),
+        (js, "x = `\n  TIENDA_TOKEN: \"\\${OTRA:-}\"\n  B_TOKEN: \"\\${OTRA:?}\"\n`"),
         (py, "run(env=dict(os.environ, PGPASSWORD=clave))\nf(SECRET_KEY=config.key)\nPASSWORD=os.environ[\"X\"]"),
         (py, "x = 'password=%s' % p\nh = 'Bearer %s' % token"),
         (js, "const o = {\n  API_TOKEN: process.env.API_TOKEN\n}"),
