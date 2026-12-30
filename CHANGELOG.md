@@ -2,6 +2,12 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.3.1] - 2026-12-30
+
+### Cambiado
+
+- En Windows, Maestro usa una versión más reciente de la biblioteca con la que habla con el sistema: aplicaciones, música, atajo, espacio y equipo. No cambia nada de lo que ves ni de lo que tenías guardado.
+
 ## [1.3.0] - 2026-12-30
 
 ### Añadido
@@ -102,7 +108,8 @@ Primera versión en Rust.
 - **Delegar** y la agenda clásica con token manual, en Academia.
 - LuaLaTeX, `latexmk` y la opción `--engine`.
 
-[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.3.0...HEAD
+[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.0...v1.1.1
