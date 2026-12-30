@@ -17,6 +17,7 @@ flowchart LR
         calc["calc y formula"]
         md["markdown y formats"]
         eq["machine, space y apps"]
+        rut["routines"]
         aca["academia"]
         lim["limits"]
         tex["tex"]
@@ -28,11 +29,13 @@ flowchart LR
     app --> md
     app --> aca
     app --> eq
+    app --> rut
     app --> tex
     app --> lim
     lib --> calc
     lib --> aca
     lib --> eq
+    lib --> rut
     lib --> lim
     lib --> store
     lib --> sys
@@ -42,6 +45,8 @@ flowchart LR
     tex --> motor["Tectonic, pdfLaTeX o XeLaTeX"]
     store --> disco["Archivos de texto"]
     eq --> win["Sistema operativo"]
+    rut --> progs["Tus programas, Git y GitHub"]
+    rut --> llavero
     sys --> so["Navegador y aplicaciones"]
 ```
 
@@ -57,6 +62,11 @@ flowchart LR
 | `crates/core/src/machine.rs` | Procesador, memoria, discos y programas |
 | `crates/core/src/space.rs` | Medir carpetas y enviar a la Papelera |
 | `crates/core/src/apps.rs` y `shortcut.rs` | Aplicaciones del menú Inicio y atajo de teclado, en Windows |
+| `crates/core/src/routines.rs` | Qué es una rutina, cómo se guarda y qué recuerda de ella |
+| `crates/core/src/routines/share.rs` | Compartirla e importarla: qué se quita, qué hay que adaptar y cómo se explica un error |
+| `crates/core/src/routines/run.rs` y `steps.rs` | Ejecutarla: el orden, los servicios, los registros, detener y recoger |
+| `crates/core/src/routines/git.rs` y `envs.rs` | Traer la versión elegida y darle una copia de trabajo aparte |
+| `crates/core/src/routines/suggest.rs` | Los pasos que se proponen para un proyecto o un script |
 | `crates/core/src/academia/` | Moodle: sesión, tareas, asistencia, descargas y entregas |
 | `crates/core/src/limits.rs` | Qué agentes hay y cuánto queda de cada uno |
 | `crates/core/src/limits/agents.rs` | Cómo se le pregunta a cada agente |
@@ -71,7 +81,9 @@ flowchart LR
 | `app/src/main.rs` | El arranque y los comandos generales de la ventana |
 | `app/src/viewer.rs` y `academia.rs` | El visor y los comandos de Moodle |
 | `app/src/machine.rs` y `apps.rs` | Los comandos de Equipo, Espacio y Apps |
+| `app/src/routines.rs` | Los comandos de Rutinas |
 | `app/src/home.rs` | Lo que suena, la guía y la conexión con Claude Code |
+| `wiki/Formato-de-rutinas.md`, `docs/esquemas` y `docs/ejemplos` | El formato de una rutina, para personas, editores e IA. Van dentro del programa y una prueba comprueba que coinciden con él |
 | `app/ui` | La ventana en HTML, CSS y JavaScript: un archivo por vista, sin framework ni empaquetador |
 
 ## Qué pasa con `mst apuntes.md`
@@ -116,6 +128,32 @@ sequenceDiagram
 
 **El disco se mide en memoria y en paralelo.** No hay índice guardado que pueda quedar viejo. Al salir de la vista se suelta todo.
 
+**Una rutina es datos, no código.** Se guarda en un JSON que se puede leer, compartir y editar en la ventana. Hay cuatro tipos de paso y lo demás lo hacen los programas de cada persona, así que Maestro no necesita saber qué es un proyecto web o un cuaderno. Lo que se recuerda al usarla va en otro archivo, para que al compartirla no viaje nada personal.
+
+**Una rutina compartida es la misma rutina con huecos.** No hay un formato de exportación aparte: en el lugar de cada dato propio queda `{falta:carpeta:Nombre}`, y al importar se pregunta por él. Una rutina con huecos se puede guardar y editar, pero `start` no la ejecuta. Lo privado se busca en el texto de todos los campos, no en una lista de campos «con rutas», porque aparece también en scripts, argumentos y valores iniciales. Una contraseña, en cambio, se reconoce por cómo se llama y no por su aspecto: juzgar el valor dejaba salir las cortas y las que llevan barras. Se prefiere quitar de más, porque se puede deshacer antes de guardar. La versión del formato va en `maestro` y solo sube si las rutinas anteriores dejaran de entenderse.
+
+**Lo que tarda no es lo que falla.** Cada paso tiene su tiempo, y repetir es decisión de quien escribe la rutina: Maestro no sabe si hacer algo dos veces es inofensivo. Los reintentos se cuentan por paso, no por fase. Con el reloj no se distingue un programa que no arrancó de uno que se cayó mientras se usaba, así que un servicio puede decir que está listo: contesta en una dirección o escribe un texto. A partir de ahí no se repite. Al que no avisa solo se le puede dar un plazo, y es el mismo que ya tiene el paso: su paciencia.
+
+**Un servicio solo puede despedirse cuando todo está listo.** Que un programa acabe con código 0 no dice por qué. Con la rutina en marcha, es alguien cerrando su ventana. Mientras quedan pasos, a esos pasos les falta algo con lo que contaban, así que es un fallo.
+
+**Las versiones se preparan en un almacén propio.** Usar `git switch` o `git worktree add` en el repositorio de la persona cambiaría su carpeta, chocaría con las ramas abiertas en otro sitio y dejaría restos en su `.git`. Maestro tiene un clon sin carpeta por proyecto y saca de él copias en el commit exacto. En el mismo disco comparte los objetos con enlaces duros y apenas ocupa. Lo que no está confirmado se lee con un índice temporal, sin tocar el de la persona. Los ajustes de su repositorio que cambian lo que se descarga o cómo se escribe un archivo se leen cada vez y se dan a cada orden por el entorno. En el almacén no quedan escritos: pueden llevar credenciales, y lo leen también las versiones de fuera. Por eso mismo el almacén vuelve en cada uso a los ajustes con los que nació, con `origin` en el servidor y las ramas de la persona fuera de `refs/heads`: un paso que publique no llega a su carpeta ni publica otra cosa. Ahí solo pone la principal y las que se llamen `main`, `master` o `develop`, porque hay programas que se comparan con ellas por su nombre. Son las del servidor; la que no se vio allí se toma de la carpeta, solo para comparar. Quien usa el almacén toma antes un bloqueo de archivo que el sistema suelta si Maestro se corta; con él en la mano se pueden quitar sin riesgo los bloqueos que Git dejó a medias.
+
+**Un paso se salta por su contenido.** Instalar dependencias es lo más lento. De cada paso de ejecutar con archivos de entrada se guarda un resumen de esos archivos, de la orden y de lo que vale cada dato que usa, incluida la versión; si coincide, no se repite. La nota se borra antes de hacer el paso y se escribe después, así que uno que se cortó no pasa por hecho; y con ella caen las de los pasos que escriben en la misma carpeta. Por eso se anota todo el que declara lo que deja, aunque se repita siempre: es la forma de saber quién escribió encima de quién. La regla es una: al terminar tiene que haber lo mismo que empezando de cero. Los que comparten carpeta se tratan como capas, y el resumen de cada una incluye los de las de debajo, así que quitar una, cambiarla o cambiar el orden invalida lo de encima. `settled` decide qué vale. Lo que sobra solo se quita suelto si su carpeta no existía hasta que lo puso ese paso, y eso se anota antes de darlo; si no, se rehace también lo de debajo. Es preferible instalar de más que terminar bien usando lo que dejó una opción apagada. Lo pendiente de quitar sigue anotado hasta que se quita, porque un archivo abierto puede impedirlo. Como el resumen es de la versión, no se usa si otro paso trajo o cambió esos archivos en la copia. Un servicio no se salta nunca: tiene que estar en marcha. Se conservan dos copias por rutina, lo justo para comparar dos versiones sin instalar en cada cambio.
+
+**Una copia es de una ejecución hasta que no le queda nada por recoger.** Los pasos finales pueden depender de los archivos de esa versión. Qué copias están apartadas se deduce de lo pendiente que hay anotado en el disco, no de una marca aparte que podría quedarse vieja tras un corte. Por eso tampoco se dice que una ejecución terminó bien mientras le quede algo.
+
+**Lo temporal tiene dueño.** Copiar escribe antes en un nombre que crea en ese momento y que no tenía nadie. Si falla, solo se borra ese. Unos restos con otro número son de otra copia o de un corte, y no se tocan. La carpeta de las copias de trabajo lleva escrito de qué Maestro es, porque un disco externo pasa de un equipo a otro, y dentro solo se borra lo que tiene el nombre que él pone. Quién es cada Maestro se decide una vez y se guarda junto a la caché, que Windows no sincroniza.
+
+**Una opción es su identificador.** Con él se guardan su contraseña y lo último que se eligió, y lo leen los scripts, así que cambiar su texto no lo cambia. Cuando cambia, la ventana dice cuál era cuál y el núcleo mueve todo a la vez, o nada. Adivinarlo por el parecido entregaría una contraseña a otra opción. Vale igual para una que llegó y se corrige antes de guardarla, y para lo que quedó por recoger.
+
+**Si encajan varias, elige la persona.** Vale para las rutinas con el mismo nombre, al ejecutar y al reemplazar, y para las ramas que se parecen. Ejecutar la que no era no tiene vuelta atrás.
+
+**Lo que eliges vale desde el clic.** La ventana guarda en segundo plano y en fila, una por rutina, y ejecutar se pone en esa misma fila. Así una respuesta lenta no deshace un cambio posterior. Si una contraseña no se pudo guardar, lo que esperaba detrás no se ejecuta: usaría la anterior sin decirlo.
+
+**Reemplazar es todo o nada.** La rutina nueva y una copia de la anterior quedan en el disco antes de tocar nada. Después van la Papelera, la memoria, las contraseñas y, lo último, el cambio de nombre. Si algo falla, se deshace en orden. Si se corta a mitad, la anterior está en la Papelera y la nueva nunca llegó a convivir con sus contraseñas.
+
+**Detener es cerrar el árbol entero.** En Windows, cada programa entra en un Job Object que el sistema cierra con Maestro, aunque se corte. En macOS y Linux es un grupo de procesos, que se cierra al salir pero no si el sistema mata a Maestro de golpe. Así no hace falta buscar procesos por su nombre, que es como se cierran los ajenos.
+
 **Los enlaces y documentos se abren sin pasar por una shell.** Un nombre de archivo raro es un argumento, nunca una orden.
 
 ## Fronteras de confianza
@@ -127,6 +165,9 @@ Lo que viene de fuera se trata como hostil hasta comprobarlo:
 - **Tus archivos.** La ventana solo puede mandar a la Papelera algo que esté dentro de lo que se acaba de medir. El núcleo vuelve a comprobarlo y rechaza discos, carpetas del sistema y las principales del usuario.
 - **Aplicaciones.** Se abren por su identificador, y solo si están en la lista del menú Inicio.
 - **Moodle.** Solo HTTPS y sin seguir redirecciones. Toda escritura sigue el orden plan, confirmación, comprobación. Un plan caduca a los diez minutos o si la tarea cambió, y dos procesos no pueden escribir a la vez.
+- **Rutinas y código de fuera.** Un Pull Request de otro repositorio, o un commit que no está en ninguna rama conocida, se descarga pero no se ejecuta hasta que la persona lo autoriza para ese commit. Mientras no sea suyo, los controles personales se apagan, los secretos no se entregan y su copia de trabajo no se comparte con las versiones propias. Tampoco recibe credenciales ni los filtros de Git que solo están en ese proyecto, y `git push` a su servidor falla. Eso evita un descuido, no a un programa que se empeñe: una vez autorizado, se ejecuta con el usuario de la persona. Al leer un repositorio, Git va sin hooks, sin monitor de archivos y sin pedir contraseñas.
+- **Una rutina importada.** Es un programa escrito por otra persona, así que importar solo lee: se muestran sus pasos completos, no se conserva ningún permiso ni la identidad que traiga, y al reemplazar una se olvidan sus contraseñas para que la nueva no las herede. Si traía una contraseña escrita, se quita y se dice.
+- **Secretos de una rutina.** Van al almacén de credenciales, llegan al programa como variable de entorno y se tapan, midan lo que midan, en los registros, los avisos y el historial. El almacén es uno para todo el sistema, así que con `MAESTRO_HOME` llevan delante de qué carpeta de datos son: una prueba no puede leer ni borrar los de siempre.
 - **LaTeX.** Un `.tex` es código. Se compila una copia, solo cuando la persona lo pide, sin escape a la shell y con un minuto como límite.
 
 El resumen de riesgos está en [SECURITY.md](../SECURITY.md).

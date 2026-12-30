@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="css/equipo.css" />
     <link rel="stylesheet" href="css/apps.css" />
     <link rel="stylesheet" href="css/ajustes.css" />
+    <link rel="stylesheet" href="css/rutinas.css" />
   </head>
   <body>
     <svg class="defs" aria-hidden="true">
@@ -50,10 +51,13 @@
         <h2 id="ask-title"></h2>
         <div id="ask-body"></div>
         <div class="row">
-          <button value="no">Cancelar</button><button id="ask-yes" value="yes" class="solid"></button>
+          <button type="button" id="ask-no">Cancelar</button
+          ><button id="ask-yes" value="yes" class="solid"></button>
         </div>
       </form>
     </dialog>
+    <dialog id="versions" aria-label="Elegir una versión"></dialog>
+    <dialog id="copies" aria-label="Rutinas"></dialog>
     <main id="win">
       <header>
         <button id="home" aria-label="Maestro, ir al inicio">
@@ -72,9 +76,9 @@
         </button>
         <nav aria-label="Secciones">
           <button id="go-start">Inicio</button><button id="go-apps">Apps</button
-          ><button id="go-equipo">Equipo</button><button id="go-espacio">Espacio</button
-          ><button id="go-academia">Academia</button><button id="go-limits">Límites</button
-          ><button id="go-settings">Ajustes</button
+          ><button id="go-rutinas">Rutinas</button><button id="go-equipo">Equipo</button
+          ><button id="go-espacio">Espacio</button><button id="go-academia">Academia</button
+          ><button id="go-limits">Límites</button><button id="go-settings">Ajustes</button
           ><button id="go-guide" aria-label="Guía: qué puede recibir Maestro" title="Guía">?</button>
         </nav>
       </header>
@@ -138,6 +142,60 @@
         </div>
         <div id="apps-body" class="scroll"></div>
       </section>
+      <section id="rutinas" class="view" hidden>
+        <div class="bar">
+          <h2 tabindex="-1">Rutinas</h2>
+          <input id="ru-q" type="search" aria-label="Buscar entre tus rutinas" placeholder="Buscar" hidden />
+          <div class="tools">
+            <button id="ru-copies">Copias de trabajo</button><button id="ru-import">Importar</button
+            ><button id="ru-new" class="solid">Nueva rutina</button>
+          </div>
+        </div>
+        <div class="scroll">
+          <p id="ru-draft" class="notice" hidden></p>
+          <div id="ru-live" aria-label="En marcha" hidden></div>
+          <div id="ru-list"></div>
+          <div id="ru-empty" class="guide" hidden></div>
+        </div>
+      </section>
+      <section id="rutina" class="view" hidden>
+        <div class="bar">
+          <div id="ru-head"></div>
+          <div id="ru-tools" class="tools"></div>
+        </div>
+        <div id="ru-both">
+          <aside aria-label="Qué se va a ejecutar">
+            <div id="ru-side" class="scroll"></div>
+            <button id="ru-go" class="solid"></button>
+          </aside>
+          <div class="scroll">
+            <div id="ru-tabs" class="chips" hidden></div>
+            <div id="ru-stage"></div>
+            <section id="ru-past" hidden></section>
+          </div>
+        </div>
+      </section>
+      <section id="ru-editor" class="view" hidden>
+        <div class="bar">
+          <h2 id="ru-etitle" tabindex="-1"></h2>
+          <div class="tools"><button id="ru-swap"></button></div>
+        </div>
+        <div id="ru-form" class="scroll"></div>
+        <textarea id="ru-text" aria-label="La rutina como texto" spellcheck="false" hidden></textarea>
+        <div class="row end">
+          <p id="ru-say" role="alert"></p>
+          <button id="ru-cancel">Cancelar</button><button id="ru-save" class="solid">Guardar</button>
+        </div>
+      </section>
+      <section id="ru-review" class="view" hidden>
+        <div class="bar"><h2 id="rv-title" tabindex="-1"></h2></div>
+        <div id="rv-body" class="scroll"></div>
+        <div class="row end">
+          <p id="rv-say" role="alert"></p>
+          <button id="rv-cancel">Cancelar</button><button id="rv-edit">Abrir en el editor</button
+          ><button id="rv-save" class="solid">Guardar</button>
+        </div>
+      </section>
       <section id="equipo" class="view" hidden>
         <div class="bar">
           <h2 tabindex="-1">Tu equipo</h2>
@@ -186,6 +244,11 @@
     <script src="js/academia.js"></script>
     <script src="js/limites.js"></script>
     <script src="js/apps.js"></script>
+    <script src="js/rutinas.js"></script>
+    <script src="js/rutina.js"></script>
+    <script src="js/versiones.js"></script>
+    <script src="js/taller.js"></script>
+    <script src="js/compartir.js"></script>
     <script src="js/equipo.js"></script>
     <script src="js/espacio.js"></script>
     <script src="js/ajustes.js"></script>

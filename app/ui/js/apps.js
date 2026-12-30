@@ -90,8 +90,7 @@ async function showApps(fresh) {
 }
 
 function filterApps() {
-  const plain = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(),
-    q = plain($('apps-q').value.trim());
+  const q = plain($('apps-q').value.trim());
   for (const c of document.querySelectorAll('#apps-body .cell')) c.hidden = !plain(c.textContent).includes(q);
 }
 

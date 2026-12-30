@@ -14,6 +14,8 @@ const el = (tag, cls, text) => {
   if (text != null) e.textContent = text;
   return e;
 };
+// Para buscar sin que importen las tildes ni las mayúsculas.
+const plain = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const title = s => s[0].toUpperCase() + s.slice(1);
 const math = (node, tex, displayMode) => katex.render(tex, node, { displayMode, throwOnError: false });
 const bounce = () => {
@@ -68,6 +70,10 @@ const VIEWS = { inicio: () => home() };
 const SECTIONS = {
   start: 'go-start',
   apps: 'go-apps',
+  rutinas: 'go-rutinas',
+  rutina: 'go-rutinas',
+  'ru-editor': 'go-rutinas',
+  'ru-review': 'go-rutinas',
   equipo: 'go-equipo',
   espacio: 'go-espacio',
   academia: 'go-academia',
@@ -81,6 +87,7 @@ function view(id) {
   opening++;
   // La respuesta es de la pantalla donde se dio, y la bandeja vive en Inicio.
   if ($(id).hidden) $('answer').replaceChildren();
+  const from = document.activeElement?.closest('.view');
   $('widgets').hidden = $('tray').hidden = id !== 'start';
   for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== id;
   $('win').classList.toggle('reading', id === 'reader');
@@ -90,22 +97,33 @@ function view(id) {
   leave?.();
   leave = null;
   if (id !== 'reader') current = null;
+  // Si pulsaste algo de la pantalla que se va, el foco se iría con ella: pasa al título de la nueva.
+  if (from && from.id !== id) $(id).querySelector('h2[tabindex]')?.focus({ preventScroll: true });
 }
 
+let settle = null; // a quien espera la pregunta abierta
 function ask(title, body, yes, agree) {
   const d = $('ask'),
     ok = $('ask-yes');
+  settle?.(false); // si llega otra encima, aceptar la nueva no puede aceptar la anterior
   $('ask-title').textContent = title;
   $('ask-body').replaceChildren(...body);
   ok.textContent = yes;
   ok.disabled = !!agree;
   if (agree) agree.onchange = () => (ok.disabled = !agree.checked);
   d.returnValue = '';
-  d.showModal();
-  return new Promise(done =>
-    d.addEventListener('close', () => done(d.returnValue === 'yes'), { once: true }),
-  );
+  if (!d.open) d.showModal();
+  return new Promise(done => {
+    settle = done;
+    d.onclose = () => {
+      if (d.open) return; // el aviso de cierre de la anterior, que llega tarde
+      settle = null;
+      done(d.returnValue === 'yes');
+    };
+  });
 }
+// No envía el formulario: así Enter en un campo acepta, y se puede cancelar con el campo vacío.
+$('ask-no').onclick = () => $('ask').close('no');
 
 const DAY = 864e5;
 function when(ts) {

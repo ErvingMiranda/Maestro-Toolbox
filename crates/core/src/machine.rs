@@ -1,7 +1,11 @@
 //! Cómo va el equipo: procesador, memoria, discos y qué programas pesan más.
 
 use serde::Serialize;
-use std::{collections::HashMap, path::PathBuf, thread};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    thread,
+};
 use sysinfo::{Disks, MINIMUM_CPU_UPDATE_INTERVAL, ProcessRefreshKind, ProcessesToUpdate, System};
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,6 +95,12 @@ fn disks() -> Vec<Disk> {
     out
 }
 
+/// Bytes libres en el disco donde está `path`, exista o no.
+pub(crate) fn free(path: &Path) -> Option<u64> {
+    let on = disks().into_iter().filter(|d| path.starts_with(&d.path));
+    on.max_by_key(|d| d.path.as_os_str().len()).map(|d| d.usage.total - d.usage.used)
+}
+
 fn heaviest(rows: impl Iterator<Item = (String, u64, f32)>) -> Vec<App> {
     let mut by_name: HashMap<String, App> = HashMap::new();
     for (name, memory, cpu) in rows {
@@ -120,4 +130,5 @@ fn lee_este_equipo() {
     let m = read().unwrap();
     assert!(m.memory.used > 0 && m.memory.used <= m.memory.total && m.cores > 0, "{m:?}");
     assert!((0.0..=100.0).contains(&m.cpu) && !m.apps.is_empty(), "{m:?}");
+    assert!(free(&std::env::temp_dir().join("no-existe")).is_some_and(|n| n > 0));
 }

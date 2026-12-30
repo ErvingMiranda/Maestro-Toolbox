@@ -79,6 +79,11 @@ impl Style {
 
 /// MAESTRO_HOME manda; si no, la carpeta de configuración del sistema.
 pub fn home() -> PathBuf {
+    // Una prueba que olvide pedir su carpeta no puede acabar escribiendo en la tuya.
+    #[cfg(test)]
+    if env::var_os("MAESTRO_HOME").is_none() {
+        return test_home();
+    }
     let var = |k| env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     if let Some(p) = var("MAESTRO_HOME") {
         return p;
@@ -99,11 +104,36 @@ pub(crate) fn read(name: &str) -> String {
 pub(crate) fn write(name: &str, text: &str) -> Result<(), String> {
     let dir = home();
     let fail = |e: std::io::Error| format!("No pude guardar en {}: {e}", dir.display());
-    fs::create_dir_all(&dir).map_err(fail)?;
-    // Escribir aparte y renombrar: un corte a mitad no deja el archivo vacío.
-    let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
-    fs::write(&tmp, text).map_err(fail)?;
-    fs::rename(&tmp, dir.join(name)).map_err(fail)
+    if let Some(parent) = dir.join(name).parent() {
+        fs::create_dir_all(parent).map_err(fail)?;
+    }
+    replace(&dir.join(name), text.as_bytes()).map_err(fail)
+}
+
+/// Escribe aparte y renombra: un corte a mitad, o un disco lleno, no deja vacío el archivo que había.
+pub fn replace(to: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut tmp = to.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, data).inspect_err(|_| drop(fs::remove_file(&tmp)))?;
+    put(&tmp, to)
+}
+
+/// Pone un archivo ya escrito en su sitio. En Windows un antivirus o una copia de seguridad puede tener abierto el de
+/// antes un instante; si no hay forma, el nuevo no se queda por ahí.
+pub(crate) fn put(tmp: &Path, to: &Path) -> std::io::Result<()> {
+    let mut done = fs::rename(tmp, to);
+    for _ in 0..10 {
+        if !(cfg!(windows) && done.as_ref().is_err_and(|e| matches!(e.raw_os_error(), Some(5 | 32)))) || to.is_dir() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        done = fs::rename(tmp, to);
+    }
+    if done.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    done
 }
 
 pub fn theme() -> Theme {
@@ -159,11 +189,23 @@ pub fn add_recent(p: &Path) {
     let _ = write("recientes.txt", &text.join("\n"));
 }
 
+/// Una carpeta temporal para todas las pruebas que guardan algo: ninguna toca tu configuración.
+#[cfg(test)]
+pub(crate) fn test_home() -> PathBuf {
+    static HOME: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
+        let dir = env::temp_dir().join(format!("maestro-prueba-{}", std::process::id()));
+        // El sistema repite los números de proceso: puede quedar algo de otra vez.
+        let _ = fs::remove_dir_all(&dir);
+        // SAFETY: se cambia una sola vez, y ninguna prueba lee el entorno sin pasar por la biblioteca estándar.
+        unsafe { env::set_var("MAESTRO_HOME", &dir) };
+        dir
+    });
+    HOME.clone()
+}
+
 #[test]
 fn recuerda_notas_recientes_y_tema() {
-    let dir = env::temp_dir().join(format!("maestro-prueba-{}", std::process::id()));
-    // SAFETY: es la única prueba que lee o cambia MAESTRO_HOME.
-    unsafe { env::set_var("MAESTRO_HOME", &dir) };
+    let dir = test_home();
     assert_eq!(theme(), Theme::Bosque);
     set_theme(Theme::Atardecer).unwrap();
     assert_eq!(theme(), Theme::Atardecer);
@@ -198,5 +240,7 @@ fn recuerda_notas_recientes_y_tema() {
     add_recent(Path::new("/d/15.md"));
     assert_eq!(recents().len(), 12);
     assert_eq!(recents()[0], Path::new("/d/15.md"));
-    fs::remove_dir_all(&dir).unwrap();
+    for name in ["tema.txt", "estilo.txt", "notas.md", "recientes.txt"] {
+        fs::remove_file(dir.join(name)).unwrap();
+    }
 }

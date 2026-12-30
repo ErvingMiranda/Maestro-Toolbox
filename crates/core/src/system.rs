@@ -13,6 +13,11 @@ const VIEWABLE: &[&str] = &[
 ];
 /// Documentos que se delegan a la aplicación del sistema. Nada ejecutable.
 const EXTERNAL: &[&str] = &["docx", "xlsx", "pptx"];
+/// Lo demás que puede abrir una rutina. Es una lista cerrada: con lo que no se conoce, no se sabe si se ejecutaría.
+const OPENABLE: &[&str] = &[
+    "doc", "xls", "ppt", "odt", "ods", "odp", "rtf", "epub", "tsv", "bmp", "tif", "tiff", "heic", "avif", "mp3", "wav",
+    "m4a", "ogg", "flac", "mp4", "m4v", "mov", "mkv", "webm", "avi", "zip", "7z",
+];
 
 pub fn ext(p: &Path) -> String {
     p.extension().unwrap_or_default().to_string_lossy().to_lowercase()
@@ -38,6 +43,25 @@ pub fn open_external_doc(p: &Path) -> Result<(), String> {
         e if EXTERNAL.contains(&e) => open_default(p.as_os_str()),
         e => Err(format!("Todavía no sé mostrar archivos «.{e}».")),
     }
+}
+
+/// ¿Se abre con su aplicación de siempre?
+fn usual(p: &Path) -> bool {
+    p.is_dir() || [VIEWABLE, EXTERNAL, OPENABLE].iter().any(|l| l.contains(&ext(p).as_str()))
+}
+
+/// ¿Puede abrirlo una rutina? Lo que podría ejecutarse, no.
+pub fn opens(p: &Path) -> Result<(), String> {
+    match usual(p) || viewable(p) {
+        true => Ok(()),
+        false => Err(format!("No abro archivos «.{}».", ext(p))),
+    }
+}
+
+/// Abre una carpeta o un documento con su aplicación de siempre. El código, con la ventana de Maestro.
+pub fn open_path(p: &Path) -> Result<(), String> {
+    opens(p)?;
+    if usual(p) { open_default(p.as_os_str()) } else { open_window(Some(p.as_os_str())) }
 }
 
 pub fn open_url(u: &str) -> Result<(), String> {
