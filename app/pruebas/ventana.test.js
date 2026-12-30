@@ -21,8 +21,11 @@ function node(tag) {
     children: [],
     dataset: {},
     hidden: false,
+    disabled: false,
     value: '',
     returnValue: '',
+    attrs: {},
+    setAttribute: (k, v) => (plain.attrs[k] = v),
     append: (...x) => plain.children.push(...x),
     prepend: (...x) => plain.children.unshift(...x),
     replaceChildren: (...x) => (plain.children = x),
@@ -35,7 +38,8 @@ function node(tag) {
     apply: () => any,
   });
   const self = new Proxy(plain, {
-    get: (o, k) => (k in o ? o[k] : k === 'firstChild' ? o.children[0] : any),
+    get: (o, k) =>
+      k in o ? o[k] : k === 'firstChild' ? o.children[0] : k === 'lastChild' ? o.children.at(-1) : any,
   });
   return self;
 }
@@ -1800,4 +1804,95 @@ test('sin remoto también se pueden incluir los archivos sin confirmar', async (
   // Ni la publicada que ya no existe, ni una que no está abierta en ninguna carpeta.
   assert.equal((await see(local, branch('main'))).toggle, undefined);
   assert.equal((await see({ ...local, worktree: null }, null)).toggle, undefined);
+});
+
+// Una rutina abierta por dentro, con lo que recuerda y lo que ya se ejecutó.
+async function inside({ routine = {}, memory = {}, history = [], ...core } = {}) {
+  const base = shelf({ last: { source: null, values: {} } }).list[0];
+  Object.assign(base.routine, { repo: null, folder: 'C:/web', finally: [] }, routine);
+  Object.assign(base.memory, memory);
+  const p = page({
+    routines: () => structuredClone({ list: [base], history }),
+    routine_runs: () => [],
+    routine_remember: ({ change }) => ({ ...base.memory, last: change.setup ?? base.memory.last }),
+    ...core,
+  });
+  await p.run('readShelf()');
+  p.run("shown = { id: 'web', run: null }; paintSetup(); paintRun(true)");
+  p.side = p.ids.get('ru-side');
+  p.stage = p.ids.get('ru-stage');
+  return p;
+}
+
+test('cambiar una opción pone al día lo que hará sin rehacer lo que ibas a pulsar', async () => {
+  const when = is => [{ control: 'demo', is }];
+  const p = await inside({
+    history: [past({ id: 'e0', state: 'done' })],
+    routine: {
+      controls: [control('demo'), { ...control('puerto'), kind: 'text', default: '' }],
+      steps: [
+        { kind: 'open', label: 'Con demo', when: when('true') },
+        { kind: 'open', label: 'Sin demo', when: when('false') },
+      ],
+    },
+  });
+  const marks = () => all(p.stage).filter(x => x.dataset?.mark).map(x => x.dataset.mark); // prettier-ignore
+  const before = [...all(p.stage), ...all(p.ids.get('ru-past'))];
+  assert.deepEqual(marks(), ['off', 'plan']);
+  const input = name => all(field(p.side, name)).find(x => x.tag === 'input');
+  input('demo').checked = true;
+  input('demo').onchange();
+  input('puerto').value = '80';
+  input('puerto').onchange();
+  assert.deepEqual(marks(), ['plan', 'off']);
+  const after = [...all(p.stage), ...all(p.ids.get('ru-past'))];
+  assert.ok(before.length > 10 && before.length === after.length && before.every((x, i) => x === after[i]));
+});
+
+test('el nombre de cada paso dice también el motivo y cuánto tardó', async () => {
+  const p = page({});
+  const t = p.run('thread')([{ label: 'Instalar', kind: 'run' }], () => null);
+  const said = (...what) => (
+    t.set(0, ...what),
+    all(t).find(x => x.attrs?.['aria-label']).attrs['aria-label']
+  );
+  assert.equal(said('failed', 'No hay red', '12 s'), 'Instalar: falló, No hay red, 12 s');
+  assert.equal(said('done', '', '3 s'), 'Instalar: hecho, 3 s');
+  // Mientras corre cambiaría cada segundo.
+  assert.equal(said('running', '', '4 s'), 'Instalar: en curso');
+  assert.equal(said('ready', '', '4 s'), 'Instalar: funcionando');
+});
+
+test('una configuración guardada no se olvida ni se reemplaza sin preguntar', async () => {
+  const last = { source: null, values: { demo: 'true' } };
+  const p = await inside({ memory: { presets: [{ name: 'Con demo', setup: last }], last } });
+  const sent = () => p.of('routine_remember').map(c => c.args.change);
+  let asked = answering(p, false);
+  await press(p.side, '×');
+  assert.deepEqual([asked, sent()], [['¿Olvidar «Con demo»?'], []]);
+  // El nombre se escribe en la propia pregunta; la segunda es la de reemplazar.
+  const keep = async (name, ...yes) => {
+    asked = [];
+    p.run('f => (ask = f)')(async (title, body) => {
+      asked.push(title);
+      const input = body.flatMap(all).find(x => x.tag === 'input');
+      if (input) input.value = name;
+      return yes[asked.length - 1];
+    });
+    await press(p.side, 'Guardar lo elegido');
+  };
+  await keep(' Con demo ', true, false);
+  assert.deepEqual([asked[1], sent()], ['¿Reemplazar «Con demo»?', []]);
+  await keep('Con demo', true, true);
+  await keep('Otra', true);
+  assert.equal(asked.length, 1);
+  await keep('', true);
+  await keep('Otra más', false);
+  assert.deepEqual(sent(), [
+    { keep: { name: 'Con demo', setup: last } },
+    { keep: { name: 'Otra', setup: last } },
+  ]);
+  answering(p, true);
+  await press(p.side, '×');
+  assert.deepEqual(sent().at(-1), { drop: 'Con demo' });
 });

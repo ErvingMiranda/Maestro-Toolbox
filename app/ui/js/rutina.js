@@ -13,6 +13,7 @@ async function openRoutine(id, run) {
   shown = { id, run: run ?? runs.find(r => r.routine === id)?.id ?? null };
   unseen.delete(shown.run);
   $('ru-stage').replaceChildren();
+  ahead = null;
   paintSetup();
   paintRun(true);
   $('ru-side').scrollTop = 0;
@@ -107,6 +108,8 @@ function presetBox(s) {
     });
     use.setAttribute('aria-pressed', String(same(p)));
     const drop = button('×', async () => {
+      const what = el('p', '', 'Se olvida esta combinación. Lo que tienes elegido ahora no cambia.');
+      if (!(await ask(`¿Olvidar «${p.name}»?`, [what], 'Olvidar'))) return;
       await recall(s.id, { drop: p.name });
       paintSetup();
     });
@@ -127,8 +130,18 @@ function presetBox(s) {
       'Guardar',
     );
     i.focus();
-    if (!(await asked) || !i.value.trim()) return;
-    await recall(s.id, { keep: { name: i.value.trim(), setup: saved(s.id).memory.last } });
+    const sure = await asked,
+      name = i.value.trim();
+    if (!sure || !name) return;
+    if (saved(s.id).memory.presets.some(p => p.name === name)) {
+      const what = el(
+        'p',
+        '',
+        'Ya tienes una configuración con ese nombre. Se cambia por lo que tienes elegido ahora.',
+      );
+      if (!(await ask(`¿Reemplazar «${name}»?`, [what], 'Reemplazar'))) return;
+    }
+    await recall(s.id, { keep: { name, setup: saved(s.id).memory.last } });
     paintSetup();
   });
   keep.className = 'quiet';
@@ -165,7 +178,7 @@ function paintSetup() {
       box.append(
         optionField(s.id, c, valueOf(c, s.memory.last.values), v => {
           keepValue(s.id, c.id, v);
-          paintRun(true);
+          ahead?.paint();
         }),
       );
     parts.push(box);
@@ -195,7 +208,7 @@ $('ru-go').onclick = async () => {
 const KINDS = { serve: 'Se queda funcionando', copy: 'Copia', open: 'Abre' };
 const MARKS = {
   plan: 'se hará',
-  off: 'no hará falta',
+  off: 'no se hará',
   pending: 'por hacer',
   running: 'en curso',
   ready: 'funcionando',
@@ -246,7 +259,10 @@ function thread(steps, inside) {
       x.li.dataset.mark = mark;
       if (x.note.textContent !== note) x.note.textContent = note;
       x.time.textContent = time;
-      x.b.setAttribute('aria-label', `${x.name.textContent}: ${MARKS[mark]}`);
+      // Mientras corre, el tiempo cambia a cada segundo y el lector no pararía de repetirlo.
+      const spent = mark !== 'running' && mark !== 'ready' && time,
+        said = [`${x.name.textContent}: ${MARKS[mark]}`, note, spent].filter(Boolean).join(', ');
+      if (said !== x.said) x.b.setAttribute('aria-label', (x.said = said));
     },
     move(i) {
       if (i === at) return;
@@ -261,14 +277,16 @@ function thread(steps, inside) {
   });
 }
 
-// Antes de ejecutar: qué hará con lo elegido ahora mismo.
+// Antes de ejecutar: qué hará con lo elegido ahora mismo. Al cambiar una opción se pone al día sin rehacerse: el clic
+// con el que sales de un campo puede ser en uno de sus pasos, y se perdería.
+let ahead = null;
 function preview(s) {
   const r = s.routine,
     all = [...r.steps, ...r.finally];
   const on = step =>
     step.when.every(w => {
       const c = r.controls.find(c => c.id === w.control);
-      return c && valueOf(c, s.memory.last.values) === w.is;
+      return c && valueOf(c, saved(s.id).memory.last.values) === w.is;
     });
   const what = step =>
     step.kind === 'copy'
@@ -277,21 +295,23 @@ function preview(s) {
         ? step.target
         : [step.cmd.join(' '), step.script].filter(Boolean).join('\n\n');
   const t = thread(all, i => el('pre', 'inside', what(all[i])));
-  all.forEach((step, i) => {
-    const last = i >= r.steps.length;
-    t.set(
-      i,
-      on(step) ? 'plan' : 'off',
-      on(step)
-        ? last
-          ? 'Siempre, al terminar'
-          : (KINDS[step.kind] ?? '')
-        : 'No hará falta con estas opciones',
-      '',
-    );
-  });
+  t.paint = () =>
+    all.forEach((step, i) => {
+      const last = i >= r.steps.length;
+      t.set(
+        i,
+        on(step) ? 'plan' : 'off',
+        on(step)
+          ? last
+            ? 'Siempre, al terminar'
+            : (KINDS[step.kind] ?? '')
+          : 'No hará falta con estas opciones',
+        '',
+      );
+    });
+  t.paint();
   t.move(0); // espera en la salida
-  return t;
+  return (ahead = t);
 }
 
 // Al corregir cómo se recoge una ejecución cambian sus últimos pasos, y el hilo pintado ya no vale.
