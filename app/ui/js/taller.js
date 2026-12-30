@@ -116,7 +116,7 @@ function textInput(value, set, { lines, hint, mark } = {}) {
   i.value = value;
   if (hint) i.placeholder = hint;
   i.oninput = () => set(i.value);
-  if (mark) i.onfocus = () => (lastField = i);
+  i.onfocus = () => (lastField = mark ? i : null); // si no admite marcadores, tampoco van al campo de antes
   return i;
 }
 function options(list, value, set) {
@@ -343,11 +343,12 @@ function stepEditor(s, i, group) {
       labeled(
         'Qué se abre',
         pathInput(s.target, v => (s.target = v), [FILE, FOLDER], { hint, mark: true }),
+        'Una aplicación, por su nombre, solo en Windows',
       ),
     );
   } else {
     const inline = () => {
-      const can = ['powershell', 'pwsh', 'python', 'python3', 'node', 'bash', 'sh'].includes(s.cmd[0]);
+      const can = ['powershell', 'pwsh', 'python', 'python3', 'py', 'node', 'bash', 'sh'].includes(s.cmd[0]);
       script.hidden = !can && !s.script;
     };
     const write = v => {

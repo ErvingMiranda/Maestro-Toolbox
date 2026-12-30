@@ -1448,6 +1448,62 @@ test('lo que se lee dentro de los campos no se atenúa', () => {
   assert.match(rule, /opacity: 1;/);
 });
 
+// --- El editor, entero ---
+
+// El formulario de verdad, con los pasos y opciones que se pidan.
+async function form(extra, core = {}) {
+  const p = page({ routine_draft: () => null, ...core });
+  const base = { ...arrival().routine, id: '', repo: null, folder: 'C:/web' };
+  await p.run('editRoutine')({ ...base, ...extra });
+  p.field = name => field(p.ids.get('ru-form'), name);
+  p.text = name => all(p.field(name)).find(x => x.tag === 'input' || x.tag === 'textarea');
+  return p;
+}
+
+test('una ruta elegida con llaves en el nombre se guarda como nombre, no como marcador', async () => {
+  const paths = { pick: () => 'C:/{hoy}/x', space_pick: () => 'C:/{hoy}' };
+  const copy = { kind: 'copy', label: 'Copiar', from: 'a', to: 'b' };
+  const p = await form({ steps: [run(), copy, { kind: 'open', label: 'Abrir', target: 'c' }] }, paths);
+  const at = async (name, button) => (await press(p.field(name), button), await settle());
+  await at('Programa', 'Archivo');
+  await at('Qué se copia', 'Archivo');
+  await at('A dónde', 'Carpeta');
+  await at('Qué se abre', 'Archivo');
+  const steps = JSON.parse(p.run('JSON.stringify(draft.steps)'));
+  assert.deepEqual(steps[0].cmd, ['C:/{{hoy}}/x']);
+  assert.deepEqual(
+    [steps[1].from, steps[1].to, steps[2].target],
+    ['C:/{{hoy}}/x', 'C:/{{hoy}}', 'C:/{{hoy}}/x'],
+  );
+});
+
+test('un marcador va al campo donde está el cursor, o a ninguno', async () => {
+  const p = await form({ steps: [run({ script: 'hola' })] });
+  const put = [];
+  const cmd = p.text('Programa'),
+    script = p.text('O escribe aquí');
+  for (const [x, name] of [
+    [cmd, 'orden'],
+    [script, 'script'],
+  ])
+    Object.assign(x, { isConnected: true, readOnly: false, setRangeText: m => put.push([name, m]) });
+  const mark = () => press(p.ids.get('ru-form'), '{hoy}');
+  cmd.onfocus();
+  mark();
+  // El script no los admite: el marcador no puede acabar en la orden de antes.
+  script.onfocus();
+  mark();
+  assert.deepEqual(put, [['orden', '{hoy}']]);
+});
+
+test('el editor ofrece el script con «py», y dice dónde se abre una aplicación por su nombre', async () => {
+  const p = await form({ steps: [run({ cmd: ['py'] }), { kind: 'open', label: 'Abrir', target: '' }] });
+  assert.equal(p.field('O escribe aquí').hidden, false);
+  assert.match(texts(p.field('Qué se abre').children[0]), /por su nombre, solo en Windows/);
+  const q = await form({ steps: [run({ cmd: ['npm'] })] });
+  assert.equal(q.field('O escribe aquí').hidden, true);
+});
+
 // --- Cerrar la ventana ---
 
 test('el núcleo sabe si hay cambios sin guardar, y solo se le dice cuando cambia', async () => {
