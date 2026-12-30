@@ -11,6 +11,8 @@ const UI = path.join(__dirname, '../ui');
 
 // Un elemento que acepta cualquier cosa y recuerda lo justo para estas pruebas.
 let active = null; // el que tiene el foco
+let roots = new Map(); // lo que está puesto en la página
+const placed = new WeakSet(); // lo que tuvo el foco estando en ella
 function node(tag) {
   const plain = {
     tag,
@@ -39,7 +41,15 @@ function node(tag) {
   });
   const self = new Proxy(plain, {
     get: (o, k) =>
-      k in o ? o[k] : k === 'firstChild' ? o.children[0] : k === 'lastChild' ? o.children.at(-1) : any,
+      k === 'isConnected'
+        ? [...roots.values()].some(r => all(r).includes(self))
+        : k in o
+          ? o[k]
+          : k === 'firstChild'
+            ? o.children[0]
+            : k === 'lastChild'
+              ? o.children.at(-1)
+              : any,
   });
   return self;
 }
@@ -54,10 +64,14 @@ function page(answers) {
     clipboard = {},
     later = [];
   active = null;
+  roots = ids;
   const document = {
     hidden: false,
+    // Al quitar de la página lo que tiene el foco, pasa a ser de `body`.
     get activeElement() {
-      return active;
+      if (active?.isConnected) placed.add(active);
+      else if (active && placed.has(active)) active = null;
+      return active ?? document.body;
     },
     documentElement: node('html'),
     body: node('body'),
@@ -570,7 +584,8 @@ test('renombrar una opción solo cambia lo que habla de ella', async () => {
       run({
         label: 'Avisar a {cliente}',
         cmd: ['programa', '{cliente}', '{{cliente}}', '{{{cliente}}}', '%MAESTRO_CLIENTE%', '{"cliente":1}'],
-        script: 'echo $env:MAESTRO_CLIENTE $env:MAESTRO_CLIENTE_2 {cliente}',
+        script:
+          'echo $env:MAESTRO_CLIENTE $env:maestro_cliente $env:MAESTRO_CLIENTE_2 {cliente} maestro_cliente',
         env: { cliente: '{cliente}' },
         inputs: ['{cliente}.lock'],
         when: [{ control: 'cliente', is: '{cliente}' }],
@@ -588,7 +603,11 @@ test('renombrar una opción solo cambia lo que habla de ella', async () => {
     '%MAESTRO_EQUIPO%',
     '{"cliente":1}',
   ]);
-  assert.equal(step.script, 'echo $env:MAESTRO_EQUIPO $env:MAESTRO_CLIENTE_2 {cliente}');
+  // En minúsculas solo es la variable si se escribe como tal: sin nada delante puede ser un archivo o una función.
+  assert.equal(
+    step.script,
+    'echo $env:MAESTRO_EQUIPO $env:MAESTRO_EQUIPO $env:MAESTRO_CLIENTE_2 {cliente} maestro_cliente',
+  );
   assert.deepEqual(
     [step.label, step.env, step.inputs, step.when],
     [
@@ -1406,6 +1425,7 @@ test('la revisión enseña con qué llega cada opción y dónde trabaja', async 
     option('nada', 'text', { default: '' }),
     option('demo', 'switch', { default: 'true' }),
     option('clave', 'secret'),
+    option('vacia', 'choice', { options: [] }),
   ];
   const last = { source: null, values: { modo: 'borra-todo C:/Ejemplo', extra: 'lo-último' } };
   const memory = { favorite: false, stars: [], trusted: [], presets: [], last };
@@ -1420,6 +1440,7 @@ test('la revisión enseña con qué llega cada opción y dónde trabaja', async 
   assert.match(said(), /\{extra\}[^{]*otra-orden/);
   assert.match(said(), /\{nada\}[^{]*viene sin nada/);
   assert.match(said(), /\{demo\}[^{]*viene activado/);
+  assert.match(said(), /\{vacia\}[^{]*sin nada que elegir/);
   assert.match(said(), /Directamente en la carpeta C:\/Datos/);
   // En un respaldo empieza con lo último que se eligió, mientras se pida recuperarlo.
   await p.run('reviewing = null, review')(
@@ -1470,7 +1491,7 @@ test('una rutina que no se puede leer dice por qué, y solo la que no está «ya
     error: 'El archivo de «Web» está dañado.',
     memory: null,
   };
-  const p = page({ routines: () => ({ list: [broken], history: [] }) });
+  const p = page({ routines: () => ({ list: [broken], history: [] }), routine_runs: () => [] });
   const said = () => texts(p.ids.get('answer'));
   await p.run("VIEWS.rutina('web')");
   assert.match(said(), /está dañado/);
@@ -1632,7 +1653,12 @@ test('el editor ofrece el script con «py», y dice dónde se abre una aplicaci�
 // --- Cerrar la ventana ---
 
 test('el núcleo sabe si hay cambios sin guardar, y solo se le dice cuando cambia', async () => {
-  const told = p => p.of('routine_draft').map(c => c.args.dirty);
+  // Al empezar dice que no: aquí cuenta lo que viene después.
+  const told = p =>
+    p
+      .of('routine_draft')
+      .slice(1)
+      .map(c => c.args.dirty);
   const core = { routine_draft: () => Promise.reject('no conozco esa orden'), routine_delete: () => null };
   const start = async () => {
     const p = await edit({}, core);
@@ -1678,15 +1704,16 @@ test('también se dice lo que cambia un botón, y lo que se escribe pulsando un 
     routine_draft: () => null,
   });
   await p.run('editRoutine')({ ...shelf({ last: {} }).list[0].routine, repo: null, steps: [run(), run()] });
-  assert.deepEqual(p.of('routine_draft').length, 0);
+  assert.deepEqual(p.of('routine_draft').length, 1);
   remove(p.ids.get('ru-form'));
   assert.deepEqual(
     p.of('routine_draft').map(c => c.args.dirty),
-    [true],
+    [false, true],
   );
   const events = [];
   const input = p.run("lastField = textInput('', () => {}, { mark: true })");
-  Object.assign(input, { isConnected: true, readOnly: false, dispatchEvent: e => events.push(e) });
+  Object.assign(input, { readOnly: false, dispatchEvent: e => events.push(e) });
+  p.ids.get('ru-form').append(input);
   press(p.run('markers()'), '{hoy}');
   assert.deepEqual(
     events.map(e => [e.type, e.bubbles]),
@@ -1719,33 +1746,64 @@ test('cerrar pregunta por lo que se perdería o se detendría, y hace lo que con
   ];
   for (const [dirty, busy, payload, title, about, go] of cases)
     for (const sure of [true, false]) {
-      const p = await edit({}, { routines_quit: () => null, routine_draft: () => null });
+      const p = await edit(
+        {},
+        { routines_quit: () => null, routine_draft: () => null, routine_runs: () => (busy ? [running] : []) },
+      );
       if (dirty) p.run("draft.about = 'media hora'");
-      if (busy) p.run('v => (runs = [v])')(running);
       p.run("again.set('e1', {})");
       const classes = [];
-      p.ids.get('win').classList = { add: c => classes.push(c) };
+      p.ids.get('win').classList = {
+        add: c => classes.push(c),
+        toggle() {},
+        contains: c => classes.includes(c),
+      };
       const asked = [];
-      p.run('f => (ask = f)')(async (...q) => (asked.push(q), sure));
+      let say;
+      p.run('f => (ask = f)')((...q) => (asked.push(q), new Promise(ok => (say = ok))));
       p.hear('closing', payload);
+      // Volver a pulsar mientras se pregunta ni cierra ni pregunta otra vez.
+      p.hear('closing', payload);
+      await settle();
+      p.hear('closing', payload);
+      await settle();
+      assert.equal(asked.length, 1);
+      assert.ok(p.of('routines_quit').every(c => !c.args.yes));
+      const heard = p.of('routines_quit').length;
+      assert.equal(heard, 3, 'cada vez que se pulsa hay que decir que se ha oído');
+      say(sure);
       await settle();
       assert.deepEqual([asked[0][0], asked[0][2]], [title, go]);
       assert.match(asked[0][1].map(texts).join(' '), about);
       assert.equal(/recogerlo/.test(asked[0][1].map(texts).join()), title === 'Todavía estoy recogiendo');
       assert.deepEqual(
-        p.of('routines_quit').map(c => c.args),
-        [{ yes: sure }],
+        p
+          .of('routines_quit')
+          .slice(heard)
+          .map(c => c.args),
+        sure ? [{ yes: true }] : [],
       );
+      // Después, pulsar otra vez vuelve a preguntar; si ya se está cerrando, no se frena.
+      p.hear('closing', payload);
+      await settle();
+      assert.deepEqual([asked.length, p.of('routines_quit').length], sure ? [1, heard + 1] : [2, heard + 1]);
       // Si te quedas, todo sigue como estaba.
       assert.deepEqual([classes, p.run('again.size')], sure ? [['busy'], 0] : [[], 1]);
       assert.equal(p.run('draft.about'), dirty ? 'media hora' : '');
     }
   // Se guardó justo antes de que llegara el aviso: no hay nada que preguntar.
-  const p = await edit({}, { routines_quit: () => null });
-  p.run("ask = () => assert.fail('no hacía falta')");
-  p.hear('closing', { draft: true });
-  await settle();
-  assert.deepEqual(p.of('routines_quit')[0].args, { yes: true });
+  for (const busy of [false, true]) {
+    // Salvo que haya algo en marcha: al recargar la página se pierde el borrador, y el núcleo aún lo recuerda.
+    const p = await edit({}, { routines_quit: () => null, routine_runs: () => (busy ? [running] : []) });
+    p.ids.get('win').classList = { add() {}, toggle() {}, contains: () => false };
+    let asked = 0;
+    p.run('f => (ask = f)')(async () => (asked++, false));
+    p.hear('closing', { draft: true });
+    await settle();
+    assert.deepEqual([asked, p.of('routines_quit').at(-1).args.yes], busy ? [1, false] : [0, true]);
+  }
+  // Y al empezar se le dice que no lo hay.
+  assert.deepEqual(page({}).of('routine_draft')[0].args, { dirty: false });
 });
 
 test('cerrar sin guardar no guarda lo que esperaba su turno', async () => {
@@ -1762,13 +1820,17 @@ test('cerrar sin guardar no guarda lo que esperaba su turno', async () => {
     p.run("inLine('web', () => storeSecret('web', 'clave', 'nueva')); draft.about = 'otra cosa'");
     await p.save();
     p.run('f => (ask = () => new Promise(f))')(ok => (say = ok));
+    p.ids.get('win').classList = { add() {}, toggle() {}, contains: () => false };
     p.hear('closing', { draft: true });
     await settle();
     open(null);
     await settle();
     say(sure);
     await settle();
-    assert.deepEqual([p.of('routine_save').length, p.of('routines_quit')[0].args.yes], [sure ? 0 : 1, sure]);
+    assert.deepEqual(
+      [p.of('routine_save').length, p.of('routines_quit').at(-1).args.yes],
+      [sure ? 0 : 1, sure],
+    );
   }
 });
 
@@ -1999,10 +2061,19 @@ test('elegir versión no pierde el foco, ni en su tarjeta ni con el interruptor 
   old.checked = true;
   old.onchange();
   // Mientras no llega, el foco no pasa a otra opción que ocupe su sitio.
-  assert.equal(active, old);
+  assert.ok(p.run('document.activeElement === document.body'));
   await settle();
   assert.notEqual(toggle(), old);
   assert.equal(active, toggle());
+  // Si mientras tanto te fuiste a escribir a otro sitio, no te saca de él.
+  const again = (active = toggle());
+  again.closest = s => (s === '.which .toggle' ? again : null);
+  again.checked = false;
+  again.onchange();
+  const away = (active = p.run("$('ru-stage')"));
+  await settle();
+  assert.notEqual(toggle(), again);
+  assert.equal(active, away);
 
   // Al abrirla, sus ramas llegan más tarde y se rehace el botón donde ya podías estar.
   p.side.querySelector = () =>
@@ -2013,6 +2084,14 @@ test('elegir versión no pierde el foco, ni en su tarjeta ni con el interruptor 
   const late = p.side.children[0].children.find(x => x.tag === 'button');
   assert.notEqual(late, early);
   assert.equal(active, late);
+  // Y si estabas en uno de los que siguen ahí, no te mueve, aunque ahora haya más botones delante.
+  p.run('versions.clear()');
+  p.run("openRoutine('web')");
+  const stays = (active = all(p.side).findLast(x => x.tag === 'button'));
+  assert.ok(!all(p.side.children[0]).includes(stays));
+  await settle();
+  assert.ok(all(p.side).includes(stays));
+  assert.equal(active, stays);
 });
 
 // --- Los botones que ejecutan, borran o cierran ---
@@ -2089,9 +2168,10 @@ test('reiniciar la detiene y la vuelve a arrancar con lo mismo', async () => {
 
 test('desde Inicio o la terminal, una que ya está en marcha se enseña y no se lanza otra igual', async () => {
   const one = past({ id: 'e1', state: 'ready' });
+  let now = [one];
   const p = await inside({
     routines: () => shelf({ last: { source: null, values: {} } }),
-    routine_runs: () => [one],
+    routine_runs: () => now,
     routine_start: () => 'e2',
   });
   p.run('v => (runs = v)')([one]);
@@ -2099,10 +2179,13 @@ test('desde Inicio o la terminal, una que ya está en marcha se enseña y no se 
   await settle();
   assert.equal(p.of('routine_start').length, 0);
   assert.equal(p.run('shown.run'), 'e1');
-  // Cuando ya no lo está, se ejecuta.
-  p.run('runs = []');
-  await p.run("VIEWS.rutina('web')");
-  assert.equal(p.of('routine_start').length, 1);
+  // Si ya acabó, aunque aquí aún no se supiera, o se está deteniendo, se ejecuta.
+  for (const [i, left] of [[], [{ ...one, state: 'stopping' }]].entries()) {
+    p.run('v => ((runs = v), launched.clear())')([one]);
+    now = left;
+    await p.run("VIEWS.rutina('web')");
+    assert.equal(p.of('routine_start').length, i + 1);
+  }
 });
 
 test('repetir el mismo commit fija ese commit, y volver a ejecutar no', async () => {

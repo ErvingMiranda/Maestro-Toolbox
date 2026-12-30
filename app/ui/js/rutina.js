@@ -94,7 +94,8 @@ function versionBox(s) {
           set = v => useSource({ from: 'local', name, dirty: v === 'true' });
         const toggle = optionField(s.id, { id: '', label, help, kind: 'switch' }, String(dirty), set);
         box.append(toggle);
-        if (held) toggle.lastChild.focus({ preventScroll: true });
+        // Si mientras tanto te fuiste a otro campo, se queda donde estés.
+        if (held && document.activeElement === document.body) toggle.lastChild.focus({ preventScroll: true });
       })
       .catch(() => {});
   }

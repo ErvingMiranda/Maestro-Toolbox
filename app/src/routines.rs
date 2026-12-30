@@ -138,11 +138,14 @@ fn write(window: &WebviewWindow, name: &str, text: &str) -> Result<Option<String
 #[tauri::command(async)]
 pub fn routine_arrive(path: Option<PathBuf>, text: Option<String>) -> Result<Arrival, String> {
     const LIMIT: u64 = 1 << 20;
-    let Some(path) = path else { return core::arrive(&text.unwrap_or_default()) };
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > LIMIT) {
-        return Err("Ese archivo es demasiado grande para ser una rutina.".into());
+    let size = match (&path, &text) {
+        (Some(p), _) => std::fs::metadata(p).map_or(0, |m| m.len()),
+        (None, t) => t.as_ref().map_or(0, |t| t.len() as u64),
+    };
+    if size > LIMIT {
+        return Err("Es demasiado grande para ser una rutina.".into());
     }
-    core::arrive(&core::read_text(&path)?)
+    core::arrive(&path.map_or_else(|| Ok(text.unwrap_or_default()), |p| core::read_text(&p))?)
 }
 
 /// Lo que se contestó al revisar una rutina.
@@ -306,8 +309,8 @@ pub fn routine_draft(state: State<Closing>, dirty: bool) {
     state.draft.store(dirty, Relaxed);
 }
 
-/// Con algo en marcha, recogiéndose o a medio escribir, pregunta antes de cerrar. Si se insiste, se cierra y `leaving`
-/// detiene lo que quede.
+/// Con algo en marcha, recogiéndose o a medio escribir, pregunta antes de cerrar. La página contesta que lo ha oído; si
+/// está colgada y no contesta, insistir cierra, y `leaving` detiene lo que quede.
 pub fn closing(window: &Window, event: &WindowEvent) {
     let WindowEvent::CloseRequested { api, .. } = event else { return };
     let state = window.state::<Closing>();
@@ -340,4 +343,10 @@ pub fn routine_attention(window: WebviewWindow) {
     if !window.is_focused().unwrap_or(true) {
         let _ = window.request_user_attention(Some(UserAttentionType::Informational));
     }
+}
+
+#[test]
+fn lo_que_pesa_demasiado_no_se_lee_ni_pegado() {
+    let big = |n: usize| routine_arrive(None, Some(" ".repeat(n))).err().unwrap_or_default();
+    assert!(big((1 << 20) + 1).contains("demasiado grande") && !big(1 << 20).contains("demasiado grande"));
 }

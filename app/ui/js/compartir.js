@@ -462,7 +462,8 @@ function optionList(r, values) {
     let exact = '';
     if (c.kind === 'switch') said.push(v === 'true' ? 'viene activado' : 'viene apagado');
     else if (c.kind === 'choice') {
-      said.push(`viene en «${c.options.find(o => o.value === v)?.label || v}»`);
+      const came = c.options.find(o => o.value === v)?.label || v;
+      said.push(c.options.length ? `viene en «${came}»` : 'sin nada que elegir');
       exact = c.options
         .map(o => (o.label && o.label !== o.value ? `${o.label}: ${o.value}` : o.value))
         .join('\n');

@@ -668,7 +668,7 @@ async function removeRoutine(id, name) {
   );
   if (!sure) return;
   try {
-    await invoke('routine_delete', { id });
+    await inLine(id, () => invoke('routine_delete', { id }));
     unsaved.delete(id);
     // Lo que tuvieras a medias de ella ya solo se puede guardar como una nueva.
     if (draft?.id === id) {
@@ -705,10 +705,11 @@ function routineTile(r) {
 // Desde la bandeja, el inicio o la terminal: se ejecuta y se ve cómo va.
 VIEWS.rutina = async id => {
   await readShelf();
+  await beat();
   const s = saved(id);
   if (!s?.routine) return problem(s?.error ?? 'Esa rutina ya no existe.');
   // Si ya está en marcha se enseña, como al pulsar «Ver»: otra igual no la pidió nadie. Dentro se puede ejecutar otra.
-  const on = runs.find(r => r.routine === id);
+  const on = runs.find(r => r.routine === id && r.state !== 'stopping');
   // Primero la pantalla: cambiar de una a otra borraría el aviso si no se puede ejecutar.
   openRoutine(id, on?.id);
   const run = on ? null : await start(id, s.memory.last);
@@ -739,7 +740,14 @@ function askToClose(names, lost) {
     ? askToLeave('Hay cambios sin guardar y rutinas en marcha', about, 'Detener y cerrar sin guardar')
     : askToLeave('¿Cerrar sin guardar?', about, 'Cerrar sin guardar');
 }
+let closing = false;
+invoke('routine_draft', { dirty: false }).catch(() => {}); // si se recargó la página, el borrador ya no está
 listen('closing', async ({ payload }) => {
+  if ($('win').classList.contains('busy')) return; // ya se está cerrando: insistir cierra sin esperar
+  invoke('routines_quit', { yes: false }); // «te he oído»: hasta que contestes, otra pulsación no cierra
+  if (closing) return;
+  closing = true;
+  await beat().catch(() => {});
   const names = [...new Set(runs.map(r => r.name))].join(', '),
     lost = draft && changed();
   // Si el único motivo era el borrador y ya no lo hay, no queda nada que preguntar.
@@ -749,5 +757,6 @@ listen('closing', async ({ payload }) => {
     again.clear(); // las que ibas a reiniciar ya no vuelven a empezar
     if (lost) leaving = new Promise(() => {}); // ni se guarda lo que esperaba su turno: dijiste que no
   }
-  invoke('routines_quit', { yes });
+  closing = false;
+  if (yes) invoke('routines_quit', { yes });
 });

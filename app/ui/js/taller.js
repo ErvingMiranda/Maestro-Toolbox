@@ -294,9 +294,12 @@ function rename(before, now) {
   if (before === now) return;
   // `before` puede ser cualquier cosa si vino en un texto: se busca tal como está escrito.
   const mark = x => x.replace(/\{\{|\}\}|\{([^{}]+)\}/g, (all, id) => (id === before ? `{${now}}` : all)),
-    variable = new RegExp(`\\bMAESTRO_${before.toUpperCase().replace(/\W/g, '\\$&')}\\b`, 'g'),
+    old = `MAESTRO_${before.toUpperCase()}`,
+    variable = new RegExp(`(\\$\\{?|%|!|env:)?\\b${old.replace(/\W/g, '\\$&')}\\b`, 'gi'),
+    // En Windows da igual cómo se escriba; en minúsculas y sin nada delante, puede ser el nombre de otra cosa.
+    put = (all, sign = '') => (sign || all === old ? `${sign}MAESTRO_${now.toUpperCase()}` : all),
     // Con el nombre de un puerto o de algo de Maestro, esa variable nunca fue la de la opción.
-    code = x => (reserved(before) ? x : x.replace(variable, `MAESTRO_${now.toUpperCase()}`));
+    code = x => (reserved(before) ? x : x.replace(variable, put));
   for (const s of [...draft.steps, ...draft.finally]) {
     for (const field of ['dir', 'ready', 'from', 'to', 'target']) s[field] = mark(s[field]);
     s.cmd = s.cmd.map(x => code(mark(x)));
@@ -531,11 +534,13 @@ function repaint() {
 
 // Qué campo tiene el foco, contado dentro de su pieza, para devolvérselo al rehacer el formulario u otro trozo.
 const pieces = (root = $('ru-form')) => [...root.querySelectorAll('.piece')];
+// El interruptor de los archivos sin confirmar no cuenta: al rehacer lo demás, todavía no ha vuelto.
+const counts = (x, home) => x.closest('.piece') === home && !x.closest('.which .toggle');
 function focused(root = $('ru-form')) {
   const a = document.activeElement;
   if (!root.contains(a)) return null;
   const home = a.closest('.piece'),
-    same = [...(home ?? root).querySelectorAll(a.tagName)].filter(x => x.closest('.piece') === home);
+    same = [...(home ?? root).querySelectorAll(a.tagName)].filter(x => counts(x, home));
   return {
     piece: pieces(root).indexOf(home),
     tag: a.tagName,
@@ -549,7 +554,7 @@ function refocus(at, jump, root = $('ru-form')) {
   if (!at) return;
   const all = pieces(root),
     home = at.piece < 0 ? null : all[Math.min(at.piece + jump, all.length - 1)],
-    same = [...(home ?? root).querySelectorAll(at.tag)].filter(x => x.closest('.piece') === home),
+    same = [...(home ?? root).querySelectorAll(at.tag)].filter(x => counts(x, home)),
     x = same[at.n];
   if (x && at.open) x.closest('details')?.setAttribute('open', '');
   (x && !x.disabled ? x : home?.querySelector('input'))?.focus({ preventScroll: true });
@@ -559,9 +564,11 @@ function refocus(at, jump, root = $('ru-form')) {
 
 // Rehace un trozo de otra pantalla sin que el foco se pierda con lo que se quita.
 function keeping(root, paint) {
-  const at = onChanges() ? null : focused(root);
+  const had = document.activeElement,
+    at = onChanges() ? null : focused(root);
   paint();
-  refocus(at, 0, root);
+  // Lo que sigue en su sitio no ha perdido el foco, aunque delante haya ahora más botones.
+  if (!had?.isConnected) refocus(at, 0, root);
 }
 
 // `jump` es cuántos sitios se movió la pieza que tenía el foco.
