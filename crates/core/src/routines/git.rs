@@ -568,7 +568,10 @@ impl Repo {
         args.extend(["--", from]);
         args.extend(refs);
         let out = capture(self.ours()?.args(&args), NETWORK, stop)?;
-        if out.ok { Ok(()) } else { Err(online(&out.stderr)) }
+        // En Windows y macOS no caben dos ramas que solo cambian en mayúsculas. Desde Git 2.51.1 acaba con error, pero trae todo
+        // menos una de las dos.
+        let clash = out.stderr.contains("case-insensitive filesystem");
+        if out.ok || clash { Ok(()) } else { Err(online(&out.stderr)) }
     }
 
     /// Lo que hay en el servidor. `also` se trae aparte: en Windows, `Login` y `login` acabarían en el mismo archivo.
