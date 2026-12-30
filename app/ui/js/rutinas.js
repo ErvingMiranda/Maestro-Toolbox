@@ -654,6 +654,7 @@ $('ru-import').onclick = () => importDialog();
 $('ru-copies').onclick = () => showCopies();
 
 async function removeRoutine(id, name) {
+  const mine = opening;
   const sure = await ask(
     `¿Eliminar «${name}»?`,
     [
@@ -692,7 +693,10 @@ async function removeRoutine(id, name) {
   } catch (e) {
     return problem(e);
   }
-  VIEWS.rutinas();
+  // Si mientras tanto te fuiste a otra pantalla, ahí te quedas.
+  const gone = shown.id === id && !$('rutina').hidden;
+  if (mine === opening || gone || !$('rutinas').hidden) VIEWS.rutinas();
+  else await readShelf().catch(() => {});
 }
 
 // Las favoritas también están en Inicio. Pulsarlas ejecuta con lo último que elegiste.

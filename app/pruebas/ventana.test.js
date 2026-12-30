@@ -2223,7 +2223,7 @@ test('desde Inicio o la terminal, una que ya está en marcha se enseña y no se 
 });
 
 test('eliminar una rutina espera a lo suyo, y las demás no esperan por ella', async () => {
-  const p = page({ routines: () => shelf({ last: {} }), routine_runs: () => [] });
+  const p = page({ routines: () => shelf({ last: { source: null, values: {} } }), routine_runs: () => [] });
   await p.run('readShelf()');
   p.run('ask = async () => true');
   p.run("recall('web', { favorite: true })");
@@ -2238,6 +2238,21 @@ test('eliminar una rutina espera a lo suyo, y las demás no esperan por ella', a
   p.run('readShelf()').then(() => (read = true));
   await settle();
   assert.ok(read);
+  // Si te vas a otra pantalla, al terminar no te saca de ella. Si es la suya, sí.
+  for (const [other, stays] of [
+    ['otra', true],
+    ['web', false],
+  ]) {
+    // Vale también con la pregunta aún abierta: `mst` puede enseñar otra.
+    p.run(`ask = async () => (view('rutina'), (shown = { id: '${other}', run: null }), true)`);
+    p.run("removeRoutine('web', 'Web')");
+    p.run("$('rutinas').hidden = true");
+    await settle();
+    const at = p.run('opening');
+    p.of('routine_delete').at(-1).ok(null);
+    await settle();
+    assert.equal(p.run('opening') === at, stays, other);
+  }
 });
 
 test('cerrar pregunta aunque algo se haya atascado', async () => {
