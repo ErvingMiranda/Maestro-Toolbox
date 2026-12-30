@@ -1,4 +1,4 @@
-; Añade y quita la carpeta de Maestro en el PATH del usuario.
+; Añade y quita la carpeta de Maestro en el PATH del usuario, y conserva el atajo de teclado al actualizar.
 ; Lo hace PowerShell porque NSIS recorta las variables largas y podría dañar el PATH.
 ; Se guarda ya: dentro de la macro, esta ruta sería la del instalador generado.
 !define MAESTRO_WINDOWS "${__FILEDIR__}"
@@ -9,9 +9,33 @@
   Pop $0
 !macroend
 
+; El atajo de teclado vive en el acceso directo del menú Inicio. «Desinstalar antes de instalar», que es lo que
+; el asistente trae marcado, borra ese archivo: el atajo se anota al abrirlo y se devuelve al final.
+; Son dos bytes en la posición 64 del archivo: https://learn.microsoft.com/openspecs/windows_protocols/ms-shllink
+Var MaestroTecla
+Var MaestroModificador
+
+Function MaestroAnotaAtajo
+  ClearErrors
+  FileOpen $0 "$SMPROGRAMS\Maestro.lnk" r
+  ${IfNot} ${Errors}
+    FileSeek $0 64
+    FileReadByte $0 $MaestroTecla
+    FileReadByte $0 $MaestroModificador
+    FileClose $0
+  ${EndIf}
+FunctionEnd
+!define MUI_CUSTOMFUNCTION_GUIINIT MaestroAnotaAtajo
+
 !macro NSIS_HOOK_POSTINSTALL
   InitPluginsDir
   !insertmacro MAESTRO_PATH add
+  ${If} $MaestroModificador = 6 ; Ctrl y Alt
+    IntFmt $0 "%c" $MaestroTecla
+    ; Con `mst` y no escribiendo los bytes: así Windows además lo activa.
+    nsExec::ExecToLog '"$INSTDIR\mst.exe" atajo $0'
+    Pop $0
+  ${EndIf}
 !macroend
 
 ; Después, no antes: si se cancela la desinstalación, el PATH debe quedar como estaba.
