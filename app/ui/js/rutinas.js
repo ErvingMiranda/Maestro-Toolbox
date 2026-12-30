@@ -707,7 +707,8 @@ VIEWS.rutina = async id => {
   await readShelf();
   const s = saved(id);
   if (!s?.routine) return problem(s?.error ?? 'Esa rutina ya no existe.');
-  const on = !s.routine.repo && runs.find(r => r.routine === id);
+  // Si ya está en marcha se enseña, como al pulsar «Ver»: otra igual no la pidió nadie. Dentro se puede ejecutar otra.
+  const on = runs.find(r => r.routine === id);
   // Primero la pantalla: cambiar de una a otra borraría el aviso si no se puede ejecutar.
   openRoutine(id, on?.id);
   const run = on ? null : await start(id, s.memory.last);

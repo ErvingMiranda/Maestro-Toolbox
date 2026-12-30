@@ -8,7 +8,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering::Relaxed},
     time::Duration,
 };
-use tauri::{Emitter, Manager, UserAttentionType, WebviewWindow, Window, WindowEvent};
+use tauri::{Emitter, Manager, State, UserAttentionType, WebviewWindow, Window, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Serialize)]
@@ -287,18 +287,34 @@ pub fn routine_envs_move(path: Option<PathBuf>) -> Result<(), String> {
 
 // --- Cerrar la ventana ---
 
-/// Ya se preguntó qué hacer con lo que está en marcha.
 #[derive(Default)]
-pub struct Closing(AtomicBool);
+pub struct Closing {
+    /// Ya se preguntó.
+    asked: AtomicBool,
+    /// En el editor hay cambios sin guardar.
+    draft: AtomicBool,
+}
 
-/// Con algo en marcha, o recogiéndose, pregunta antes de cerrar. Si se insiste, se cierra y `leaving` detiene lo que quede.
+#[derive(Clone, Serialize)]
+struct Why {
+    draft: bool,
+}
+
+/// La página avisa de si hay cambios sin guardar. No es `async`: dos avisos seguidos tienen que llegar en su orden.
+#[tauri::command]
+pub fn routine_draft(state: State<Closing>, dirty: bool) {
+    state.draft.store(dirty, Relaxed);
+}
+
+/// Con algo en marcha, recogiéndose o a medio escribir, pregunta antes de cerrar. Si se insiste, se cierra y `leaving`
+/// detiene lo que quede.
 pub fn closing(window: &Window, event: &WindowEvent) {
-    if let WindowEvent::CloseRequested { api, .. } = event
-        && (!core::active().is_empty() || core::cleaning())
-        && !window.state::<Closing>().0.swap(true, Relaxed)
-    {
+    let WindowEvent::CloseRequested { api, .. } = event else { return };
+    let state = window.state::<Closing>();
+    let draft = state.draft.load(Relaxed);
+    if (draft || !core::active().is_empty() || core::cleaning()) && !state.asked.swap(true, Relaxed) {
         api.prevent_close();
-        let _ = window.emit("closing", ());
+        let _ = window.emit("closing", Why { draft });
     }
 }
 
@@ -314,7 +330,7 @@ pub fn routines_quit(window: WebviewWindow, yes: bool) {
         core::quit(Duration::from_secs(180));
         window.app_handle().exit(0);
     } else {
-        window.state::<Closing>().0.store(false, Relaxed);
+        window.state::<Closing>().asked.store(false, Relaxed);
     }
 }
 

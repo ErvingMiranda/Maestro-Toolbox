@@ -292,6 +292,7 @@ fn main() {
             routines::routine_env_size,
             routines::routine_env_drop,
             routines::routine_envs_move,
+            routines::routine_draft,
             routines::routines_quit,
             routines::routine_attention
         ])

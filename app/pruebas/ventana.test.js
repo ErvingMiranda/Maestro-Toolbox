@@ -2087,6 +2087,24 @@ test('reiniciar la detiene y la vuelve a arrancar con lo mismo', async () => {
   );
 });
 
+test('desde Inicio o la terminal, una que ya está en marcha se enseña y no se lanza otra igual', async () => {
+  const one = past({ id: 'e1', state: 'ready' });
+  const p = await inside({
+    routines: () => shelf({ last: { source: null, values: {} } }),
+    routine_runs: () => [one],
+    routine_start: () => 'e2',
+  });
+  p.run('v => (runs = v)')([one]);
+  await p.run("VIEWS.rutina('web')");
+  await settle();
+  assert.equal(p.of('routine_start').length, 0);
+  assert.equal(p.run('shown.run'), 'e1');
+  // Cuando ya no lo está, se ejecuta.
+  p.run('runs = []');
+  await p.run("VIEWS.rutina('web')");
+  assert.equal(p.of('routine_start').length, 1);
+});
+
 test('repetir el mismo commit fija ese commit, y volver a ejecutar no', async () => {
   const sha = '1'.repeat(40),
     setup = { source: branch('feat/x'), values: { demo: 'true' } };
