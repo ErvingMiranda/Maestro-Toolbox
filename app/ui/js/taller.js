@@ -295,8 +295,11 @@ function rename(before, now) {
   // `before` puede ser cualquier cosa si vino en un texto: se busca tal como está escrito.
   const mark = x => x.replace(/\{\{|\}\}|\{([^{}]+)\}/g, (all, id) => (id === before ? `{${now}}` : all)),
     old = `MAESTRO_${before.toUpperCase()}`,
-    variable = new RegExp(`(\\$\\{?|%|!|env:)?\\b${old.replace(/\W/g, '\\$&')}\\b`, 'gi'),
-    // En Windows da igual cómo se escriba; en minúsculas y sin nada delante, puede ser el nombre de otra cosa.
+    name = old.replace(/\W/g, '\\$&'),
+    // En Windows da igual cómo se escriba; en minúsculas solo cuenta donde se ve que se lee del sistema: `$maestro_web`
+    // puede ser una variable del propio script.
+    read = `env:\\\\?|env\\.|environ\\[\\s*["']|environ\\.get\\(\\s*["']|getenv\\(\\s*["']|environmentvariable\\(\\s*["']|\\bdefined\\s+`,
+    variable = new RegExp(`(${read}|[%!](?=${name}[%!:]))?\\b${name}\\b`, 'gi'),
     put = (all, sign = '') => (sign || all === old ? `${sign}MAESTRO_${now.toUpperCase()}` : all),
     // Con el nombre de un puerto o de algo de Maestro, esa variable nunca fue la de la opción.
     code = x => (reserved(before) ? x : x.replace(variable, put));

@@ -420,11 +420,13 @@ impl Routine {
     }
 }
 
-/// Una variable de Maestro en lo que se ejecuta, con su nombre entero.
-/// En Windows, y en PowerShell, da igual cómo se escriba; pero en minúsculas y sin nada delante, `maestro_web` puede ser una
-/// imagen o un archivo.
+/// Una variable de Maestro en lo que se ejecuta: lo que lleva delante, su nombre entero y lo que la cierra.
+/// En Windows da igual cómo se escriba, pero en minúsculas solo cuenta donde se ve que se lee del sistema: `maestro_web`
+/// puede ser una imagen o un archivo, y `$maestro_web`, una variable del propio script.
 static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(\$\{?|%|!|env:)(maestro_\w+)|(?-i)()\b(MAESTRO_[A-Z0-9_]+)\b").expect("regex fija")
+    let read = r#"env:\\?|env\.|environ\[\s*["']|environ\.get\(\s*["']|getenv\(\s*["']|environmentvariable\(\s*["']|\bdefined\s+"#;
+    Regex::new(&format!(r"(?i)({read})(maestro_\w+)()|([%!])(maestro_\w+)([%!:])|(?-i)()\b(MAESTRO_[A-Z0-9_]+)\b()"))
+        .expect("regex fija")
 });
 
 impl Step {
@@ -464,7 +466,7 @@ impl Step {
     /// ¿Lee algún programa suyo la variable de ese dato? El nombre entero: `MAESTRO_DESTINO_2` es de otro.
     fn reads(&self, id: &str) -> bool {
         let var = run::variable(id);
-        let named = |t: &String| VARIABLE.captures_iter(t).any(|c| c.extract::<2>().1[1].eq_ignore_ascii_case(&var));
+        let named = |t: &String| VARIABLE.captures_iter(t).any(|c| c.extract::<3>().1[1].eq_ignore_ascii_case(&var));
         !run::MINE.contains(&var.as_str()) && [&self.script].into_iter().chain(self.texts()).any(named)
     }
 
@@ -486,9 +488,9 @@ impl Step {
         };
         let var = |t: &mut String| {
             let put = |m: &regex::Captures| {
-                let (all, [sign, name]) = m.extract();
+                let (all, [sign, name, end]) = m.extract();
                 let new = list.iter().find(|(was, _)| run::variable(was).eq_ignore_ascii_case(name));
-                new.map_or_else(|| all.to_string(), |(_, now)| format!("{sign}{}", run::variable(now)))
+                new.map_or_else(|| all.to_string(), |(_, now)| format!("{sign}{}{end}", run::variable(now)))
             };
             *t = VARIABLE.replace_all(t, put).into_owned();
         };

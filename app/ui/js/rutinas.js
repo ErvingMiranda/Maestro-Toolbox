@@ -668,7 +668,8 @@ async function removeRoutine(id, name) {
   );
   if (!sure) return;
   try {
-    await inLine(id, () => invoke('routine_delete', { id }));
+    await queues.get(id); // después de lo que se estuviera guardando, y sin que las demás esperen por ella
+    await invoke('routine_delete', { id });
     unsaved.delete(id);
     // Lo que tuvieras a medias de ella ya solo se puede guardar como una nueva.
     if (draft?.id === id) {
@@ -709,7 +710,10 @@ VIEWS.rutina = async id => {
   const s = saved(id);
   if (!s?.routine) return problem(s?.error ?? 'Esa rutina ya no existe.');
   // Si ya está en marcha se enseña, como al pulsar «Ver»: otra igual no la pidió nadie. Dentro se puede ejecutar otra.
-  const on = runs.find(r => r.routine === id && r.state !== 'stopping');
+  // Una que se está deteniendo no cuenta, salvo que vaya a empezar otra vez o que ocupe la carpeta.
+  const on = runs.find(
+    r => r.routine === id && (r.state !== 'stopping' || again.has(r.id) || !s.routine.repo),
+  );
   // Primero la pantalla: cambiar de una a otra borraría el aviso si no se puede ejecutar.
   openRoutine(id, on?.id);
   const run = on ? null : await start(id, s.memory.last);
@@ -747,7 +751,8 @@ listen('closing', async ({ payload }) => {
   invoke('routines_quit', { yes: false }); // «te he oído»: hasta que contestes, otra pulsación no cierra
   if (closing) return;
   closing = true;
-  await beat().catch(() => {});
+  // Sin esperar mucho: si algo se atasca, se pregunta con lo último que se vio.
+  await Promise.race([beat().catch(() => {}), new Promise(done => setTimeout(done, 1500))]);
   const names = [...new Set(runs.map(r => r.name))].join(', '),
     lost = draft && changed();
   // Si el único motivo era el borrador y ya no lo hay, no queda nada que preguntar.

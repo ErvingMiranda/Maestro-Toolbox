@@ -603,11 +603,30 @@ test('renombrar una opción solo cambia lo que habla de ella', async () => {
     '%MAESTRO_EQUIPO%',
     '{"cliente":1}',
   ]);
-  // En minúsculas solo es la variable si se escribe como tal: sin nada delante puede ser un archivo o una función.
+  // En minúsculas solo es la variable donde se ve que se lee del sistema: si no, puede ser un archivo o algo del script.
   assert.equal(
     step.script,
     'echo $env:MAESTRO_EQUIPO $env:MAESTRO_EQUIPO $env:MAESTRO_CLIENTE_2 {cliente} maestro_cliente',
   );
+  const code = text => {
+    p.run('t => (draft.steps[0].script = t)')(text);
+    p.run("rename('equipo', 'cliente')");
+    return p.run('draft.steps[0].script');
+  };
+  const own =
+    'let maestro_equipo = 1; if (!maestro_equipo) x(`${maestro_equipo}`, "$maestro_equipo", 7 %maestro_equipo)';
+  assert.equal(code(own), own);
+  for (const [a, z] of [
+    ['process.env.', ''],
+    ['os.environ["', '"]'],
+    ["getenv('", "')"],
+    ['Env:\\', ''],
+    ['if defined ', ''],
+    ['%', '%'],
+    ['!', '!'],
+    ['', ''],
+  ])
+    assert.equal(code(`${a}${a ? 'maestro_equipo' : 'MAESTRO_EQUIPO'}${z}`), `${a}MAESTRO_CLIENTE${z}`);
   assert.deepEqual(
     [step.label, step.env, step.inputs, step.when],
     [
@@ -2033,10 +2052,11 @@ test('rehacer un trozo no pierde el foco', async () => {
 });
 
 test('elegir versión no pierde el foco, ni en su tarjeta ni con el interruptor que llega después', async () => {
+  let branches = [];
   const p = await inside({
     routine: { repo: 'C:/web', folder: null },
     routine_changes: () => 2,
-    routine_versions: () => ({ main: 'main', branches: [] }),
+    routine_versions: () => ({ main: 'main', branches }),
   });
   const list = findable(p.run("$('ru-list')"));
   p.run('paintCards()');
@@ -2085,11 +2105,15 @@ test('elegir versión no pierde el foco, ni en su tarjeta ni con el interruptor 
   assert.notEqual(late, early);
   assert.equal(active, late);
   // Y si estabas en uno de los que siguen ahí, no te mueve, aunque ahora haya más botones delante.
+  branches = ['main', 'develop'].map(name => ({ name, local: tip(1), remote: null }));
   p.run('versions.clear()');
   p.run("openRoutine('web')");
   const stays = (active = all(p.side).findLast(x => x.tag === 'button'));
   assert.ok(!all(p.side.children[0]).includes(stays));
+  const buttons = () => all(p.side).filter(x => x.tag === 'button').length,
+    before = buttons();
   await settle();
+  assert.ok(buttons() > before);
   assert.ok(all(p.side).includes(stays));
   assert.equal(active, stays);
 });
@@ -2186,6 +2210,49 @@ test('desde Inicio o la terminal, una que ya está en marcha se enseña y no se 
     await p.run("VIEWS.rutina('web')");
     assert.equal(p.of('routine_start').length, i + 1);
   }
+  // Salvo que la estés reiniciando: ya va a empezar otra vez.
+  p.run('v => ((runs = v), launched.clear(), again.set("e1", {}))')(now);
+  await p.run("VIEWS.rutina('web')");
+  await settle();
+  assert.deepEqual([p.of('routine_start').length, p.run('shown.run')], [2, 'e1']);
+  // O que trabaje en una carpeta: ahí no caben dos.
+  const q = await inside({ routine_runs: () => now, routine_start: () => 'e2' });
+  await q.run("VIEWS.rutina('web')");
+  await settle();
+  assert.deepEqual([q.of('routine_start').length, q.run('shown.run')], [0, 'e1']);
+});
+
+test('eliminar una rutina espera a lo suyo, y las demás no esperan por ella', async () => {
+  const p = page({ routines: () => shelf({ last: {} }), routine_runs: () => [] });
+  await p.run('readShelf()');
+  p.run('ask = async () => true');
+  p.run("recall('web', { favorite: true })");
+  p.run("removeRoutine('web', 'Web')");
+  await settle();
+  assert.equal(p.of('routine_delete').length, 0, 'lo guardaría después de borrarla');
+  p.of('routine_remember')[0].ok({});
+  await settle();
+  assert.equal(p.of('routine_delete').length, 1);
+  // Borrar sus copias puede tardar minutos.
+  let read = false;
+  p.run('readShelf()').then(() => (read = true));
+  await settle();
+  assert.ok(read);
+});
+
+test('cerrar pregunta aunque algo se haya atascado', async () => {
+  const stuck = () => new Promise(() => {});
+  const p = await edit({}, { routines_quit: () => null, routine_runs: stuck });
+  p.run("draft.about = 'media hora'");
+  p.ids.get('win').classList = { add() {}, toggle() {}, contains: () => false };
+  let asked = 0;
+  p.run('f => (ask = f)')(async () => (asked++, false));
+  p.hear('closing', { draft: true });
+  await settle();
+  assert.equal(asked, 0);
+  p.later.splice(0).forEach(f => f());
+  await settle();
+  assert.equal(asked, 1);
 });
 
 test('repetir el mismo commit fija ese commit, y volver a ejecutar no', async () => {
