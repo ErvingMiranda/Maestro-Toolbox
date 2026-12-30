@@ -568,9 +568,9 @@ impl Repo {
         args.extend(["--", from]);
         args.extend(refs);
         let out = capture(self.ours()?.args(&args), NETWORK, stop)?;
-        // En Windows y macOS no caben dos ramas que solo cambian en mayúsculas. Desde Git 2.51.1 acaba con error, pero trae todo
-        // menos una de las dos.
-        let clash = out.stderr.contains("case-insensitive filesystem");
+        // En Windows y macOS no caben dos ramas que solo cambian en mayúsculas. Desde Git 2.51.1 acaba con error, pero
+        // trae todo menos una de las dos. La elegida va aparte, y sin ella no vale.
+        let clash = out.stderr.contains("case-insensitive filesystem") && !out.stderr.contains(CHOSEN);
         if out.ok || clash { Ok(()) } else { Err(online(&out.stderr)) }
     }
 
@@ -825,25 +825,27 @@ impl Repo {
         };
         match source {
             Source::Remote { name } => {
-                let mut online = self.fetch_remote(Some(name), stop);
-                let mut at = CHOSEN.to_string();
-                if online.is_err() {
+                let online = self.fetch_remote(Some(name), stop);
+                let gone = online.as_ref().is_err_and(|e| e.contains(&format!("remote ref refs/heads/{name}")));
+                if gone {
                     // Pedir una rama que ya no está hace fallar lo demás.
-                    if online.as_ref().is_err_and(|e| e.contains(&format!("remote ref refs/heads/{name}"))) {
-                        online = self.fetch_remote(None, stop);
-                    }
-                    at = format!("refs/remotes/origin/{name}");
+                    let _ = self.fetch_remote(None, stop);
                 }
                 if stopped(stop) {
                     return Err(STOPPED.into());
                 }
-                let tip = self.describe(&at);
+                if gone {
+                    return Err(format!("La rama «{name}» ya no existe en el remoto. Elige otra."));
+                }
+                let kept = format!("refs/remotes/origin/{name}");
+                let tip = self.describe(if online.is_ok() { CHOSEN } else { &kept });
+                // Con su nombre exacto: en Windows, preguntar por `Login` también encuentra `login`.
+                let same = || self.own(&["for-each-ref", "--format=%(refname)", &kept], LOCAL, None);
                 match (online, tip) {
-                    (Ok(()), Ok(tip)) => {
-                        Ok((version(name.clone(), "Remota", tip, page(format!("tree/{name}"))), notes))
-                    }
-                    (Ok(()), Err(_)) => Err(format!("La rama «{name}» ya no existe en el remoto. Elige otra.")),
-                    (Err(e), Ok(tip)) if self.mirror.join(FRESH).is_file() => {
+                    (Ok(()), tip) => Ok((version(name.clone(), "Remota", tip?, page(format!("tree/{name}"))), notes)),
+                    (Err(e), Ok(tip))
+                        if self.mirror.join(FRESH).is_file() && same().is_ok_and(|r| r.lines().any(|r| r == kept)) =>
+                    {
                         notes.push(format!("{e} Uso lo último que descargué; puede que ya haya algo más nuevo."));
                         Ok((version(name.clone(), "Remota", tip, None), notes))
                     }

@@ -4175,6 +4175,14 @@ fn dos_ramas_que_solo_cambian_en_mayusculas_no_se_confunden() {
         assert_eq!((v.state, v.version.unwrap().subject.as_str()), (State::Done, name));
         assert_eq!(fs::read_to_string(copy_of(&id).join("version.txt")).unwrap(), name);
     }
+    // Si quitan una, la otra no pasa por ella. Tampoco después, sin conexión.
+    git(&origin, &["update-ref", "-d", "refs/heads/Login"]);
+    let v = finish(&start(&id, remote("Login")).unwrap());
+    assert!(v.state == State::Failed && v.problem.as_ref().unwrap().contains("«Login» ya no existe"), "{v:#?}");
+    assert_eq!(finish(&start(&id, remote("login")).unwrap()).state, State::Done);
+    fs::rename(&origin, origin.with_file_name("sin-conexion")).unwrap();
+    assert_eq!(finish(&start(&id, remote("Login")).unwrap()).state, State::Failed);
+    assert_eq!(finish(&start(&id, remote("login")).unwrap()).state, State::Done);
 }
 
 #[test]
