@@ -7,7 +7,7 @@ Una rutina es una lista de pasos que se ejecuta con un botón: preparar un proye
 En **Rutinas**, pulsa **Nueva rutina** y elige por dónde empezar:
 
 - **De un proyecto o un script.** Eliges una carpeta y Maestro propone los pasos según lo que encuentre: Node, Python, Rust o un script suelto. Tú los revisas antes de guardar. Si lo que eliges está dentro de un proyecto de Git, la rutina trabaja en una copia del proyecto entero y ejecuta ahí esa parte.
-- **Abrir varias cosas a la vez.** Aplicaciones, documentos y enlaces.
+- **Abrir varias cosas a la vez.** Documentos, carpetas, enlaces y, en Windows, aplicaciones por su nombre.
 - **Copia de seguridad.** Copia una carpeta a otro sitio con la fecha en el nombre.
 - **Desde cero.** Un formulario en blanco, o [una rutina que ya existe](#importar-una-rutina).
 
@@ -15,10 +15,10 @@ Hay cuatro tipos de paso:
 
 | Paso | Para qué |
 | --- | --- |
-| **Ejecutar un programa o un script** | Espera a que termine. Puedes escribir el script ahí mismo |
+| **Ejecutar un programa o un script** | Espera a que termine, y entonces cierra lo que ese programa dejara abierto. Puedes escribir el script ahí mismo |
 | **Dejar un programa funcionando** | Un servidor, por ejemplo. La rutina sigue cuando responde |
 | **Copiar un archivo o una carpeta** | El original no se toca y nunca se sobrescribe lo que ya exista. Los enlaces a otras carpetas no se siguen, y te dice cuáles quedaron fuera |
-| **Abrir algo** | Un enlace, un documento, una carpeta o una aplicación |
+| **Abrir algo** | Un enlace, un documento, una carpeta o, en Windows, una aplicación. Un archivo que podría ejecutarse, no: para eso está el primero |
 
 En cada paso puedes indicar cuándo se hace, si la rutina sigue aunque falle y cuánto puede tardar. Los pasos de **Al terminar, pase lo que pase** se hacen también si algo falla o la detienes. Si un programa que se quedó funcionando falla, o se cierra cuando todavía quedan pasos, la rutina se detiene y te dice cuál fue, salvo que marcaras **Seguir aunque falle**.
 
@@ -26,7 +26,7 @@ En cada paso puedes indicar cuándo se hace, si la rutina sigue aunque falle y c
 
 Un equipo cargado puede tardar el doble en abrir lo mismo. En **Más**, dentro de cada paso:
 
-- **Minutos de paciencia** es lo que la rutina espera. Si no lo cambias, media hora para lo que tiene que terminar, cinco minutos para que un servidor conteste y un minuto para los pasos finales.
+- **Minutos de paciencia** es lo que la rutina espera. Si no lo cambias, media hora para lo que tiene que terminar, cinco minutos para que un servidor conteste y un minuto para los pasos finales. En un script o un programa que añadió Maestro al proponerte los pasos son doce horas, porque quizá lo dejes abierto mientras lo usas. El tiempo que el equipo pasa suspendido no cuenta.
 - **Si falla, repetirlo** lo intenta otra vez, las veces que digas. Va bien con descargas y con programas que se rinden solos si tardan en abrir. El número es el total de ese paso, falle cuando falle. No lo uses en un paso que envía o borra algo.
 
 Mientras espera, el paso dice hasta cuándo.
@@ -67,10 +67,10 @@ La bolita marca por dónde va. Pulsa un paso para leer lo que escribió. Puedes 
 - **Detener** cierra solo los programas que abrió esa rutina y hace los pasos finales. Si abrió varias ventanas, cerrar una no cierra las demás.
 - **Reiniciar** la detiene y vuelve a empezar con lo mismo.
 - **Repetir este mismo commit** usa exactamente la misma versión, aunque la rama haya avanzado.
-- Si cierras Maestro con rutinas en marcha, te pregunta antes. Nada queda funcionando por detrás.
+- Si cierras Maestro con rutinas en marcha, o con cambios sin guardar en el editor, te pregunta antes. No queda nada funcionando por detrás, salvo lo que un programa separe a propósito, como Docker con sus contenedores.
 - Si el equipo se apaga a mitad o un paso final falla, la tarjeta dirá **Sin recoger** y verás **Recoger lo que quedó** para hacer los que faltaron. Si falló porque estaba mal escrito, corrígelo antes: se usa la versión nueva. Si necesita una contraseña que ya no está guardada, te la pide en lugar de seguir sin ella. **Descartar** olvida esa ejecución sin hacerlos, y lo que dejara fuera de Maestro sigue ahí.
 
-Marca la estrella para tenerla también en Inicio. Desde la terminal, `mst rutina` y parte de su nombre la ejecuta en la ventana, y `mst rutinas` las muestra todas. Si encajan varias, no elige por ti: te dice cuáles son y cómo nombrar cada una.
+Marca la estrella para tenerla también en Inicio. Desde la terminal, `mst rutina` y parte de su nombre la ejecuta en la ventana, y `mst rutinas` las muestra todas. Si ya estaba en marcha, te la enseña en vez de abrir otra igual. Si encajan varias, no elige por ti: te dice cuáles son y cómo nombrar cada una.
 
 ## Elegir la versión de un proyecto
 
@@ -88,7 +88,16 @@ Si la rutina usa un repositorio de Git, antes de ejecutar eliges qué versión.
 
 Maestro no cambia de rama en tu proyecto. Prepara la versión en una **copia de trabajo** propia, así que puedes ejecutar una rama que tienes abierta en otro sitio, o dos versiones a la vez para compararlas. Tus ramas, tus cambios sin confirmar y tu stash quedan como estaban.
 
-Guarda las dos últimas copias de cada rutina con sus dependencias, y solo vuelve a instalar si cambian los archivos que indicaste o algo que use ese paso. En **Copias de trabajo** ves cuánto ocupan, las borras o las llevas a otro disco. Ahí Maestro crea su propia carpeta y solo borra lo que puso él.
+Guarda las dos últimas copias de cada rutina con sus dependencias, y solo vuelve a instalar si cambian los archivos que indicaste o algo que use ese paso. En **Copias de trabajo** ves cuánto ocupan, las borras o eliges otro disco. Ahí Maestro crea su propia carpeta y solo borra lo que puso él.
+
+Un disco externo sirve, con dos diferencias. Las copias ocupan bastante más, porque no pueden compartir archivos con tu proyecto y muchos discos externos gastan un bloque entero en cada archivo pequeño. Y si no está conectado, las rutinas que lo necesitan no empiezan y te lo dicen; si eliges otra carpeta mientras tanto, lo que había en él se queda ahí.
+
+La copia se comporta como tu proyecto:
+
+- **Tus ajustes de Git valen también en ella**, como el proxy o los finales de línea. Los que pueden llevar una contraseña los usa solo Maestro: los pasos no los reciben.
+- **Los archivos de Git LFS** llegan si tienes [Git LFS](https://git-lfs.com) instalado, también los que aún no publicaste.
+- **Si un paso publica**, va al servidor de tu proyecto, nunca a tu carpeta. La copia está en un commit y no en una rama, así que di a cuál: `git push origin HEAD:mi-rama`. El código de otras personas no puede publicar.
+- **Si clonaste solo lo último** (`--depth 1`), elegir una versión publicada puede descargar mucho la primera vez.
 
 Los submódulos de Git no se preparan. Si tu proyecto los usa, te avisa: sus carpetas estarán vacías.
 
@@ -138,7 +147,7 @@ Maestro la lee y te la enseña **sin guardarla ni ejecutarla**:
 
 - **Adáptala a tu equipo.** Lo que venía de otro sitio, como la carpeta del proyecto, aparece con un botón para elegir el tuyo. Si dejas algo vacío, la rutina se guarda y su botón dirá **Adaptar** hasta que lo completes.
 - **Si ya la tienes**, te quedas con las dos o reemplazas la tuya. Si hay varias con ese nombre, las ves con su carpeta y eliges cuál. La anterior va a la Papelera, y la nueva empieza sin sus permisos ni sus contraseñas. Si el cambio falla, la tuya se queda como estaba.
-- **Qué hará.** Los pasos uno a uno, con sus órdenes y scripts completos.
+- **Qué hará.** En qué carpeta trabaja, con qué valor llega cada opción y los pasos uno a uno, con sus órdenes y scripts completos.
 - **Qué falta instalar**, si usa un programa que no está en tu equipo.
 
 Si el archivo traía una contraseña escrita, se quita y te lo dice. Los permisos que alguien dio en otro equipo no cuentan aquí. Si la rutina trae código de otra persona, Maestro te preguntará como siempre.
@@ -162,9 +171,11 @@ En **Importar** tienes un ejemplo para guardar y cambiar, la explicación del fo
 
 ## Si algo no va
 
-- **«No encuentro el programa…»** Instálalo o escribe su ruta completa. Si acabas de instalarlo, vuelve a abrir Maestro.
+- **«No encuentro el programa…»** Instálalo o escribe su ruta completa. Si acabas de instalarlo, vuelve a abrir Maestro. En macOS y Linux, lo que instalan `nvm`, `fnm`, `volta` o `asdf` solo se ve desde la terminal: aquí escribe la ruta completa, la que da `which npm`.
 - **Un script con `&&`, `|` o `*` no funciona.** Los pasos no pasan por una terminal. Escríbelo como script, y elige con qué se interpreta.
 - **«No está listo»** aunque el programa funciona. Revisa la dirección de **Está listo cuando responde**. Si solo tarda, [dale más tiempo](#si-algo-arranca-despacio).
+- **Actualizaste Node o Python y lo que ya estaba instalado falla.** Maestro no nota ese cambio. Borra la copia en **Copias de trabajo** y se instalará de nuevo.
+- **«Detener» tarda.** Si está copiando un archivo muy grande, espera a acabar ese archivo.
 - **El botón dice «Adaptar».** Le falta una carpeta o un programa de tu equipo. Púlsalo y elígelos.
 - **Una tarjeta dice que no se puede leer.** Si solo hay algo mal escrito, **Editar** la abre para corregirlo. Lo que recordaba de ella sigue ahí.
 - **«No la eliminé, porque sus contraseñas se quedarían guardadas».** El almacén de tu sistema está cerrado. Ábrelo y repite.

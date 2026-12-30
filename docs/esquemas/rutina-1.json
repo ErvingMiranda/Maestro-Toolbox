@@ -98,7 +98,7 @@
         "kind": {
           "enum": ["run", "serve", "copy", "open"],
           "default": "run",
-          "description": "run espera a que termine; serve lo deja funcionando; copy copia; open abre."
+          "description": "run espera a que termine y cierra lo que dejara abierto; serve lo deja funcionando; copy copia; open abre un enlace, una carpeta o un documento, nunca algo ejecutable."
         },
         "when": {
           "type": "array",

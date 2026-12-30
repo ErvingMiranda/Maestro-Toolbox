@@ -40,7 +40,7 @@ No. Al cerrar la ventana no queda nada abierto, ni siquiera con el atajo de tecl
 
 ### ¿Una rutina puede estropear mi proyecto?
 
-Maestro no toca tu carpeta: prepara otra copia. Los pasos que tú escribas hacen lo que digan, así que revisa las rutas que pongas en ellos. Mira [[Rutinas|Rutinas#tu-carpeta-no-cambia]].
+Si el proyecto usa Git, no: Maestro prepara otra copia y tu carpeta no cambia. Si la rutina trabaja en una carpeta sin Git, los pasos se hacen ahí mismo. En los dos casos hacen lo que digan, así que revisa las rutas que pongas en ellos. Mira [[Rutinas|Rutinas#tu-carpeta-no-cambia]].
 
 ### ¿Puedo pasarle una rutina a alguien?
 

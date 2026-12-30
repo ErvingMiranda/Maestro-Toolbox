@@ -9,7 +9,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Rutinas**: varios pasos con un solo botón. Prepara y abre un proyecto, lanza tus scripts, copia una carpeta o abre todo lo que usas para estudiar.
   - Se crean, cambian y duplican desde la ventana, con interruptores, listas y campos para lo que elijas cada vez. Maestro propone los pasos al darle un proyecto o un script. Cambiar el nombre de una opción conserva su contraseña y lo que tenías elegido.
   - Cada paso muestra cómo va y lo que escribe. Puedes tener varias en marcha, detenerlas, repetirlas y consultar las anteriores.
-  - Con un proyecto de Git, eliges una rama, un Pull Request o un commit. Se prepara en una copia aparte: tu carpeta y tus ramas no cambian.
+  - Con un proyecto de Git, eliges una rama, un Pull Request o un commit. Se prepara en una copia aparte: tu carpeta y tus ramas no cambian. Sirve con Git LFS, con clones parciales y con las copias en un disco externo.
   - El código de otras personas no se ejecuta hasta que lo autorizas, y no recibe tus contraseñas ni comparte copia con tus versiones.
   - Detener una cierra solo lo suyo. Si algo se corta a mitad o no se pudo recoger, no dice que terminó bien, y después puedes recoger lo que quedó.
   - Un paso puede repetirse si falla, y tú decides cuánto se espera a un programa que arranca despacio.

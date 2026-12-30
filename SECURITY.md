@@ -36,7 +36,7 @@ Este proyecto lo mantiene una persona en su tiempo libre, sin plazos garantizado
 | Una entrega equivocada | Se muestra el efecto, se pide confirmación y se comprueba el resultado |
 | Un Pull Request de otra persona que ejecuta algo al instalar o arrancar | Nada suyo se ejecuta hasta que lo autorizas para ese commit. Los datos personales y las contraseñas de la rutina no se le entregan |
 | Un repositorio preparado para ejecutar algo al leerlo | Git trabaja sin hooks ni monitores del repositorio, y en copias de Maestro |
-| Una rutina que daña lo que tenías a medias | Tu carpeta, tus ramas y tu stash solo se leen. Detener cierra solo los programas de esa rutina |
+| Una rutina que daña lo que tenías a medias | Con un proyecto de Git, tu carpeta, tus ramas y tu stash solo se leen: trabaja en una copia. Sin Git trabaja en la carpeta que elegiste. Detener cierra solo los programas de esa rutina |
 | Un nombre de archivo o enlace preparado | Se pasan como argumento, sin shell. Solo se abren enlaces `http` y `https`, y nunca un ejecutable |
 
 **Qué queda fuera.**

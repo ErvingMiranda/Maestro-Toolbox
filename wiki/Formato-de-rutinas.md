@@ -78,7 +78,7 @@ Cada elemento de `controls` es algo que se elige junto al botón de ejecutar.
 | `folder` | Una carpeta | Su ruta |
 | `secret` | Una contraseña | Lo que la persona guardó en el almacén de su sistema. No admite `default` y nunca se escribe en el archivo. No sirve para una [condición](#condiciones) |
 
-Si un paso usa un archivo, una carpeta o un secreto y no se ha elegido, la rutina no empieza y dice cuál falta.
+Si un paso usa un archivo, una carpeta o un secreto y no se ha elegido, la rutina no empieza y dice cuál falta. Uno que lee `MAESTRO_…` en su script también lo usa. Para que sea voluntario, añade un interruptor y pon ese paso con `when`.
 
 ## Pasos
 
@@ -95,7 +95,7 @@ Cada tipo tiene además los suyos. Uno que no use, como `target` en un paso `run
 
 ### `run`: ejecutar un programa
 
-Espera a que termine. Si acaba con un código distinto de 0, falla y la rutina se detiene.
+Espera a que termine. Si acaba con un código distinto de 0, falla y la rutina se detiene. Al terminar se cierra también lo que dejara abierto: para algo que tiene que seguir, usa [`serve`](#serve-dejar-un-programa-funcionando).
 
 | Campo | Tipo | Qué es |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ Espera a que termine. Si acaba con un código distinto de 0, falla y la rutina s
 { "label": "Instalar", "cmd": ["npm", "ci"], "dir": "frontend" }
 ```
 
-El programa puede ser un nombre que esté en el PATH, una ruta completa o una ruta dentro del proyecto, como `.venv/Scripts/python.exe`. Un archivo `.py`, `.js`, `.mjs`, `.cjs`, `.ps1` o `.sh` se abre con su intérprete, sin que lo indiques.
+El programa puede ser un nombre que esté en el PATH, una ruta completa o una ruta dentro del proyecto, como `.venv/Scripts/python.exe`. Un archivo `.py`, `.js`, `.mjs`, `.cjs`, `.ps1` o `.sh` se abre con su intérprete, sin que lo indiques. Donde Python solo se llama `python3`, `python` también lo encuentra, y al revés.
 
 `inputs` y `outputs` sirven para no instalar dependencias cada vez. Solo cuentan en los pasos `run` de `steps`: en los demás no hacen nada. Son rutas dentro del proyecto, sin `..` ni `./` delante, y `inputs` necesita `outputs`:
 
@@ -122,7 +122,7 @@ El programa puede ser un nombre que esté en el PATH, una ruta completa o una ru
 { "label": "Instalar", "cmd": ["npm", "ci"], "inputs": ["package-lock.json"], "outputs": ["node_modules"] }
 ```
 
-El paso se repite si cambia uno de esos archivos, la orden o el valor de algo que use: una opción, `{rama}`, `{commit}`, un puerto o su variable `MAESTRO_…`. Con `{datos}`, `{ejecucion}`, `{ahora}` o `{azar…}` se repite siempre. Si un script que está en un archivo lee esas variables, Maestro no lo ve: pásalas en `env` para que cuenten.
+El paso se repite si cambia uno de esos archivos, la orden o el valor de algo que use: una opción, `{rama}`, `{commit}`, un puerto o su variable `MAESTRO_…`. Con `{datos}`, `{ejecucion}`, `{ahora}` o `{azar…}` se repite siempre. Si un script que está en un archivo lee esas variables, Maestro no lo ve: pásalas en `env` para que cuenten. Tampoco nota que actualizaste Node o Python: para volver a instalar, se borra la copia en **Copias de trabajo**.
 
 Tampoco se salta si falta algo de `outputs`, si falló o se cortó la vez anterior, si otro paso trajo o modificó sus `inputs` o si cambia archivos que la versión ya trae.
 
@@ -150,9 +150,9 @@ Para servidores y aplicaciones con ventana. Tiene los campos de `run`, salvo `in
 - Sin `ready`, se da por abierto si sigue vivo tras un segundo.
 - La rutina queda **en marcha** hasta que la detienes o se cierran todos sus programas.
 - Si uno se cierra con error, la rutina se detiene y dice cuál fue. Con `optional`, sigue con los demás.
-- Mientras quedan pasos por hacer, cerrarse sin errores también es un fallo: los siguientes contaban con él. Con todo listo, es que cerraste su ventana. Para algo que abre otra cosa y termina, usa `run` u `open`.
+- Mientras quedan pasos por hacer, cerrarse sin errores también es un fallo: los siguientes contaban con él. Con todo listo, es que cerraste su ventana. Un lanzador que abre otra cosa y termina no sirve aquí: usa la opción que lo hace esperar, como `code --wait .` o `postgres -D datos`, u `open` si no hace falta controlarlo.
 
-Maestro cierra al terminar todo lo que abrió, con sus descendientes. No añadas pasos para matar procesos. Un programa que deja algo por su cuenta, como Docker con sus contenedores, sí necesita un [paso final](#pasos-finales) que lo recoja.
+Maestro cierra al terminar todo lo que abrió, con sus descendientes, salvo lo que un programa separa a propósito. No añadas pasos para matar procesos. Un programa que deja algo por su cuenta, como Docker con sus contenedores, sí necesita un [paso final](#pasos-finales) que lo recoja.
 
 ### `copy`: copiar
 
@@ -169,7 +169,7 @@ El original no se toca. Si `to` ya existe, falla en lugar de reemplazarlo: añad
 | --- | --- | --- |
 | `target` | texto, **obligatorio** | Un enlace `http` o `https`, un documento, una carpeta o, en Windows, el nombre de una aplicación |
 
-Es como hacer doble clic: Maestro no espera ni lo cierra después. Para un programa que quieras controlar, usa `serve`.
+Es como hacer doble clic: Maestro no espera ni lo cierra después. Abre documentos de texto y de Office, PDF, imágenes, audio, vídeo, código y archivos comprimidos. Lo que podría ejecutarse, no: eso es un paso `run`. Para un programa que quieras controlar, usa `serve`.
 
 ### Condiciones
 
@@ -198,7 +198,7 @@ Entre llaves, Maestro pone su valor:
 | `{rama}` y `{commit}` | La versión elegida. Sin `repo`, vacíos |
 | `{hoy}` y `{ahora}` | `2026-01-31` y `2026-01-31_18-05-00` |
 | `{ejecucion}` | Un nombre distinto en cada ejecución |
-| `{azar.nombre}` | Un texto al azar, el mismo durante toda la ejecución. No aparece en los registros |
+| `{azar.nombre}` | Un texto al azar, el mismo durante toda la ejecución. No aparece en los registros. Si se recoge después de un corte vale otra cosa: para dar nombre a algo que un paso final tiene que quitar, usa `{ejecucion}` |
 
 Funcionan en `cmd`, los valores de `env`, `dir`, `ready`, `from`, `to` y `target`. En los demás campos son texto normal.
 
