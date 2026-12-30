@@ -28,6 +28,8 @@ const LOCAL: Duration = Duration::from_secs(60);
 const FRESH: &str = "maestro-actualizado";
 /// Donde se publica lo de fuera. Git lo enseña al fallar.
 const NOWHERE: &str = "Maestro no publica código de fuera";
+/// Va delante de una dirección que sirve para descargar y para publicar, cuando se usa para publicar.
+const ALIAS: &str = "maestro-publica:";
 const TRUNKS: [&str; 3] = ["develop", "main", "master"];
 
 /// De dónde sale lo que se va a ejecutar.
@@ -472,16 +474,31 @@ impl Repo {
         let mine = self.mine.get().into_iter().flatten();
         let fits = |k: &str, v: &str| if external { shape(k) } else { !private(k, v) && !k.starts_with("url.") };
         let mut out: Settings = mine.filter(|(k, v)| fits(k, v)).cloned().collect();
+        // Sin una dirección para publicar no hay nada que separar, y cada pregunta a Git cuesta.
+        if !external
+            && self.read(&["config", "--get-regexp", r"^(remote\..*\.pushurl|url\..*\.pushinsteadof)$"]).is_err()
+        {
+            return out;
+        }
+        let (urls, push) = (self.urls(&[]), self.urls(&["--push"]));
+        let (both, only): (Vec<_>, Vec<_>) = push.iter().filter(|_| push != urls).partition(|u| urls.contains(u));
         if external {
             out.push(brake());
-            // Tampoco escribiendo la dirección. No es una jaula: un programa que se empeñe puede dar un rodeo.
-            let (urls, push) = (self.urls(&[]), self.urls(&["--push"]));
-            let to = |how: &str, u: &str| (format!("url.{NOWHERE}.{how}"), hide_login(u));
-            out.extend(urls.iter().map(|u| to("pushinsteadof", u.trim_end_matches(".git"))));
-            // Las que solo sirven para publicar están escritas en el almacén, y `pushInsteadOf` no las cambia.
-            if push != urls {
-                out.extend(push.iter().map(|u| to("insteadof", u)));
-            }
+            // Tampoco escribiendo la dirección, tal cual o como la tienes tú, pero sin el usuario: puede ser un token, y esto
+            // llega a su código. No es una jaula: un programa que se empeñe puede dar un rodeo.
+            let key = self.remote_name().map(|n| format!("remote.{n}.url")).unwrap_or_default();
+            let raw = self.read(&["config", "--get-all", &key]).unwrap_or_default();
+            let raw = raw.lines().map(|u| self.absolute(u.trim()));
+            let known: BTreeSet<String> = urls.iter().cloned().chain(raw).map(|u| hide_login(&u)).collect();
+            let to = |how: &str, u: &str| (format!("url.{NOWHERE}.{how}"), u.to_string());
+            out.extend(known.iter().map(|u| to("pushinsteadof", u.trim_end_matches(".git"))));
+            // Las de publicar están escritas en el almacén, y `pushInsteadOf` no las cambia.
+            out.extend(only.iter().map(|u| to("insteadof", &hide_login(u))));
+            out.extend(both.iter().map(|u| to("insteadof", &format!("{ALIAS}{}", hide_login(u)))));
+        } else {
+            out.extend(
+                both.iter().map(|u| hide_login(u)).map(|u| (format!("url.{u}.insteadof"), format!("{ALIAS}{u}"))),
+            );
         }
         out
     }
@@ -525,8 +542,10 @@ impl Repo {
             // publicaría la tuya de hoy, y no la versión que se ejecuta.
             self.fetch(".", &["+refs/heads/*:refs/maestro/tuyas/*"], stop)?;
             self.fetch(".", &["+refs/maestro/ninguna/*:refs/heads/*"], stop)?;
+            // Y las del servidor que ya tuvieras, aparte: con un `fetch` a medida, entre ellas puede haber un Pull Request, y
+            // lo que está en `origin` se da por propio.
             if let Some(name) = self.remote_name() {
-                let refs = format!("+refs/remotes/{name}/*:refs/remotes/origin/*");
+                let refs = format!("+refs/remotes/{name}/*:refs/maestro/remotas/*");
                 let _ = self.fetch(&self.common.to_string_lossy(), &[&refs], stop);
             }
             self.own(&["pack-refs", "--all"], LOCAL, stop)?;
@@ -537,10 +556,11 @@ impl Repo {
         if !urls.is_empty() {
             text.push_str("[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n");
             // Hay quien publica en otro sitio, o en ninguno para no hacerlo por error. Escrito aquí solo vale para este
-            // proyecto: un paso puede publicar también otro repositorio, con su propio `origin`.
+            // proyecto: un paso puede publicar también otro repositorio, con su propio `origin`. Si es la misma de la que se
+            // descarga, con otro nombre: así se puede cortar una sin la otra.
             let push = if push == urls { Vec::new() } else { push };
-            let all =
-                urls.iter().map(|u| ("url", hide_login(u))).chain(push.iter().map(|u| ("pushurl", hide_login(u))));
+            let push = push.iter().map(|u| format!("{}{}", if urls.contains(u) { ALIAS } else { "" }, hide_login(u)));
+            let all = urls.iter().map(|u| ("url", hide_login(u))).chain(push.map(|u| ("pushurl", u)));
             for (k, v) in all.chain(part.iter().map(|(k, v)| (k.as_str(), v.clone()))) {
                 let v = v.replace('\\', "\\\\").replace('"', "\\\"");
                 text.push_str(&format!("\t{k} = \"{v}\"\n"));
@@ -615,16 +635,38 @@ impl Repo {
     /// `git push origin main` la publicaría. La que tiene abierta una copia en marcha no se toca, y una parada la suelta:
     /// Git no deja abrirla en dos sitios.
     fn trunks(&self, stop: Stop) {
-        let far = self.url().is_some();
-        let (from, at) =
-            if far { ("refs/remotes/origin", ".".into()) } else { ("refs/heads", self.common.to_string_lossy()) };
-        let ask_for = ["for-each-ref", "--format=%(refname)", from];
-        let there = if far { self.own(&ask_for, LOCAL, stop) } else { self.read(&ask_for) };
-        let mine = ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(worktreepath)", "refs/heads"];
-        let (Ok(there), Ok(mine)) = (there, self.own(&mine, LOCAL, stop)) else { return };
-        let used: Vec<_> = super::envs::envs().into_iter().filter(|e| e.busy || e.held).collect();
+        const FAR: &str = "refs/remotes/origin";
+        let remote = self.remote_name().filter(|_| self.url().is_some());
+        let yours = remote.as_ref().map_or("refs/heads".into(), |r| format!("refs/remotes/{r}"));
+        let list = |own: bool, from: &str| -> HashMap<String, String> {
+            let args = ["for-each-ref", "--format=%(objectname) %(refname)", from];
+            let out = if own { self.own(&args, LOCAL, stop) } else { self.read(&args) }.unwrap_or_default();
+            let line = |l: &str| l.split_once(' ').map(|(sha, name)| (name.to_string(), sha.to_string()));
+            out.lines().filter_map(line).collect()
+        };
+        let there = list(false, &yours);
         let mut names: BTreeSet<String> = self.head().into_iter().chain(TRUNKS.map(String::from)).collect();
-        names.retain(|n| there.lines().any(|l| l == format!("{from}/{n}")));
+        // La más nueva de las dos: la que descargó Maestro o la que trajiste tú a tu carpeta.
+        if remote.is_some() {
+            let here = list(true, FAR);
+            let newer = |n: &&String| match (here.get(&format!("{FAR}/{n}")), there.get(&format!("{yours}/{n}"))) {
+                (Some(a), Some(b)) => a != b && self.both(&["merge-base", "--is-ancestor", a, b]).is_ok(),
+                (a, b) => a.is_none() && b.is_some(),
+            };
+            let refs: Vec<String> = names.iter().filter(newer).map(|n| format!("+{yours}/{n}:{FAR}/{n}")).collect();
+            if !refs.is_empty() {
+                let refs: Vec<&str> = refs.iter().map(String::as_str).collect();
+                let _ = self.fetch(&self.common.to_string_lossy(), &refs, stop);
+            }
+            names
+                .retain(|n| [(&here, FAR), (&there, &*yours)].iter().any(|(l, f)| l.contains_key(&format!("{f}/{n}"))));
+        } else {
+            names.retain(|n| there.contains_key(&format!("{yours}/{n}")));
+        }
+        let (from, at) = if remote.is_some() { (FAR, ".".into()) } else { (&*yours, self.common.to_string_lossy()) };
+        let mine = ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(worktreepath)", "refs/heads"];
+        let Ok(mine) = self.own(&mine, LOCAL, stop) else { return };
+        let used: Vec<_> = super::envs::envs().into_iter().filter(|e| e.busy || e.held).collect();
         for line in mine.lines() {
             let f: Vec<&str> = line.split('\0').collect();
             let [name, sha, tree] = f[..] else { continue };

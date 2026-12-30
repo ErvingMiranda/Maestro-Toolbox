@@ -3923,13 +3923,31 @@ fn un_paso_que_publica_lo_hace_en_el_servidor_y_no_en_tu_carpeta() {
         if let Some(push) = push {
             git(&repo, &["remote", "set-url", "--add", "--push", "origin", push]);
         }
-        r.steps = vec![direct(to)];
+        // Descargar sí puede, aunque sea la misma dirección.
+        r.steps = vec![does("Traer", &["fetch", "-q", "origin"]), direct(to)];
         save(r.clone()).unwrap();
         let v = finish(&start(&id, Setup { source: Some(Source::Pull { number: 7 }), ..Setup::default() }).unwrap());
-        assert!(v.state == State::Failed && log(&v.id, 2).contains("no publica código de fuera"), "{}", log(&v.id, 2));
+        assert_eq!((v.state, state(&v, "Traer")), (State::Failed, Mark::Done), "{to} {push:?}: {}", log(&v.id, 2));
+        assert!(log(&v.id, 3).contains("no publica código de fuera"), "{}", log(&v.id, 3));
         assert_eq!(git(Path::new(&url), &["for-each-ref", "refs/heads/directo"]), "", "{to} {push:?}");
         assert_eq!(git(Path::new(&other), &["for-each-ref"]), "", "{to} {push:?}");
     }
+    // Ni con el nombre corto que le tengas puesto.
+    let short = Path::new(&url).with_file_name("cortos");
+    git(
+        &repo,
+        &["config", "-f", &short.to_string_lossy(), &format!("url.{}.insteadof", url.replace("origin.git", "")), "mi:"],
+    );
+    git(&repo, &["config", "include.path", &short.to_string_lossy()]);
+    git(&repo, &["config", "remote.origin.url", "mi:origin.git"]);
+    let mine = [("GIT_CONFIG_GLOBAL".to_string(), short.to_string_lossy().into_owned())].into();
+    r.steps = vec![Step { env: mine, ..direct("mi:origin.git") }];
+    save(r.clone()).unwrap();
+    let v = finish(&start(&id, Setup { source: Some(Source::Pull { number: 7 }), ..Setup::default() }).unwrap());
+    assert!(v.state == State::Failed && log(&v.id, 2).contains("no publica código de fuera"), "{}", log(&v.id, 2));
+    assert_eq!(git(Path::new(&url), &["for-each-ref", "refs/heads/directo"]), "");
+    git(&repo, &["config", "remote.origin.url", &url]);
+    git(&repo, &["config", "--unset", "include.path"]);
     // Lo tuyo llega a todas, y lo que publique de otro repositorio va al suyo.
     let third = url.replace("origin.git", "tercero.git");
     git(&repo, &["clone", "-q", "--bare", &url, &third]);
@@ -3966,6 +3984,10 @@ fn un_paso_que_publica_lo_hace_en_el_servidor_y_no_en_tu_carpeta() {
             .unwrap(),
     );
     assert_eq!(at(&copy_of(&id)), "https://localhost:1/x.git");
+    // Ni se la enseña al código de fuera para decirle dónde no publicar.
+    let told = git::given(&repo, true);
+    assert!(told.iter().any(|(_, v)| v == "https://localhost:1/x"), "{told:?}");
+    assert!(!told.iter().any(|(k, v)| k.contains("ana") || v.contains("ana")), "{told:?}");
     // Quien puso otra dirección para publicar, o una que no existe para no hacerlo sin querer, la conserva.
     git(&repo, &["remote", "set-url", "origin", &origin.to_string_lossy()]);
     git(&repo, &["remote", "set-url", "--push", "origin", "no-publicar"]);
@@ -4054,6 +4076,15 @@ fn en_la_copia_se_puede_comparar_con_la_rama_principal() {
     let v = finish(&start(&id, local("develop", false)).unwrap());
     assert_eq!(v.state, State::Done, "{v:#?}");
     assert!(log(&v.id, 2).contains("mio.txt") && log(&v.id, 3).contains(&sha), "{}", log(&v.id, 3));
+    // Lo que traes tú después también cuenta, aunque Maestro siga sin preguntar.
+    let other = repo.with_file_name("otra");
+    git(&repo, &["clone", "-q", &origin.to_string_lossy(), &other.to_string_lossy()]);
+    let sha = commit(&other, "de-otro.txt", "1", "De otra persona");
+    git(&other, &["push", "-q", "origin", "develop"]);
+    git(&repo, &["pull", "-q", "--rebase", "origin", "develop"]);
+    let v = finish(&start(&id, local("develop", false)).unwrap());
+    let said = log(&v.id, 2);
+    assert!(said.contains("mio.txt") && !said.contains("de-otro.txt") && log(&v.id, 3).contains(&sha), "{said}");
     // Un paso la deja abierta y con algo suyo: la siguiente vuelve a tener la del servidor.
     let copy = copy_of(&id);
     git(&copy, &["checkout", "-q", "develop"]);
@@ -4079,6 +4110,26 @@ fn en_la_copia_se_puede_comparar_con_la_rama_principal() {
     stop(&busy);
     finish(&busy);
     assert_eq!((v.state, there), (State::Done, git(&origin, &["rev-parse", "develop~1"])));
+}
+
+#[test]
+fn un_commit_de_fuera_pregunta_aunque_tu_carpeta_ya_lo_tuviera() {
+    let (origin, repo) = project("traido");
+    // Hay quien se trae así todos los Pull Request.
+    git(&repo, &["config", "--add", "remote.origin.fetch", "+refs/pull/*/head:refs/remotes/origin/pr/*"]);
+    git(&repo, &["fetch", "-q", "origin"]);
+    let id = save(routine("Traído", &repo, &repo.with_file_name("notas.txt"))).unwrap();
+    let sha = git(&origin, &["rev-parse", "refs/pull/7/head"]);
+    assert_eq!(git(&repo, &["rev-parse", "origin/pr/7"]), sha);
+    let run = start(&id, Setup { source: Some(Source::Commit { sha }), ..Setup::default() }).unwrap();
+    let v = until(&run, "preguntar", |v| v.state == State::Asking || v.state.over());
+    assert!(v.state == State::Asking && v.version.as_ref().unwrap().external, "{v:#?}");
+    answer(&run, false);
+    finish(&run);
+    // Uno tuyo que solo estaba en tu carpeta, no.
+    let sha = git(&repo, &["rev-parse", "origin/feat/x"]);
+    let v = finish(&start(&id, Setup { source: Some(Source::Commit { sha }), ..Setup::default() }).unwrap());
+    assert!(v.state == State::Done && !v.version.unwrap().external);
 }
 
 #[test]
@@ -4322,15 +4373,22 @@ fn una_opcion_que_solo_lee_un_script_tambien_cuenta() {
         ..Routine::default()
     };
     let runs = |r: Routine| finish(&start(&save(r).unwrap(), Setup::default()).unwrap());
-    for what in ["$MAESTRO_DESTINO", "%MAESTRO_DESTINO%", "$env:maestro_destino"] {
+    let forms = ["$MAESTRO_DESTINO", "%MAESTRO_DESTINO%", "$env:maestro_destino", "process.env.maestro_destino"];
+    for what in forms.into_iter().chain(["os.environ['maestro_destino']", "!maestro_destino:~0,3!"]) {
         let v = runs(r(what, "destino"));
         assert!(v.problem.as_deref().unwrap_or_default().contains("Falta elegir"), "{what}: {v:#?}");
     }
     // Otra que empieza igual es otra, y la carpeta de datos de Maestro no es una opción.
     assert_eq!(runs(r("$MAESTRO_DESTINO_FINAL", "destino")).state, State::Done);
     assert_eq!(runs(r("$MAESTRO_HOME", "home")).state, State::Done);
-    // En minúsculas y sin nada delante es el nombre de otra cosa, como un archivo o una función.
-    assert_eq!(runs(r("import maestro_destino", "destino")).state, State::Done);
+    // En minúsculas, y sin que se vea que se lee del sistema, es otra cosa: un archivo, o una variable del propio script.
+    let own = "import maestro_destino; $maestro_destino = 1; if (!maestro_destino) f(`${{maestro_destino}}`, 7 %maestro_destino)";
+    assert_eq!(runs(r(own, "destino")).state, State::Done);
+    let mut s = read(own);
+    s.script = own.into();
+    s.cmd = ["%maestro_destino%", "process.env.maestro_destino", "$MAESTRO_DESTINO"].map(String::from).into();
+    s.rename(&[("destino".to_string(), "sitio".to_string())].into());
+    assert_eq!((&*s.script, s.cmd.join(" ")), (own, "%MAESTRO_SITIO% process.env.MAESTRO_SITIO $MAESTRO_SITIO".into()));
 
     // Y lo instalado con otro valor no se da por hecho, lo escriba como lo escriba.
     let base = layer("Instalar", "deps.lock", &["x"], "escribe x/a=1");
