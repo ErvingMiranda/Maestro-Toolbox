@@ -90,6 +90,7 @@ Cierra Maestro antes. En Windows, el instalador pregunta si quitar primero la ve
 
 1. Si conectaste Moodle, [[cierra la sesión|Academia#cerrar-la-sesión]] antes. El desinstalador no borra el almacén de credenciales.
 2. Si usas rutinas, elimina las que guardan una contraseña, por lo mismo, y borra lo que haya en **Copias de trabajo**, que puede ocupar mucho. Si ya desinstalaste, las copias están en `%LOCALAPPDATA%\Maestro\entornos` (Windows), `~/Library/Caches/Maestro/entornos` (macOS) o `~/.cache/maestro/entornos` (Linux).
-3. En Windows, ve a **Configuración → Aplicaciones → Aplicaciones instaladas → Maestro → Desinstalar**. Si lo compilaste, borra los tres programas.
-4. Tus notas, el tema y los recientes siguen en `%APPDATA%\Maestro` (Windows) o `~/.config/maestro` (macOS y Linux). Borra esa carpeta solo si no quieres conservarlos.
-5. Si conectaste Claude Code, escribe `mst desconectar claude` antes de desinstalar. Mira [[Límites|Limites#quitarlo]].
+3. Si pusiste una clave de YouTube, quítala con `mst desconectar youtube`.
+4. Si conectaste Claude Code, escribe `mst desconectar claude`. Mira [[Límites|Limites#quitarlo]].
+5. En Windows, ve a **Configuración → Aplicaciones → Aplicaciones instaladas → Maestro → Desinstalar**. Si lo compilaste, borra los tres programas.
+6. Tus notas, el tema y los recientes siguen en `%APPDATA%\Maestro` (Windows) o `~/.config/maestro` (macOS y Linux). Borra esa carpeta solo si no quieres conservarlos.

@@ -1,5 +1,5 @@
 'use strict';
-// Tema, estilo de lectura y atajo de teclado.
+// Tema, estilo de lectura, atajo de teclado y clave de YouTube.
 
 const LETTERS = [...'ABCDFGHIJKLMNOPRSTUVWXYZ'];
 
@@ -90,6 +90,78 @@ function shortcut({ shortcut: key, can_shortcut }) {
   return row;
 }
 
+// La clave entra y no vuelve: de la guardada solo se sabe que está.
+let youtubeChange;
+function youtube() {
+  const box = el('form', 'key'),
+    said = el('p', 'muted'),
+    label = el('label', '', 'Clave de YouTube Data API v3'),
+    input = el('input'),
+    row = el('div', 'row'),
+    save = el('button', 'solid', 'Guardar clave'),
+    drop = button('Quitar clave', () => change(null));
+  input.type = 'password';
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  input.required = true;
+  save.type = 'submit';
+  said.setAttribute('role', 'status');
+  const show = on => {
+    said.textContent = on
+      ? 'Tu clave está guardada en el almacén de credenciales de tu sistema.'
+      : 'Con una clave gratuita de Google, «youtube gatos --r» abre un video al azar. También con ytmusic.';
+    label.hidden = save.hidden = on;
+    drop.hidden = !on;
+  };
+  const busy = on => {
+    input.disabled = save.disabled = drop.disabled = on;
+  };
+  const change = async key => {
+    if (save.disabled) return;
+    const mine = opening;
+    busy(true);
+    said.textContent = key ? 'Comprobando la clave…' : 'Quitando la clave…';
+    try {
+      youtubeChange = invoke('youtube_connect', { key });
+      await youtubeChange;
+      show(!!key);
+    } catch (e) {
+      said.textContent = String(e);
+    }
+    youtubeChange = null;
+    busy(false);
+    if (mine === opening && document.activeElement === document.body) (label.hidden ? drop : input).focus();
+  };
+  box.onsubmit = e => {
+    e.preventDefault();
+    const key = input.value;
+    input.value = '';
+    change(key);
+  };
+  label.append(input);
+  row.append(
+    save,
+    drop,
+    link('Crear una clave', 'https://console.cloud.google.com/apis/library/youtube.googleapis.com'),
+  );
+  box.append(said, label, row);
+  busy(true);
+  label.hidden = save.hidden = drop.hidden = true;
+  said.textContent = 'Consultando el almacén de credenciales…';
+  // Al volver a Ajustes puede seguir en curso la operación de la vista anterior.
+  const read = async () => {
+    if (youtubeChange) await youtubeChange.catch(() => {});
+    try {
+      show(await invoke('youtube_connected'));
+      busy(false);
+    } catch (e) {
+      said.textContent = String(e);
+    }
+  };
+  read();
+  return box;
+}
+
 VIEWS.ajustes = async () => {
   view('settings');
   const mine = opening,
@@ -102,6 +174,8 @@ VIEWS.ajustes = async () => {
     styles(s.styles),
     el('h3', '', 'Atajo de teclado'),
     shortcut(s),
+    el('h3', '', 'Videos al azar'),
+    youtube(),
   );
   markTheme();
 };

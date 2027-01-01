@@ -75,6 +75,7 @@ flowchart LR
 | `crates/core/src/guide.rs` | La guía de «?». Una prueba comprueba que sus ejemplos se reconocen |
 | `crates/core/src/tex.rs` | LaTeX a PDF con el motor instalado |
 | `crates/core/src/store.rs` | Tema, estilo, notas, favoritas y recientes |
+| `crates/core/src/search.rs` y `youtube.rs` | Buscar en Spotify, YouTube Music y YouTube, y elegir un video al azar |
 | `crates/core/src/system.rs` | Abrir la ventana, el navegador u otra aplicación |
 | `crates/core/src/say.rs` y `when.rs` | Respuestas largas y fechas en palabras |
 | `crates/cli` | Los programas `mst` y `maestro`, y la interfaz con ratatui |

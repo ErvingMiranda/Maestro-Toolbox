@@ -72,6 +72,11 @@ pub fn open_url(u: &str) -> Result<(), String> {
     open_default(OsStr::new(u))
 }
 
+/// Busca en la aplicación de Spotify. `query` llega codificada: aquí solo se abre este esquema, nunca uno ajeno.
+pub fn open_spotify_search(query: &str) -> Result<(), String> {
+    open_default(OsStr::new(&format!("spotify:search:{query}")))
+}
+
 /// Abre la carpeta que contiene `p` y, donde se puede, lo deja seleccionado.
 pub fn reveal(p: &Path) -> Result<(), String> {
     if cfg!(target_os = "macos") {

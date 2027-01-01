@@ -16,12 +16,14 @@ pub mod markdown;
 pub mod media;
 pub mod routines;
 pub mod say;
+pub mod search;
 pub mod shortcut;
 pub mod space;
 pub mod store;
 pub mod system;
 pub mod tex;
 pub mod when;
+pub mod youtube;
 
 pub use action::{RELEASES, describe, run};
 pub use detect::detect;
@@ -46,6 +48,12 @@ pub enum Thing {
     Apps,
     /// Abrir una aplicación. Sin `id`, hay que buscarla al ejecutar.
     Launch(apps::App),
+    /// Buscar algo en Spotify, YouTube Music o YouTube.
+    Search(search::Site, String),
+    /// Nunca conserva el texto que pueda acompañar a la orden.
+    YoutubeKey,
+    /// Con `--r`: un video al azar de lo que se busca.
+    Random(search::Site, String),
     Machine,
     Routines,
     /// Ejecutar una rutina que ya existe.
