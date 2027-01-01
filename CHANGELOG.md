@@ -9,6 +9,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - `mst spotify "las mañanitas"`, `mst ytmusic "las mañanitas"` y `mst youtube "gatos"` abren la búsqueda en cada sitio, sin cuentas ni claves. También desde la interfaz de terminal y la ventana. En Windows, Spotify se abre en su aplicación si la tienes.
 - `mst youtube gatos --r` abre un video al azar, del canal si buscas uno por su nombre. Con `ytmusic`, algo de música. Usa la API oficial de YouTube con una clave gratuita tuya, que pones en **Ajustes** o con `mst conectar youtube` y se guarda en el almacén de credenciales del sistema.
 
+### Cambiado
+
+- El ejemplo de **Importar**, **Guardar un ejemplo** es ahora una copia de seguridad con la fecha en el nombre. Funciona en cualquier equipo sin instalar nada; el de antes necesitaba un proyecto web.
+
 ## [1.3.1] - 2026-12-30
 
 ### Cambiado

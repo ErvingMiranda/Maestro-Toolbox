@@ -80,7 +80,7 @@ Dale una carpeta o un script y Maestro propone los pasos. Si el proyecto usa Git
 
 <img src="docs/assets/compartir.png" width="100%" alt="Compartir una rutina de ejemplo: a la izquierda la plantilla, a la derecha el respaldo, y debajo la lista de carpetas y contraseñas que se quitan del archivo.">
 
-La [guía de Rutinas](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Rutinas) explica cómo crear la tuya. Si prefieres escribirla a mano o pedírsela a una IA, el [formato](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Formato-de-rutinas) está documentado campo por campo, con un [ejemplo](docs/ejemplos/mi-web.maestro.json) y un [JSON Schema](docs/esquemas/rutina-1.json).
+La [guía de Rutinas](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Rutinas) explica cómo crear la tuya. Si prefieres escribirla a mano o pedírsela a una IA, el [formato](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Formato-de-rutinas) está documentado campo por campo, con un [ejemplo](docs/ejemplos/copia-de-seguridad.maestro.json) y un [JSON Schema](docs/esquemas/rutina-1.json).
 
 ## Tu equipo, de un vistazo
 
