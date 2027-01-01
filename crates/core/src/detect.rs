@@ -1,6 +1,6 @@
 //! Decide qué es lo que llega. Se ejecuta con cada tecla: rápido, sin red y sin efectos.
 
-use crate::{Shortcut, Thing, apps, calc, formula, routines, shortcut, store};
+use crate::{Shortcut, Thing, apps, calc, formula, routines, search, shortcut, store};
 use std::path::{Path, PathBuf};
 
 const DOC_EXT: &[&str] = &[
@@ -22,6 +22,9 @@ const COMMANDS: &[&str] = &[
     "limites",
     "apps",
     "abrir",
+    "spotify",
+    "ytmusic",
+    "youtube",
     "rutinas",
     "rutina",
     "ejecutar",
@@ -44,6 +47,15 @@ pub fn detect(raw: &str) -> Thing {
         Some((v, r)) => (plain(v), r.trim()),
         None => (low.clone(), ""),
     };
+
+    // Una orden pegada en la bandeja o por una tubería puede incluir la clave.
+    let mut words = low.split_whitespace().peekable();
+    if matches!(words.peek().copied(), Some("mst" | "maestro")) {
+        words.next();
+    }
+    if matches!(words.next(), Some("conectar" | "desconectar")) && words.next() == Some("youtube") {
+        return Thing::YoutubeKey;
+    }
 
     match low.as_str() {
         "ayuda" | "help" | "--help" | "-h" | "/?" => return Thing::Help,
@@ -74,6 +86,26 @@ pub fn detect(raw: &str) -> Thing {
     // Tres palabras o más suelen ser una frase, no una orden: «ver si llueve mañana» es una nota.
     let sentence = s.split_whitespace().count() >= 3;
     if !rest.is_empty() {
+        // Una rutina o una aplicación con ese nombre exacto, como «YouTube Music», va antes que la búsqueda.
+        if let Some(site) = search::Site::parse(&verb)
+            && routines::exact(s).is_empty()
+            && apps::exact(s).is_none()
+        {
+            let is_flag = |w: &&str| w.eq_ignore_ascii_case("--r");
+            if !rest.split_whitespace().any(|w| is_flag(&w)) {
+                return Thing::Search(site, rest.into());
+            }
+            let words: Vec<&str> = rest.split_whitespace().filter(|w| !is_flag(w)).collect();
+            if words.is_empty() {
+                let example = match site {
+                    search::Site::Spotify => "spotify las mañanitas",
+                    search::Site::YtMusic => "ytmusic las mañanitas --r",
+                    search::Site::Youtube => "youtube gatos --r",
+                };
+                return Thing::Unknown(s.into(), Some(example));
+            }
+            return Thing::Random(site, words.join(" "));
+        }
         match verb.as_str() {
             "abrir" | "open" | "lanzar" if !has_doc_ext(rest) && !is_local_file(rest) && is_app(rest, sentence) => {
                 let new = || apps::App { id: String::new(), name: rest.into() };
@@ -134,6 +166,12 @@ pub fn detect(raw: &str) -> Thing {
     }
     if let Some(a) = apps::exact(s) {
         return Thing::Launch(a);
+    }
+    match low.as_str() {
+        "spotify" => return Thing::Unknown(s.into(), Some("spotify las mañanitas")),
+        "ytmusic" => return Thing::Unknown(s.into(), Some("ytmusic las mañanitas")),
+        "youtube" => return Thing::Unknown(s.into(), Some("youtube gatos")),
+        _ => {}
     }
     if !has_doc_ext(s)
         && let Some(f) = formula(s, false)

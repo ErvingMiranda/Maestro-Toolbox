@@ -46,6 +46,8 @@ It's in the Start menu too. For macOS, Linux or building it yourself, see the [i
 | `mst nota buy bread` | Saves a note |
 | `mst tareas` | What you still have due in Moodle |
 | `mst abrir spotify` | Opens that app |
+| `mst spotify "las mañanitas"` | Searches Spotify. Also `mst ytmusic` and `mst youtube` |
+| `mst youtube gatos --r` | Opens a random video, using a free Google API key |
 | `mst equipo` | Processor, memory and disk usage |
 | `mst espacio Downloads` | What takes up space in that folder, largest first |
 | `mst limites` | How much quota you have left in Codex, Claude Code, Antigravity, Copilot or Grok Build, whichever you use |

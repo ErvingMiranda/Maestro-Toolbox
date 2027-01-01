@@ -1007,8 +1007,7 @@ fn give_secrets(id: &str, taken: &[(String, String)]) -> bool {
 
 /// Cómo se llama una contraseña en el almacén, que es uno para todo el sistema. Con otra carpeta de datos, la que diga
 /// `MAESTRO_HOME`, lleva delante de cuál es: probar ahí una rutina no puede leer, cambiar ni borrar las de siempre.
-#[cfg_attr(test, allow(dead_code))]
-fn credential(home: Option<OsString>, id: &str, control: &str) -> String {
+pub(crate) fn credential(home: Option<OsString>, id: &str, control: &str) -> String {
     let home = home.filter(|h| !h.is_empty()).map(PathBuf::from);
     let of = home.map(|h| format!("{}/", short(&steps::future(&h).unwrap_or(h))));
     format!("{}{id}/{control}", of.unwrap_or_default())

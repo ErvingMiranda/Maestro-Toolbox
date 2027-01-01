@@ -11,7 +11,7 @@ const fn entry(title: &'static str, about: &'static str, examples: &'static [&'s
     Entry { title, about, examples }
 }
 
-pub const GUIDE: [Entry; 13] = [
+pub const GUIDE: [Entry; 14] = [
     entry(
         "Un archivo",
         "Ábrelo con el botón Archivo o suéltalo en la ventana. Maestro muestra Markdown, PDF, LaTeX, HTML, CSV, cuadernos de Jupyter, JSON, texto e imágenes; Word, Excel y PowerPoint se abren en su programa.",
@@ -45,6 +45,11 @@ pub const GUIDE: [Entry; 13] = [
     ),
     entry("JSON", "Lo ordena para que se lea y avisa si está mal escrito.", &[r#"{"nombre":"Ana","notas":[9,10]}"#]),
     entry("Un enlace", "Se abre en tu navegador.", &["https://es.wikipedia.org"]),
+    entry(
+        "Música y videos",
+        "Escribe dónde y qué buscas. Spotify se abre en su aplicación si la tienes en Windows; lo demás, en tu navegador. Con --r sale un video al azar: antes, pon tu clave de YouTube en Ajustes.",
+        &["spotify las mañanitas", "ytmusic las mañanitas", "youtube gatos", "youtube gatos --r"],
+    ),
     entry(
         "Tus clases",
         "Lo que tienes en Moodle: tareas, entregas y asistencia.",
