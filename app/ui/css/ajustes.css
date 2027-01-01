@@ -77,6 +77,20 @@
 .own.on {
   border-color: var(--ball);
 }
+.key {
+  max-width: 60ch;
+}
+.key label:not([hidden]) {
+  display: grid;
+  gap: 6px;
+}
+.key input {
+  min-height: 44px;
+  padding: 8px 14px;
+  background: var(--deep);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
 .shortcut {
   align-items: center;
   margin-top: 4px;

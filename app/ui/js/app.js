@@ -61,6 +61,8 @@ async function go() {
   if (!(await think())) return; // la de antes ejecutaría otra cosa
   const a = answer;
   if (!a?.action) return;
+  let mine = turn;
+  const screen = opening;
   try {
     if (a.path && !a.view) return await open(a.path);
     if (a.view) {
@@ -73,12 +75,15 @@ async function go() {
       return;
     }
     const said = await invoke('act', { text: $('q').value });
+    if (mine !== turn || screen !== opening) return;
     clear();
+    mine = turn;
     await refresh();
+    if (mine !== turn || screen !== opening) return;
     bounce();
     card('Listo', said);
   } catch (e) {
-    problem(e);
+    if (screen === opening && mine === turn) problem(e);
   }
 }
 

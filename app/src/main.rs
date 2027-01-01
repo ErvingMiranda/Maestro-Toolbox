@@ -8,7 +8,7 @@ mod machine;
 mod routines;
 mod viewer;
 
-use maestro_core::{Thing, describe, detect, file_name, limits, run, shortcut, store};
+use maestro_core::{Thing, describe, detect, file_name, limits, run, search::Site, shortcut, store};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{Emitter, Manager, WebviewWindow};
@@ -122,6 +122,8 @@ fn think(text: String) -> Option<Answer> {
         Thing::Note(_) => ("text", Some("Guardar")),
         Thing::Theme(_) | Thing::Style(_) => ("big", Some("Aplicar")),
         Thing::Launch(_) => ("big", Some("Abrir")),
+        Thing::Search(..) => ("text", Some("Buscar")),
+        Thing::Random(site, _) if *site != Site::Spotify => ("text", Some("Elegir")),
         Thing::Routine { .. } => ("big", Some("Ejecutar")),
         Thing::Tasks(_)
         | Thing::Attendance
@@ -161,14 +163,18 @@ fn think(text: String) -> Option<Answer> {
     Some(Answer { kind, title, body, action, path, view })
 }
 
-/// Notas, temas, enlaces y aplicaciones. Los documentos van por `read` y copiar lo hace la vista.
+/// Notas, temas, enlaces, búsquedas y aplicaciones. Los documentos van por `read` y copiar lo hace la vista.
 #[tauri::command(async)]
 fn act(text: String) -> Result<String, String> {
     match detect(&text) {
-        t
-        @ (Thing::Note(_) | Thing::Theme(_) | Thing::Style(_) | Thing::Link(_) | Thing::Launch(_) | Thing::Update) => {
-            run(&t)
-        }
+        t @ (Thing::Note(_)
+        | Thing::Theme(_)
+        | Thing::Style(_)
+        | Thing::Link(_)
+        | Thing::Launch(_)
+        | Thing::Search(..)
+        | Thing::Random(..)
+        | Thing::Update) => run(&t),
         _ => Err("Aquí no hay nada que hacer.".into()),
     }
 }
@@ -244,6 +250,8 @@ fn main() {
             home::guide_read,
             home::claude_link,
             home::claude_connect,
+            home::youtube_connected,
+            home::youtube_connect,
             apps::apps,
             apps::app_open,
             apps::app_favorite,

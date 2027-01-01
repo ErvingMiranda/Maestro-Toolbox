@@ -2390,3 +2390,50 @@ test('la contraseña que no se pudo guardar no pasa a la rutina que la reemplaza
     assert.deepEqual([p.of('routine_secret').length, p.of('routine_start').length], [0, 1], how);
   }
 });
+
+test('una búsqueda que termina tarde no borra lo que escribiste después', async () => {
+  for (const failed of [false, true]) {
+    const p = page({
+      think: ({ text }) => ({ title: text, action: 'Elegir', body: text }),
+      state: () => ({ routines: [], favorites: [], recents: [], notes: [] }),
+    });
+    const q = p.ids.get('q');
+    q.value = 'youtube gatos --r';
+    const pending = p.run('go()');
+    await settle();
+    q.value = 'youtube perros';
+    await q.oninput();
+    const [call] = p.of('act');
+    failed ? call.fail('Sin conexión') : call.ok('Listo');
+    await pending;
+    assert.equal(q.value, 'youtube perros');
+    assert.match(texts(p.ids.get('answer')), /youtube perros/);
+  }
+});
+
+test('YouTube espera al almacén y no roba el foco al terminar', async () => {
+  const p = page({});
+  const form = p.run('youtube()');
+  const [status, label, row] = form.children;
+  const [input] = label.children;
+  const [save, drop, link] = row.children;
+  assert.ok(input.disabled && save.disabled && drop.disabled);
+  p.of('youtube_connected')[0].ok(false);
+  await settle();
+  assert.ok(!input.disabled && !save.disabled && drop.hidden);
+  input.value = 'dato-inventado';
+  form.onsubmit({ preventDefault() {} });
+  assert.equal(input.value, '');
+  assert.ok(input.disabled && save.disabled);
+  link.focus();
+  p.of('youtube_connect')[0].ok();
+  await settle();
+  assert.equal(active, link);
+  assert.ok(label.hidden && !drop.hidden);
+  assert.doesNotMatch(texts(status), /dato-inventado/);
+  drop.onclick();
+  assert.equal(p.of('youtube_connect')[1].args.key, null);
+  p.of('youtube_connect')[1].ok();
+  await settle();
+  assert.ok(!label.hidden && drop.hidden);
+});

@@ -44,6 +44,8 @@ También queda en el menú Inicio, por si hoy no tienes ganas de terminal. Para 
 | `mst nota comprar pan` | La guarda. Si escribes tres palabras o más, ni siquiera hace falta `nota` |
 | `mst tareas` | Lo que tienes pendiente en Moodle |
 | `mst abrir spotify` | Abre la aplicación |
+| `mst spotify "las mañanitas"` | Lo busca en Spotify. También `mst ytmusic` y `mst youtube` |
+| `mst youtube gatos --r` | Abre un video al azar, con una clave gratuita de Google |
 | `mst rutina respaldo` | Ejecuta una de tus rutinas |
 | `mst comprobar mia.maestro.json` | Dice si una rutina está bien escrita, sin ejecutarla |
 | `mst equipo` | Cómo van el procesador, la memoria y los discos |
