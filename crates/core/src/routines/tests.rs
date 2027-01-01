@@ -4652,3 +4652,32 @@ fn conectar_una_carpeta_de_red_avisa_de_su_contrasena() {
     // Quitarla, o ver las que hay, no lleva ninguna.
     assert_eq!(warned(3, &["net", "use", "Z:", "/delete"]), 0);
 }
+
+#[test]
+fn la_muestra_sirve_en_cualquier_equipo() {
+    let dir = place("muestra");
+    let (from, to) = (dir.join("origen"), dir.join("destino"));
+    fs::create_dir_all(&from).unwrap();
+    fs::create_dir_all(&to).unwrap();
+    fs::create_dir(from.join("Fotos de ayer")).unwrap();
+    fs::write(from.join("Fotos de ayer/nota.txt"), "hola").unwrap();
+    let previous = to.join("Copia anterior");
+    fs::create_dir(&previous).unwrap();
+    fs::write(previous.join("nota.txt"), "antes").unwrap();
+    let a = arrive(EXAMPLE).unwrap();
+    // Sin programas que instalar y sin proyecto.
+    assert_eq!(a.problem, None);
+    assert!(a.routine.steps.iter().all(|s| s.cmd.is_empty()) && a.routine.repo.is_none());
+    let id = save(a.routine).unwrap();
+    let values = with(&[("origen", &from.to_string_lossy()), ("destino", &to.to_string_lossy())]).values;
+    let v = finish(&start(&id, Setup { values, ..Setup::default() }).unwrap());
+    assert_eq!(v.state, State::Done, "{v:#?}");
+    let mut copies = fs::read_dir(&to).unwrap().map(|e| e.unwrap().path()).filter(|p| p != &previous);
+    let copy = copies.next().unwrap();
+    assert!(copies.next().is_none());
+    let name = copy.file_name().unwrap().to_str().unwrap();
+    assert!(chrono::NaiveDateTime::parse_from_str(name, "Copia %Y-%m-%d_%H-%M-%S").is_ok(), "{name}");
+    assert_eq!(fs::read_to_string(copy.join("Fotos de ayer/nota.txt")).unwrap(), "hola");
+    assert_eq!(fs::read_to_string(from.join("Fotos de ayer/nota.txt")).unwrap(), "hola");
+    assert_eq!(fs::read_to_string(previous.join("nota.txt")).unwrap(), "antes");
+}

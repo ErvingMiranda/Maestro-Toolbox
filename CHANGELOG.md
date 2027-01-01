@@ -2,6 +2,12 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Cambiado
+
+- El ejemplo de **Importar**, **Guardar un ejemplo** es ahora una copia de seguridad con la fecha en el nombre. Funciona en cualquier equipo sin instalar nada; el de antes necesitaba un proyecto web.
+
 ## [1.3.1] - 2026-12-30
 
 ### Cambiado

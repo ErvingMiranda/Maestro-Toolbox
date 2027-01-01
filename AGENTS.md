@@ -27,7 +27,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 npx prettier@3.6.2 --write app/ui app/pruebas             # interfaz
 node --test app/pruebas/ventana.test.js                   # lo que decide la ventana
-cargo run -- comprobar docs/ejemplos/mi-web.maestro.json  # validar una rutina
+cargo run -- comprobar docs/ejemplos/copia-de-seguridad.maestro.json  # validar una rutina
 cargo build -p maestro-app && target/debug/maestro-app    # abrir la ventana
 ```
 
