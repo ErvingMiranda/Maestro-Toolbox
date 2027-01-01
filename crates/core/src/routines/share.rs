@@ -26,7 +26,7 @@ const SCHEMA_URL: &str =
     "https://raw.githubusercontent.com/ErvingMiranda/Maestro-Toolbox/main/docs/esquemas/rutina-1.json";
 /// La referencia del formato. Va dentro del programa para que siempre hable de la versión que tienes.
 const GUIDE: &str = include_str!("../../../../wiki/Formato-de-rutinas.md");
-pub const EXAMPLE: &str = include_str!("../../../../docs/ejemplos/mi-web.maestro.json");
+pub const EXAMPLE: &str = include_str!("../../../../docs/ejemplos/copia-de-seguridad.maestro.json");
 pub const SCHEMA: &str = include_str!("../../../../docs/esquemas/rutina-1.json");
 
 /// Qué hay que poner en un hueco.
@@ -2987,7 +2987,8 @@ fn recibir_no_hereda_nada_y_explica_lo_que_no_entiende() {
     assert_eq!(about, "la segunda");
 
     // Con un hueco se guarda, pero no se ejecuta; al rellenarlo, sí.
-    let a = arrive(EXAMPLE).unwrap();
+    let gapped = r#"{"name":"Con hueco","repo":"{falta:carpeta:El proyecto de la web}","steps":[{"label":"a","kind":"open","target":"https://a.b"}]}"#;
+    let a = arrive(gapped).unwrap();
     assert!(a.problem.is_none() && a.needs.len() == 1, "{a:#?}");
     let id = receive(a.routine, None, &none, None).unwrap();
     let e = super::start(&id, super::Setup::default()).unwrap_err();

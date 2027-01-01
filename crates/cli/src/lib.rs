@@ -2,7 +2,11 @@
 
 mod tui;
 
-use maestro_core::{Thing, claude, detect, run};
+use maestro_core::{Thing, claude, detect, run, youtube};
+use ratatui::crossterm::{
+    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    terminal,
+};
 use std::{
     io::{IsTerminal, Read, Write, stdin, stdout},
     path::Path,
@@ -28,6 +32,8 @@ Escribe algo y Maestro lo resuelve según lo que sea. `maestro` y `mst` son lo m
   mst conectar claude      deja que Maestro lea la cuota de Claude Code (mst desconectar claude lo deshace)
 
   mst abrir spotify        abre una aplicación (mst apps las muestra todas)
+  mst spotify mañanitas    busca en Spotify; también mst ytmusic y mst youtube
+  mst youtube gatos --r    abre un video al azar; también con ytmusic (antes: mst conectar youtube)
   mst rutina respaldo      ejecuta una de tus rutinas en la ventana (mst rutinas las muestra todas)
   mst comprobar mia.json   revisa una rutina escrita a mano, sin guardarla ni ejecutarla
   mst equipo               procesador, memoria, discos y qué programas pesan más
@@ -82,6 +88,21 @@ pub fn main() -> ExitCode {
         };
         return done.map_or_else(|e| fail(&e), |()| say(said));
     }
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["conectar", "youtube"] => {
+            return ask_key()
+                .and_then(|k| youtube::connect(&k))
+                .map_or_else(|e| fail(&e), |()| say("Listo. Prueba con: mst youtube gatos --r"));
+        }
+        ["desconectar", "youtube"] => {
+            return youtube::disconnect().map_or_else(|e| fail(&e), |()| say("Listo. Maestro ya no tiene tu clave."));
+        }
+        // Como argumento quedaría en el historial de la terminal.
+        ["conectar", "youtube", ..] => {
+            return fail("Escribe solo «mst conectar youtube»: la clave te la pido después.");
+        }
+        _ => {}
+    }
     if let [verb, path] = &args[..]
         && verb == "comprobar"
     {
@@ -104,6 +125,47 @@ fn act(t: &Thing) -> ExitCode {
         }
         (_, Ok(s)) => say(&s),
         (_, Err(e)) => fail(&e),
+    }
+}
+
+/// Pide la clave sin mostrarla. Por una tubería, la lee tal cual.
+fn ask_key() -> Result<String, String> {
+    if !stdin().is_terminal() {
+        let mut key = String::new();
+        return match stdin().take(1 << 10).read_to_string(&mut key) {
+            Ok(_) => Ok(key),
+            Err(_) => Err("No pude leer la clave.".into()),
+        };
+    }
+    let _ = say(&format!(
+        "Maestro necesita una clave gratuita de Google para elegir videos al azar.\n\n  1. Activa YouTube Data API v3: {}\n  2. En «Credenciales», crea una clave de API y limítala a esa API.\n\nPégala aquí y pulsa Enter. No se verá al escribirla; Esc cancela.",
+        youtube::CONSOLE
+    ));
+    terminal::enable_raw_mode().map_err(|_| "Esta terminal no deja escribir la clave a escondidas.")?;
+    let key = read_hidden();
+    let _ = terminal::disable_raw_mode();
+    key
+}
+
+fn read_hidden() -> Result<String, String> {
+    let mut key = String::new();
+    loop {
+        let Event::Key(k) = event::read().map_err(|_| "No pude leer la clave.")? else { continue };
+        if k.kind == KeyEventKind::Release {
+            continue;
+        }
+        match k.code {
+            KeyCode::Enter => return Ok(key),
+            KeyCode::Esc => return Err("Cancelado. No cambié nada.".into()),
+            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                return Err("Cancelado. No cambié nada.".into());
+            }
+            KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => key.push(c),
+            KeyCode::Backspace => {
+                key.pop();
+            }
+            _ => {}
+        }
     }
 }
 

@@ -5,6 +5,8 @@ Maestro no tiene telemetría, cuentas propias ni servidor. Lo que haces se queda
 | Cuándo | Con quién |
 | --- | --- |
 | Usas Academia | Tu Moodle, directamente y solo por HTTPS |
+| Buscas con `spotify`, `ytmusic` o `youtube` | Tu navegador o la aplicación de Spotify abre la búsqueda con lo que escribiste. Maestro no se conecta |
+| Añades `--r` a `youtube` o `ytmusic`, o guardas tu clave | La API de YouTube, de Google, con tu clave y lo que buscas |
 | Abres un enlace, o `mst actualizar` | Tu navegador abre esa página |
 | Ejecutas una rutina con un proyecto de Git, o actualizas sus ramas | El servidor de ese proyecto, con las credenciales que Git ya tenga. Para los Pull Requests, también GitHub: con tu sesión si tienes GitHub CLI, y sin identificarte si no |
 | Pides `mst limites` | Los agentes de código que tengas instalados. Cada uno consulta a su propio servicio con su sesión |
@@ -18,6 +20,7 @@ Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicac
 - **Lo que está sonando**: en ningún sitio. En Windows, Inicio le pregunta al sistema el título, el artista y la carátula mientras lo tienes a la vista.
 - **Token de Moodle**: en el almacén de credenciales del sistema, y solo si pediste recordar la sesión.
 - **Dirección de tu Moodle y usuario**: en `academia.json`, en la misma carpeta de datos, si recordaste la sesión.
+- **Clave de YouTube**: en el almacén de credenciales del sistema. Se quita en Ajustes o con `mst desconectar youtube`.
 - **Contraseña de Moodle**: en ningún sitio.
 - **Cuota de Claude Code**: porcentajes y horas, si [[conectaste Claude Code|Limites]]. Maestro cambia entonces una clave de su `settings.json`, con tu permiso, y deja una copia al lado.
 - **Rutinas**: sus pasos, lo que elegiste y lo que escribieron las últimas 20 ejecuciones de cada una, en `rutinas`, dentro de la carpeta de datos. Las contraseñas de una rutina van al almacén de credenciales, se tapan en los registros y se borran con ella.
@@ -30,7 +33,7 @@ Nada más. Ver documentos, calcular, tomar notas, medir el equipo, abrir aplicac
 - Los archivos HTML se ven aislados, con los scripts apagados y sin acceso a internet.
 - Un Markdown solo puede cargar imágenes que estén junto a él. Ni internet ni carpetas de red.
 - Mientras escribes, Maestro no consulta rutas de red como `\\servidor\carpeta`. Solo lo hace si pides abrir una. Windows podría enviar tus credenciales a ese servidor.
-- Los enlaces solo se abren si son `http` o `https`. Office se abre con tu aplicación; un ejecutable, nunca.
+- Los enlaces solo se abren si son `http` o `https`. La única excepción es la búsqueda de Spotify, que arma el propio Maestro. Office se abre con tu aplicación; un ejecutable, nunca.
 - LaTeX solo se compila cuando pulsas el botón.
 - Un cuaderno de Jupyter se muestra con sus resultados guardados. No se ejecuta y el HTML que traiga se omite.
 

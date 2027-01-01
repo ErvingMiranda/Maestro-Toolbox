@@ -2,6 +2,17 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.4.0] - 2027-01-01
+
+### Añadido
+
+- `mst spotify "las mañanitas"`, `mst ytmusic "las mañanitas"` y `mst youtube "gatos"` abren la búsqueda en cada sitio, sin cuentas ni claves. También desde la interfaz de terminal y la ventana. En Windows, Spotify se abre en su aplicación si la tienes.
+- `mst youtube gatos --r` abre un video al azar, del canal si buscas uno por su nombre. Con `ytmusic`, algo de música. Usa la API oficial de YouTube con una clave gratuita tuya, que pones en **Ajustes** o con `mst conectar youtube` y se guarda en el almacén de credenciales del sistema.
+
+### Cambiado
+
+- El ejemplo de **Importar**, **Guardar un ejemplo** es ahora una copia de seguridad con la fecha en el nombre. Funciona en cualquier equipo sin instalar nada; el de antes necesitaba un proyecto web.
+
 ## [1.3.1] - 2026-12-30
 
 ### Cambiado
@@ -108,7 +119,8 @@ Primera versión en Rust.
 - **Delegar** y la agenda clásica con token manual, en Academia.
 - LuaLaTeX, `latexmk` y la opción `--engine`.
 
-[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.3.1...HEAD
+[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.1.1...v1.2.0

@@ -17,7 +17,7 @@ Maestro es **una sola bandeja** para las cosas pequeñas del día: ver un docume
 
 ## Pruébalo
 
-1. Descarga `Maestro_1.3.1_x64-setup.exe` de la [última versión](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest). Es para Windows 10 y 11, y se instala sin permisos de administrador.
+1. Descarga `Maestro_1.4.0_x64-setup.exe` de la [última versión](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest). Es para Windows 10 y 11, y se instala sin permisos de administrador.
 2. Ejecútalo. Todavía no está firmado, así que SmartScreen puede avisarte. [Aquí explico cómo comprobar el archivo](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Instalacion#el-aviso-de-smartscreen).
 3. Abre una terminal **nueva** y dale algo:
 
@@ -44,6 +44,8 @@ También queda en el menú Inicio, por si hoy no tienes ganas de terminal. Para 
 | `mst nota comprar pan` | La guarda. Si escribes tres palabras o más, ni siquiera hace falta `nota` |
 | `mst tareas` | Lo que tienes pendiente en Moodle |
 | `mst abrir spotify` | Abre la aplicación |
+| `mst spotify "las mañanitas"` | Lo busca en Spotify. También `mst ytmusic` y `mst youtube` |
+| `mst youtube gatos --r` | Abre un video al azar, con una clave gratuita de Google |
 | `mst rutina respaldo` | Ejecuta una de tus rutinas |
 | `mst comprobar mia.maestro.json` | Dice si una rutina está bien escrita, sin ejecutarla |
 | `mst equipo` | Cómo van el procesador, la memoria y los discos |
@@ -78,7 +80,7 @@ Dale una carpeta o un script y Maestro propone los pasos. Si el proyecto usa Git
 
 <img src="docs/assets/compartir.png" width="100%" alt="Compartir una rutina de ejemplo: a la izquierda la plantilla, a la derecha el respaldo, y debajo la lista de carpetas y contraseñas que se quitan del archivo.">
 
-La [guía de Rutinas](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Rutinas) explica cómo crear la tuya. Si prefieres escribirla a mano o pedírsela a una IA, el [formato](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Formato-de-rutinas) está documentado campo por campo, con un [ejemplo](docs/ejemplos/mi-web.maestro.json) y un [JSON Schema](docs/esquemas/rutina-1.json).
+La [guía de Rutinas](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Rutinas) explica cómo crear la tuya. Si prefieres escribirla a mano o pedírsela a una IA, el [formato](https://github.com/ErvingMiranda/Maestro-Toolbox/wiki/Formato-de-rutinas) está documentado campo por campo, con un [ejemplo](docs/ejemplos/copia-de-seguridad.maestro.json) y un [JSON Schema](docs/esquemas/rutina-1.json).
 
 ## Tu equipo, de un vistazo
 

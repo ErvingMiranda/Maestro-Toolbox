@@ -4,7 +4,7 @@ Una rutina es un archivo JSON en UTF-8. Al compartirla se llama `algo.maestro.js
 
 Ayudas para escribirla:
 
-- Un [ejemplo listo para cambiar](https://github.com/ErvingMiranda/Maestro-Toolbox/blob/main/docs/ejemplos/mi-web.maestro.json). En Maestro: **Rutinas**, **Importar**, **Guardar un ejemplo**.
+- Un [ejemplo listo para cambiar](https://github.com/ErvingMiranda/Maestro-Toolbox/blob/main/docs/ejemplos/copia-de-seguridad.maestro.json). En Maestro: **Rutinas**, **Importar**, **Guardar un ejemplo**.
 - Un [JSON Schema](https://raw.githubusercontent.com/ErvingMiranda/Maestro-Toolbox/main/docs/esquemas/rutina-1.json): una descripción del formato que entienden editores como Visual Studio Code. Si la primera línea de tu archivo es `"$schema"`, el editor completa los campos y marca los errores.
 - `mst comprobar mi-rutina.maestro.json` dice si es válida y qué le falta en este equipo, sin guardarla ni ejecutarla.
 

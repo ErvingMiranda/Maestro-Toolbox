@@ -1,7 +1,7 @@
-//! Lo que acompaña a la bandeja: qué suena, la guía y la conexión con Claude Code.
+//! Lo que acompaña a la bandeja: qué suena, la guía y las conexiones con Claude Code y YouTube.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use maestro_core::{claude, guide, media};
+use maestro_core::{claude, guide, media, youtube};
 
 #[tauri::command(async)]
 pub fn playing() -> Option<media::Playing> {
@@ -27,4 +27,16 @@ pub fn claude_link() -> claude::Link {
 #[tauri::command(async)]
 pub fn claude_connect(on: bool) -> Result<(), String> {
     if on { claude::connect() } else { claude::disconnect() }
+}
+
+/// Dice si hay clave. La clave no vuelve nunca a la interfaz.
+#[tauri::command(async)]
+pub fn youtube_connected() -> Result<bool, String> {
+    youtube::connected()
+}
+
+/// Sin clave, quita la que hubiera.
+#[tauri::command(async)]
+pub fn youtube_connect(key: Option<String>) -> Result<(), String> {
+    key.map_or_else(youtube::disconnect, |k| youtube::connect(&k))
 }

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ErvingMiranda/Maestro-Toolbox/main/docs/esquemas/rutina-1.json",
+  "maestro": 1,
+  "name": "Copia de seguridad",
+  "about": "Copia una carpeta a otro sitio con la fecha en el nombre. No cambia el original ni reemplaza las copias anteriores.",
+  "controls": [
+    {
+      "id": "origen",
+      "label": "Qué carpeta",
+      "help": "Por ejemplo, la de tus documentos",
+      "kind": "folder"
+    },
+    {
+      "id": "destino",
+      "label": "Dónde guardar la copia",
+      "help": "Otra carpeta, un disco externo o una memoria USB",
+      "kind": "folder"
+    }
+  ],
+  "steps": [
+    {
+      "label": "Copiar",
+      "kind": "copy",
+      "from": "{origen}",
+      "to": "{destino}/Copia {ahora}"
+    }
+  ]
+}

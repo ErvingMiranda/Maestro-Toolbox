@@ -93,6 +93,29 @@ La tubería acepta cualquier texto UTF-8, no solo JSON, hasta 16 MiB.
 
 Se crean en la ventana. Mira [[Rutinas|Rutinas]] y, para escribirlas a mano, [[su formato|Formato-de-rutinas]].
 
+## Música y videos
+
+| Escribes | Qué pasa |
+| --- | --- |
+| `mst spotify "las mañanitas"` | Lo busca en Spotify: en la aplicación si la tienes en Windows; si no, en el navegador |
+| `mst ytmusic "las mañanitas"` | Lo busca en YouTube Music, en el navegador. También vale `ytMusic` |
+| `mst youtube "gatos"` | Lo busca en YouTube, en el navegador |
+| `mst youtube gatos --r` | Abre un video al azar. Si encuentra un canal con ese nombre y videos disponibles, elige uno suyo. Si no, usa los resultados generales |
+| `mst ytmusic las mañanitas --r` | Lo mismo, con música y en YouTube Music |
+| `mst conectar youtube` | Pide la clave que necesita `--r`. `mst desconectar youtube` la quita |
+
+Sin `--r`, Maestro abre la búsqueda y tú eliges qué suena: no necesita cuentas ni claves. Si el nombre completo coincide con una rutina o aplicación conocida, Maestro la abre. Para guardar una búsqueda como nota, usa `mst nota youtube …`.
+
+### Preparar `--r`
+
+YouTube pide una clave para consultar sus videos desde un programa. Maestro no trae ninguna: cada persona usa la suya. Es gratuita y se crea una sola vez:
+
+1. En Google Cloud, crea un proyecto y activa [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com).
+2. En **Credenciales**, crea una clave de API y limítala a esa API.
+3. Ponla en **Ajustes → Videos al azar**, en la ventana, o con `mst conectar youtube`. Maestro la comprueba antes de guardarla. Pega la clave solo cuando te la pida, nunca junto al comando.
+
+Por defecto, YouTube permite 100 búsquedas al día por proyecto. Cada `--r` gasta una, o dos si buscas un canal. El azar sale de hasta 50 videos por consulta, así que en un canal grande no entran todos. En Spotify no funciona: pediría conectar tu cuenta.
+
 ## Equipo y aplicaciones
 
 | Escribes | Qué pasa |

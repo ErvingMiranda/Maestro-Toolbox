@@ -123,7 +123,7 @@ pub fn routine_export_save(
 pub fn routine_sample(window: WebviewWindow, schema: bool) -> Result<Option<String>, String> {
     match schema {
         true => write(&window, "rutina-1.schema.json", core::SCHEMA),
-        false => write(&window, "mi-web.maestro.json", core::EXAMPLE),
+        false => write(&window, "copia-de-seguridad.maestro.json", core::EXAMPLE),
     }
 }
 

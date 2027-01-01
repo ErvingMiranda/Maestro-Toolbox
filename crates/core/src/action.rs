@@ -1,7 +1,8 @@
 //! Qué se muestra de cada cosa y qué se hace con ella.
 
 use crate::{
-    Shortcut, Thing, academia, apps, file_name, limits, machine, routines, say, shortcut, space, store, system, when,
+    Shortcut, Thing, academia, apps, file_name, limits, machine, routines, say, search, shortcut, space, store, system,
+    when,
 };
 
 /// Lo que la interfaz muestra antes de actuar: título corto y contenido.
@@ -21,6 +22,15 @@ pub fn describe(t: &Thing) -> (&'static str, String) {
         Thing::Notes => ("Tus notas", "Enter para verlas.".into()),
         Thing::Apps => ("Tus aplicaciones", "Enter para verlas.".into()),
         Thing::Launch(a) => ("Una aplicación", a.name.clone()),
+        Thing::YoutubeKey => (
+            "Clave de YouTube",
+            "Usa Ajustes o escribe mst conectar youtube en la terminal. Pega la clave solo cuando se te pida.".into(),
+        ),
+        Thing::Search(site, q) => ("Una búsqueda", format!("«{q}» en {}", site.name())),
+        Thing::Random(search::Site::Spotify, _) => {
+            ("En Spotify no puedo elegir al azar", "Quita --r y te abro la búsqueda, o prueba con ytmusic.".into())
+        }
+        Thing::Random(site, q) => ("Un video al azar", format!("«{q}» en {}", site.name())),
         Thing::Machine => ("Tu equipo", "Enter para ver procesador, memoria y discos.".into()),
         Thing::Routines => ("Tus rutinas", "Enter para verlas.".into()),
         Thing::Routine { name, .. } => ("Una rutina", name.clone()),
@@ -97,6 +107,8 @@ pub fn run(t: &Thing) -> Result<String, String> {
             system::open_window(Some(format!("--rutina={id}").as_ref())).map(|_| format!("Ejecutando {name}"))
         }
         Thing::Launch(a) => apps::open(a),
+        Thing::Search(site, q) => search::open(*site, q),
+        Thing::Random(site, q) if *site != search::Site::Spotify => search::open_random(*site, q),
         Thing::Machine => machine::read().map(|m| say::machine(&m)),
         Thing::Space(p) => {
             let root = p.clone().unwrap_or_else(space::default_root);
@@ -106,7 +118,12 @@ pub fn run(t: &Thing) -> Result<String, String> {
         Thing::Update => {
             system::open_url(RELEASES).map(|_| format!("Tienes la {}. Abriendo {RELEASES}", env!("CARGO_PKG_VERSION")))
         }
-        Thing::MissingDoc(_) | Thing::BadJson | Thing::Unknown(..) | Thing::WhichRoutine(_) => {
+        Thing::MissingDoc(_)
+        | Thing::BadJson
+        | Thing::Unknown(..)
+        | Thing::WhichRoutine(_)
+        | Thing::Random(..)
+        | Thing::YoutubeKey => {
             let (title, body) = describe(t);
             Err(format!("{title}: {body}"))
         }

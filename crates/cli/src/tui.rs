@@ -169,6 +169,8 @@ impl Tui {
                 | Thing::Space(_)
                 | Thing::Apps
                 | Thing::Launch(_)
+                | Thing::Search(..)
+                | Thing::Random(..)
         ) {
             let (tx, rx) = mpsc::channel();
             thread::spawn(move || tx.send(run(&thing)));
