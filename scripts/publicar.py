@@ -1,0 +1,226 @@
+"""Publica la versión que Cargo declara en main. Lo usa .github/workflows/release.yml.
+
+validar                   decide si hay que publicar (solo lee)
+preparar ORIGEN DESTINO   reúne los instaladores y escribe SHA256SUMS.txt
+publicar DESTINO          crea la etiqueta y la release; vuelve a mirar GitHub antes
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+ESTABLE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+SUMAS = "SHA256SUMS.txt"
+
+
+class Rechazo(Exception):
+    pass
+
+
+def instaladores(version):
+    finales = ("aarch64.dmg", "amd64.AppImage", "amd64.deb", "x64-setup.exe")
+    return [f"Maestro_{version}_{final}" for final in finales]
+
+
+def numeros(version):
+    return tuple(map(int, version.split(".")))
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], encoding="utf-8").strip()
+
+
+def gh(*args):
+    return subprocess.run(["gh", *args], check=True, capture_output=True, encoding="utf-8").stdout
+
+
+def api(ruta, *args):
+    return json.loads(gh("api", ruta, *args))
+
+
+def listado(ruta):
+    return [cosa for pagina in api(ruta, "--paginate", "--slurp") for cosa in pagina]
+
+
+def candidato():
+    """El commit del push a main que se está ejecutando, o nada."""
+    evento, ref, sha = (os.environ.get(f"GITHUB_{n}", "") for n in ("EVENT_NAME", "REF", "SHA"))
+    if evento != "push" or ref != "refs/heads/main":
+        raise Rechazo(f"Solo se publica con un push a main, no con «{evento}» en «{ref}».")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha) or git("rev-parse", "HEAD") != sha:
+        raise Rechazo("La copia de trabajo no es el commit del push. Vuelve a ejecutar desde main.")
+    return sha
+
+
+def version_de(sha):
+    """La versión de Cargo, comprobando que todos los manifiestos dicen lo mismo."""
+
+    def leer(ruta):
+        return git("show", f"{sha}:{ruta}")
+
+    espacio = tomllib.loads(leer("Cargo.toml"))["workspace"]
+    version = espacio["package"]["version"]
+    if not ESTABLE.fullmatch(version):
+        raise Rechazo(f"«{version}» no es una versión estable X.Y.Z. Corrígela en Cargo.toml.")
+    nombres = set()
+    for miembro in espacio["members"]:
+        paquete = tomllib.loads(leer(f"{miembro}/Cargo.toml"))["package"]
+        if paquete.get("version") != {"workspace": True}:
+            raise Rechazo(f"{miembro}/Cargo.toml debe llevar «version.workspace = true».")
+        nombres.add(paquete["name"])
+    propios = {p["name"]: p["version"] for p in tomllib.loads(leer("Cargo.lock"))["package"] if "source" not in p}
+    if propios != dict.fromkeys(nombres, version):
+        raise Rechazo(f"Cargo.lock no dice {version} en los paquetes propios. Ejecuta `cargo check` y confírmalo.")
+    for ruta in git("ls-tree", "--name-only", sha, "app/").splitlines():
+        if re.fullmatch(r"app/tauri[^/]*\.json", ruta) and json.loads(leer(ruta)).get("version", version) != version:
+            raise Rechazo(f"{ruta} declara otra versión. Quítala: Tauri toma la de Cargo.")
+    return version
+
+
+def es_anterior(commit, sha):
+    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, sha], capture_output=True).returncode == 0
+
+
+def decidir(repo, version, sha):
+    """True: hay que publicar. False: ya está publicada. Rechazo: que lo mire una persona.
+
+    Los borradores solo se ven con permiso de escritura, así que `publicar` vuelve a preguntar.
+    """
+    etiqueta = f"v{version}"
+    etiquetas = {t["name"]: t["commit"]["sha"] for t in listado(f"repos/{repo}/tags")}
+    releases = [r for r in listado(f"repos/{repo}/releases") if r["tag_name"] == etiqueta]
+    donde = etiquetas.get(etiqueta)
+    publicada = next((r for r in releases if not r["draft"]), None)
+
+    if publicada:
+        completos = {a["name"] for a in publicada["assets"] if a["state"] == "uploaded" and a["size"]}
+        faltan = sorted({*instaladores(version), SUMAS} - completos)
+        if donde is None or faltan or publicada["prerelease"]:
+            raise Rechazo(f"La release {etiqueta} está incompleta (faltan: {faltan}). Revísala a mano.")
+        if donde == sha:
+            return False
+
+    anteriores = [numeros(n[1:]) for n in etiquetas if n.startswith("v") and ESTABLE.fullmatch(n[1:])]
+    if anteriores and max(anteriores) > numeros(version):
+        mayor = ".".join(map(str, max(anteriores)))
+        raise Rechazo(f"{version} es anterior a la {mayor}, que ya tiene etiqueta. Sube la versión.")
+
+    if publicada:
+        if es_anterior(donde, sha):
+            return False
+        raise Rechazo(f"{etiqueta} se publicó desde {donde}, que no está antes de este commit.")
+    if releases:
+        raise Rechazo(
+            f"Hay un borrador de {etiqueta}. Revísalo, bórralo (no la etiqueta) y repite los trabajos fallidos."
+        )
+    if donde not in (None, sha):
+        raise Rechazo(
+            f"{etiqueta} apunta a {donde} y no tiene release. Repite la ejecución de ese commit o sube la versión."
+        )
+    return True
+
+
+def sumar(ruta):
+    with open(ruta, "rb") as archivo:
+        return hashlib.file_digest(archivo, "sha256").hexdigest()
+
+
+def preparar(version, origen, destino):
+    """Aplana lo descargado: tienen que ser exactamente los cuatro instaladores, y no vacíos."""
+    hallados = [r for r in Path(origen).rglob("*") if not r.is_dir()]
+    nombres = sorted(r.name for r in hallados)
+    if nombres != sorted(instaladores(version)):
+        raise Rechazo(f"Los instaladores no son los esperados: {nombres}.")
+    if any(r.is_symlink() or not r.stat().st_size for r in hallados):
+        raise Rechazo("Hay un instalador vacío o que es un enlace.")
+    destino = Path(destino)
+    destino.mkdir()
+    for ruta in hallados:
+        shutil.copyfile(ruta, destino / ruta.name)
+    sumas = "".join(f"{sumar(destino / n)}  {n}\n" for n in nombres)
+    (destino / SUMAS).write_text(sumas, encoding="utf-8", newline="\n")
+
+
+def publicar(repo, version, sha, carpeta):
+    etiqueta = f"v{version}"
+    archivos = [Path(carpeta) / n for n in (*instaladores(version), SUMAS)]
+    locales = {a.name: sumar(a) for a in archivos}
+    if api(f"repos/{repo}/compare/{sha}...main")["status"] not in ("identical", "ahead"):
+        raise Rechazo(f"{sha} ya no está en main.")
+    if not decidir(repo, version, sha):
+        print(f"{etiqueta} ya está publicada; no se toca.")
+        return
+
+    def apunta_aqui():
+        if api(f"repos/{repo}/commits/refs/tags/{etiqueta}")["sha"] != sha:
+            raise Rechazo(f"{etiqueta} no apunta a {sha}. No se publica.")
+
+    if etiqueta not in {t["name"] for t in listado(f"repos/{repo}/tags")}:
+        bot = "github-actions[bot]"
+        campos = {
+            "tag": etiqueta,
+            "message": f"Maestro {version}",
+            "object": sha,
+            "type": "commit",
+            "tagger[name]": bot,
+            "tagger[email]": f"41898282+{bot}@users.noreply.github.com",
+        }
+        objeto = api(
+            f"repos/{repo}/git/tags", "--method", "POST", *(x for k, v in campos.items() for x in ("-f", f"{k}={v}"))
+        )
+        # Solo crea: si la etiqueta apareció entretanto, GitHub responde con un error y no la mueve.
+        api(
+            f"repos/{repo}/git/refs",
+            "--method", "POST", "-f", f"ref=refs/tags/{etiqueta}", "-f", f"sha={objeto['sha']}",
+        )
+    apunta_aqui()
+
+    # Primero borrador: nadie ve la versión hasta que lo subido coincide con lo compilado.
+    gh(
+        "release", "create", etiqueta, *map(str, archivos), "--repo", repo,
+        "--verify-tag", "--draft", "--title", f"Maestro {version}", "--generate-notes",
+    )
+    with tempfile.TemporaryDirectory() as bajada:
+        gh("release", "download", etiqueta, "--repo", repo, "--dir", bajada)
+        if {a.name: sumar(a) for a in Path(bajada).iterdir()} != locales:
+            raise Rechazo(f"Lo subido no coincide con lo compilado. {etiqueta} queda en borrador.")
+    apunta_aqui()
+    gh("release", "edit", etiqueta, "--repo", repo, "--draft=false", "--latest")
+    print(f"Publicada {etiqueta} en {sha}.")
+
+
+def main(args):
+    sha = candidato()
+    version = version_de(sha)
+    if args[0] == "preparar":
+        preparar(version, *args[1:])
+        return
+    repo = os.environ["GITHUB_REPOSITORY"]
+    if args[0] == "publicar":
+        publicar(repo, version, sha, args[1])
+        return
+    if args != ["validar"]:
+        raise Rechazo(__doc__)
+    hace_falta = decidir(repo, version, sha)
+    print(f"v{version} en {sha}: {'se publicará' if hace_falta else 'ya está publicada; solo se comprueba'}.")
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as salida:
+        salida.write(f"publicar={'true' if hace_falta else 'false'}\n")
+
+
+if __name__ == "__main__":
+    # Los mensajes llevan tildes y la consola de Windows no siempre es UTF-8.
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+    try:
+        main(sys.argv[1:])
+    except Rechazo as error:
+        sys.exit(f"::error::{error}")
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"::error::Falló {' '.join(error.cmd[:3])}: {error.stderr}")

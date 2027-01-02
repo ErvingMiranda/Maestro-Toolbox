@@ -49,9 +49,25 @@ docs: aclara la instalación en Linux
 chore: actualiza dependencias
 ```
 
+## Publicar una versión
+
+Se publica sola. Sube la versión en `Cargo.toml` (`[workspace.package]`), actualiza `Cargo.lock` y el CHANGELOG, y lleva el cambio a `main`. **No crees la etiqueta a mano.** [release.yml](.github/workflows/release.yml) pasa las pruebas, compila los instaladores y crea la etiqueta `vX.Y.Z` en ese commit junto con la release. Un push a `main` con una versión ya publicada solo pasa las pruebas.
+
+Si falla, no se mueve ni se borra ninguna etiqueta ni release publicada:
+
+| Qué pasó | Qué hacer |
+| --- | --- |
+| Falló una prueba, un instalador o la red | En la ejecución, **Re-run failed jobs**. Usa el mismo commit y sigue donde quedó, aunque la etiqueta ya exista. GitHub lo permite durante 30 días. |
+| Quedó un borrador de release | Revísalo, borra solo el borrador y repite los trabajos fallidos. |
+| La etiqueta está en otro commit y no hay release | Repite la ejecución de aquel commit. Si ya no se puede, sube la versión. |
+| GitHub no deja crear la etiqueta (403) | Créala a mano en el commit de esa ejecución y repite los trabajos fallidos. |
+| El fallo está en el código | Arréglalo y llévalo a `main`: si la versión no llegó a publicarse y no tiene etiqueta, sale con el commit nuevo. |
+
+Las reglas están en [scripts/publicar.py](scripts/publicar.py) y se prueban sin publicar nada con `python -m unittest discover -s scripts`.
+
 ## Publicar la wiki
 
-La wiki se escribe en `wiki/`, para que cada cambio se revise junto con el código. La que se lee en GitHub es otro repositorio y **no se actualiza sola**: se copia al publicar una versión, cuando el cambio ya está en `main` y la etiqueta creada. Antes hablaría de cosas que nadie puede descargar, y sus imágenes, que apuntan a `main`, no existirían.
+La wiki se escribe en `wiki/`, para que cada cambio se revise junto con el código. La que se lee en GitHub es otro repositorio y **no se actualiza sola**: se copia al publicar una versión, cuando la versión ya está publicada. Antes hablaría de cosas que nadie puede descargar, y sus imágenes, que apuntan a `main`, no existirían.
 
 Desde la raíz del repositorio, en `main` y al día:
 
