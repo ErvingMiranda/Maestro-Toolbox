@@ -1,6 +1,6 @@
 ## Windows 10 y 11
 
-1. Abre la [última versión publicada](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest) y descarga el instalador, `Maestro_1.4.0_x64-setup.exe` (el número cambia con cada versión).
+1. Abre la [última versión publicada](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest) y descarga el instalador, `Maestro_1.4.1_x64-setup.exe` (el número cambia con cada versión).
 2. Ejecútalo. Se instala solo para tu usuario y no pide permisos de administrador.
 3. Si aparece el aviso azul de SmartScreen, lee la sección siguiente.
 4. Al terminar tendrás **Maestro** en el menú Inicio, y los comandos `mst` y `maestro` en el PATH.
@@ -18,13 +18,13 @@ El instalador no tiene firma de código, así que Windows puede decir que proteg
 Para ir un paso más allá, compara el archivo con `SHA256SUMS.txt`, publicado en la misma página:
 
 ```powershell
-Get-FileHash .\Maestro_1.4.0_x64-setup.exe
+Get-FileHash .\Maestro_1.4.1_x64-setup.exe
 ```
 
 Si usas [GitHub CLI](https://cli.github.com), esta orden comprueba que el archivo se construyó en GitHub a partir de este repositorio:
 
 ```powershell
-gh attestation verify .\Maestro_1.4.0_x64-setup.exe --repo ErvingMiranda/Maestro-Toolbox
+gh attestation verify .\Maestro_1.4.1_x64-setup.exe --repo ErvingMiranda/Maestro-Toolbox
 ```
 
 Y si prefieres no confiar en un instalador sin firmar, [compílalo tú](#compilar-desde-el-código).
@@ -84,7 +84,9 @@ cp target/release/mst target/release/maestro target/release/maestro-app ~/.local
 
 `mst actualizar` te dice qué versión tienes y abre la página de Releases. Descarga el instalador nuevo y ejecútalo encima. Maestro no se actualiza solo ni comprueba versiones por su cuenta.
 
-Cierra Maestro antes. En Windows, el instalador pregunta si quitar primero la versión anterior: elige **No desinstalar** y conservarás también el icono que tengas anclado en la barra de tareas. Con cualquiera de las dos opciones siguen ahí tus notas, ajustes, favoritas, rutinas y el atajo de teclado.
+Cierra la ventana y los comandos `mst` y `maestro` antes de instalar. Si siguen abiertos, el modo silencioso puede dejar archivos de la versión anterior sin avisar. Usa el asistente y vuelve a abrir la terminal al terminar. Desde la 1.4.1 el instalador conserva el orden del PATH al actualizar en la misma carpeta y recuerda el atajo también en modo silencioso.
+
+En Windows, el instalador pregunta si quitar primero la versión anterior: elige **No desinstalar** y conservarás también el icono que tengas anclado en la barra de tareas. Con cualquiera de las dos opciones siguen ahí tus notas, ajustes, favoritas, rutinas y el atajo de teclado.
 
 ## Desinstalar
 

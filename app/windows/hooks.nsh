@@ -25,7 +25,20 @@ Function MaestroAnotaAtajo
     FileClose $0
   ${EndIf}
 FunctionEnd
-!define MUI_CUSTOMFUNCTION_GUIINIT MaestroAnotaAtajo
+Function MaestroAntesDeActualizar
+  Call MaestroAnotaAtajo
+  ; Si el asistente quita la versión anterior, su desinstalador también quita la entrada.
+  InitPluginsDir
+  !insertmacro MAESTRO_PATH remember
+FunctionEnd
+!define MUI_CUSTOMFUNCTION_GUIINIT MaestroAntesDeActualizar
+
+!macro NSIS_HOOK_PREINSTALL
+  ; En modo silencioso NSIS omite la inicialización de la ventana.
+  ${If} ${Silent}
+    Call MaestroAnotaAtajo
+  ${EndIf}
+!macroend
 
 !macro NSIS_HOOK_POSTINSTALL
   InitPluginsDir
