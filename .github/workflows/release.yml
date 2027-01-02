@@ -4,7 +4,7 @@ on:
     branches: [main]
 permissions:
   contents: read
-# Una publicación cada vez: las demás esperan en cola y ninguna se cancela.
+# Una publicación cada vez, sin interrumpir la activa. Las demás esperan; si pasan de 100, GitHub las cancela.
 concurrency:
   group: publicar-version
   queue: max

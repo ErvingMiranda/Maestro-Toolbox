@@ -3,6 +3,9 @@
 validar                   decide si hay que publicar (solo lee)
 preparar ORIGEN DESTINO   reúne los instaladores y escribe SHA256SUMS.txt
 publicar DESTINO          crea la etiqueta y la release; vuelve a mirar GitHub antes
+
+GitHub no deja comprobar y publicar en una sola operación. Mientras corre el flujo, solo él
+escribe etiquetas v* y releases; lo que otro cambie se detecta hasta la última lectura.
 """
 
 import hashlib
@@ -37,8 +40,11 @@ def git(*args):
     return subprocess.check_output(["git", *args], encoding="utf-8").strip()
 
 
-def gh(*args):
-    return subprocess.run(["gh", *args], check=True, capture_output=True, encoding="utf-8").stdout
+def gh(*args, salida=None):
+    """Con `salida`, la respuesta va tal cual a ese archivo."""
+    return subprocess.run(
+        ["gh", *args], check=True, stdout=salida or subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8"
+    ).stdout
 
 
 def api(ruta, *args):
@@ -84,6 +90,17 @@ def version_de(sha):
     return version
 
 
+def etiquetas_de(repo):
+    return {t["name"]: t["commit"]["sha"] for t in listado(f"repos/{repo}/tags")}
+
+
+def exigir_la_mayor(version, etiquetas):
+    otras = [numeros(n[1:]) for n in etiquetas if n.startswith("v") and ESTABLE.fullmatch(n[1:])]
+    if otras and max(otras) > numeros(version):
+        mayor = ".".join(map(str, max(otras)))
+        raise Rechazo(f"{version} es anterior a la {mayor}, que ya tiene etiqueta. Sube la versión.")
+
+
 def es_anterior(commit, sha):
     return subprocess.run(["git", "merge-base", "--is-ancestor", commit, sha], capture_output=True).returncode == 0
 
@@ -94,7 +111,7 @@ def decidir(repo, version, sha):
     Los borradores solo se ven con permiso de escritura, así que `publicar` vuelve a preguntar.
     """
     etiqueta = f"v{version}"
-    etiquetas = {t["name"]: t["commit"]["sha"] for t in listado(f"repos/{repo}/tags")}
+    etiquetas = etiquetas_de(repo)
     releases = [r for r in listado(f"repos/{repo}/releases") if r["tag_name"] == etiqueta]
     donde = etiquetas.get(etiqueta)
     publicada = next((r for r in releases if not r["draft"]), None)
@@ -107,10 +124,7 @@ def decidir(repo, version, sha):
         if donde == sha:
             return False
 
-    anteriores = [numeros(n[1:]) for n in etiquetas if n.startswith("v") and ESTABLE.fullmatch(n[1:])]
-    if anteriores and max(anteriores) > numeros(version):
-        mayor = ".".join(map(str, max(anteriores)))
-        raise Rechazo(f"{version} es anterior a la {mayor}, que ya tiene etiqueta. Sube la versión.")
+    exigir_la_mayor(version, etiquetas)
 
     if publicada:
         if es_anterior(donde, sha):
@@ -150,8 +164,8 @@ def preparar(version, origen, destino):
 
 def publicar(repo, version, sha, carpeta):
     etiqueta = f"v{version}"
-    archivos = [Path(carpeta) / n for n in (*instaladores(version), SUMAS)]
-    locales = {a.name: sumar(a) for a in archivos}
+    archivos = {n: Path(carpeta) / n for n in (*instaladores(version), SUMAS)}
+    compilado = {n: (ruta.stat().st_size, f"sha256:{sumar(ruta)}") for n, ruta in archivos.items()}
     if api(f"repos/{repo}/compare/{sha}...main")["status"] not in ("identical", "ahead"):
         raise Rechazo(f"{sha} ya no está en main.")
     if not decidir(repo, version, sha):
@@ -162,7 +176,7 @@ def publicar(repo, version, sha, carpeta):
         if api(f"repos/{repo}/commits/refs/tags/{etiqueta}")["sha"] != sha:
             raise Rechazo(f"{etiqueta} no apunta a {sha}. No se publica.")
 
-    if etiqueta not in {t["name"] for t in listado(f"repos/{repo}/tags")}:
+    if etiqueta not in etiquetas_de(repo):
         bot = "github-actions[bot]"
         campos = {
             "tag": etiqueta,
@@ -182,17 +196,48 @@ def publicar(repo, version, sha, carpeta):
         )
     apunta_aqui()
 
-    # Primero borrador: nadie ve la versión hasta que lo subido coincide con lo compilado.
-    gh(
-        "release", "create", etiqueta, *map(str, archivos), "--repo", repo,
-        "--verify-tag", "--draft", "--title", f"Maestro {version}", "--generate-notes",
+    # Primero borrador. A partir de aquí todo va contra su ID: por etiqueta, otro borrador podría suplantarlo.
+    release = api(
+        f"repos/{repo}/releases", "--method", "POST",
+        "-f", f"tag_name={etiqueta}", "-f", f"name=Maestro {version}",
+        "-F", "draft=true", "-F", "generate_release_notes=true",
     )
+    propia = f"repos/{repo}/releases/{release['id']}"
+    subida = release["upload_url"].split("{")[0]
+    subidos = {
+        nombre: api(
+            f"{subida}?name={nombre}", "--method", "POST",
+            "-H", "Content-Type: application/octet-stream", "--input", str(ruta),
+        )["id"]
+        for nombre, ruta in archivos.items()
+    }
+    debido = {n: (subidos[n], "uploaded", *compilado[n]) for n in archivos}
+
+    def exigir(release, borrador, aviso):
+        hay = {a["name"]: (a["id"], a["state"], a["size"], a["digest"]) for a in release["assets"]}
+        estado = (release["tag_name"], release["draft"], release["prerelease"], hay)
+        if estado != (etiqueta, borrador, False, debido):
+            raise Rechazo(aviso)
+
     with tempfile.TemporaryDirectory() as bajada:
-        gh("release", "download", etiqueta, "--repo", repo, "--dir", bajada)
-        if {a.name: sumar(a) for a in Path(bajada).iterdir()} != locales:
-            raise Rechazo(f"Lo subido no coincide con lo compilado. {etiqueta} queda en borrador.")
+        for nombre, identificador in subidos.items():
+            copia = Path(bajada, nombre)
+            with copia.open("wb") as salida:
+                gh(
+                    "api", f"repos/{repo}/releases/assets/{identificador}",
+                    "-H", "Accept: application/octet-stream", salida=salida,
+                )
+            if f"sha256:{sumar(copia)}" != compilado[nombre][1]:
+                raise Rechazo(f"{nombre} no coincide con lo compilado. {etiqueta} queda en borrador.")
+
+    # Justo antes de publicar se vuelve a leer todo, y la release propia en último lugar.
     apunta_aqui()
-    gh("release", "edit", etiqueta, "--repo", repo, "--draft=false", "--latest")
+    exigir_la_mayor(version, etiquetas_de(repo))
+    if any(r["tag_name"] == etiqueta and r["id"] != release["id"] for r in listado(f"repos/{repo}/releases")):
+        raise Rechazo(f"Apareció otra release de {etiqueta}. No se publica ni se toca ninguna; revísalas a mano.")
+    exigir(api(propia), True, f"El borrador de {etiqueta} cambió mientras se comprobaba. Revísalo a mano.")
+    publicada = api(propia, "--method", "PATCH", "-F", "draft=false", "-f", "make_latest=true")
+    exigir(publicada, False, f"{etiqueta} se publicó, pero ya no con lo comprobado. Revísala a mano.")
     print(f"Publicada {etiqueta} en {sha}.")
 
 

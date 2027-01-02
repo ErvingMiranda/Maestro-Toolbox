@@ -1,10 +1,13 @@
 """Ensayos de publicar.py: repositorio Git inventado en una carpeta temporal y un GitHub de mentira."""
 
 import contextlib
+import copy
+import hashlib
 import io
 import itertools
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -15,70 +18,139 @@ from unittest import mock
 import publicar as p
 
 REPO = "ejemplo/maestro"
+SUBIDAS = f"https://uploads.github.com/repos/{REPO}/releases/"
 RAIZ = Path(__file__).resolve().parent.parent
 
 
 class GitHubFalso:
-    """Lo justo de `gh` para publicar.py. Apunta cada escritura en `cambios`."""
+    """Lo justo de `gh` para publicar.py. Apunta cada escritura en `cambios`.
+
+    Releases y archivos tienen ID, y `gh release … ETIQUETA` los resuelve como la herramienta real:
+    primero la publicada y, si no, un borrador. Así se ve cuándo por etiqueta se llega a otro objeto.
+    """
 
     def __init__(self):
-        self.etiquetas, self.releases, self.cambios, self.objetos = {}, [], [], {}
+        self.etiquetas, self.releases, self.cambios, self.objetos, self.contenido = {}, [], [], {}, {}
+        self.ids = itertools.count(100)
         self.estado_main = "identical"
-        self.estropear_subida = False
-        self.subido = {}
-        self.mover_al_bajar = None  # la etiqueta cambia mientras se comprueba la subida
+        self.servir_otra_cosa = False
+        self.fallar_al_subir = None
+        self.al_bajar = None  # lo que otro escritor hace mientras se comprueba lo subido
+        self.al_publicar = None  # ...y entre la última lectura y la publicación
+        self.tras_el_cambio = None
+        self.mover_al_crear = None  # commit al que acaba apuntando la etiqueta recién creada
         self.carrera = None  # commit al que otra ejecución pone la etiqueta justo antes
 
-    def publicada(self, version, sha, borrador=False, assets=None):
-        etiqueta = f"v{version}"
-        self.etiquetas[etiqueta] = sha
-        nombres = assets if assets is not None else [*p.instaladores(version), p.SUMAS]
-        self.releases.append(
-            {
-                "tag_name": etiqueta,
-                "draft": borrador,
-                "prerelease": False,
-                "assets": [{"name": n, "state": "uploaded", "size": 1} for n in nombres],
-            }
-        )
+    def asset(self, nombre, datos):
+        identificador = next(self.ids)
+        self.contenido[identificador] = datos
+        huella = f"sha256:{hashlib.sha256(datos).hexdigest()}"
+        return {"id": identificador, "name": nombre, "state": "uploaded", "size": len(datos), "digest": huella}
 
-    def __call__(self, *args):
-        if args[0] == "api":
-            ruta, resto = args[1].removeprefix(f"repos/{REPO}/"), args[2:]
-            campos = dict(v.split("=", 1) for k, v in zip(resto, resto[1:]) if k == "-f")
-            if ruta == "tags":
-                return json.dumps([[{"name": n, "commit": {"sha": s}} for n, s in self.etiquetas.items()]])
-            if ruta == "releases":
-                return json.dumps([self.releases])
-            if ruta.startswith("compare/"):
-                return json.dumps({"status": self.estado_main})
-            if ruta.startswith("commits/refs/tags/"):
-                return json.dumps({"sha": self.etiquetas[ruta.rsplit("/", 1)[1]]})
-            if ruta == "git/tags":
-                self.objetos["objeto"] = campos["object"]
-                return json.dumps({"sha": "objeto"})
-            if ruta == "git/refs":
-                nombre = campos["ref"].removeprefix("refs/tags/")
-                if self.carrera:
-                    self.etiquetas[nombre] = self.carrera
-                    raise subprocess.CalledProcessError(1, ["gh"], stderr="Reference already exists")
-                self.etiquetas[nombre] = self.objetos[campos["sha"]]
-                self.cambios.append(("etiqueta", nombre))
-                return "{}"
-        orden, etiqueta = args[1], args[2]
-        self.cambios.append((orden, etiqueta))
+    def release(self, version, borrador, nombres=()):
+        identificador = next(self.ids)
+        nueva = {
+            "id": identificador,
+            "tag_name": f"v{version}",
+            "draft": borrador,
+            "prerelease": False,
+            "upload_url": f"{SUBIDAS}{identificador}/assets{{?name,label}}",
+            "assets": [self.asset(n, n.encode()) for n in nombres],
+        }
+        self.releases.append(nueva)
+        return nueva
+
+    def publicada(self, version, sha, borrador=False, assets=None):
+        self.etiquetas[f"v{version}"] = sha
+        return self.release(version, borrador, [*p.instaladores(version), p.SUMAS] if assets is None else assets)
+
+    def por_id(self, identificador):
+        for release in self.releases:
+            if release["id"] == int(identificador):
+                return release
+        raise subprocess.CalledProcessError(1, ["gh"], stderr="Not Found (HTTP 404)")
+
+    def por_etiqueta(self, etiqueta):
+        mismas = [r for r in self.releases if r["tag_name"] == etiqueta]
+        return next((r for r in mismas if not r["draft"]), mismas[-1])
+
+    def otro_escritor(self, cuando):
+        accion = getattr(self, cuando)
+        if accion:
+            setattr(self, cuando, None)
+            accion()
+            self.tras_el_cambio = copy.deepcopy((self.etiquetas, self.releases))
+
+    def publicar_release(self, release):
+        release["draft"] = False
+        self.cambios.append(("publicar", release["id"]))
+
+    def __call__(self, *args, salida=None):
+        if args[0] == "release":
+            return self.orden_release(*args[1:])
+        ruta, resto = args[1], args[2:]
+        campos = dict(v.split("=", 1) for k, v in zip(resto, resto[1:]) if k in ("-f", "-F"))
+        metodo = resto[resto.index("--method") + 1] if "--method" in resto else "GET"
+        if ruta.startswith(SUBIDAS):
+            identificador, nombre = ruta.removeprefix(SUBIDAS).split("/assets?name=")
+            assert metodo == "POST" and "Content-Type: application/octet-stream" in resto
+            if nombre == self.fallar_al_subir:
+                raise subprocess.CalledProcessError(1, ["gh"], stderr="502")
+            asset = self.asset(nombre, Path(resto[resto.index("--input") + 1]).read_bytes())
+            self.por_id(identificador)["assets"].append(asset)
+            self.cambios.append(("subir", nombre))
+            return json.dumps(asset)
+        ruta = ruta.removeprefix(f"repos/{REPO}/")
+        if ruta.startswith("releases/assets/"):
+            identificador = int(ruta.rsplit("/", 1)[1])
+            assert "Accept: application/octet-stream" in resto
+            salida.write(self.contenido[identificador] + (b"x" if self.servir_otra_cosa else b""))
+            if any(a["id"] == identificador and a["name"] == p.SUMAS for r in self.releases for a in r["assets"]):
+                self.otro_escritor("al_bajar")
+            return None
+        if ruta == "tags":
+            return json.dumps([[{"name": n, "commit": {"sha": s}} for n, s in self.etiquetas.items()]])
+        if ruta == "releases" and metodo == "GET":
+            return json.dumps([self.releases])
+        if ruta == "releases":
+            assert campos["draft"] == "true" and campos["tag_name"] in self.etiquetas
+            nueva = self.release(campos["tag_name"][1:], True)
+            self.cambios.append(("borrador", campos["tag_name"]))
+            return json.dumps(nueva)
+        if ruta.startswith("releases/"):
+            if metodo == "PATCH":
+                self.otro_escritor("al_publicar")
+                assert campos == {"draft": "false", "make_latest": "true"}
+                self.publicar_release(self.por_id(ruta.rsplit("/", 1)[1]))
+            return json.dumps(self.por_id(ruta.rsplit("/", 1)[1]))
+        if ruta.startswith("compare/"):
+            return json.dumps({"status": self.estado_main})
+        if ruta.startswith("commits/refs/tags/"):
+            return json.dumps({"sha": self.etiquetas[ruta.rsplit("/", 1)[1]]})
+        if ruta == "git/tags":
+            self.objetos["objeto"] = campos["object"]
+            return json.dumps({"sha": "objeto"})
+        assert ruta == "git/refs", ruta
+        nombre = campos["ref"].removeprefix("refs/tags/")
+        if self.carrera:
+            self.etiquetas[nombre] = self.carrera
+            raise subprocess.CalledProcessError(1, ["gh"], stderr="Reference already exists")
+        self.etiquetas[nombre] = self.mover_al_crear or self.objetos[campos["sha"]]
+        self.cambios.append(("etiqueta", nombre))
+        return "{}"
+
+    def orden_release(self, orden, etiqueta, *resto):
         if orden == "create":
-            assert "--draft" in args and "--verify-tag" in args
-            rutas = [Path(a) for a in args[3 : args.index("--repo")]]
-            self.publicada(etiqueta[1:], self.etiquetas[etiqueta], True, [r.name for r in rutas])
-            self.subido = {r.name: r.read_bytes() for r in rutas}
+            nueva = self.release(etiqueta[1:], True)
+            nueva["assets"] = [self.asset(Path(a).name, Path(a).read_bytes()) for a in resto[: resto.index("--repo")]]
+            self.cambios.append(("borrador", etiqueta))
         elif orden == "download":
-            if self.mover_al_bajar:
-                self.etiquetas[etiqueta] = self.mover_al_bajar
-            for nombre, datos in self.subido.items():
-                Path(args[-1], nombre).write_bytes(datos + (b"x" if self.estropear_subida else b""))
+            for asset in self.por_etiqueta(etiqueta)["assets"]:
+                datos = self.contenido[asset["id"]] + (b"x" if self.servir_otra_cosa else b"")
+                Path(resto[-1], asset["name"]).write_bytes(datos)
+            self.otro_escritor("al_bajar")
         else:
-            self.releases[-1]["draft"] = False
+            self.publicar_release(self.por_etiqueta(etiqueta))
         return ""
 
 
@@ -164,6 +236,14 @@ class Ensayo(unittest.TestCase):
         self.main("preparar", self.descargados(), str(listos))
         self.main("publicar", str(listos))
 
+    def detiene(self, texto, cambio, error=p.Rechazo):
+        """Otro escritor actúa tras la descarga: no se publica, ni se toca o limpia nada después."""
+        self.github.al_bajar = cambio
+        with self.assertRaisesRegex(error, texto):
+            self.publicar()
+        self.assertNotIn("publicar", [c for c, _ in self.github.cambios])
+        self.assertEqual((self.github.etiquetas, self.github.releases), self.github.tras_el_cambio)
+
     def rechaza(self, texto, accion=None):
         antes = list(self.github.cambios)
         with self.assertRaisesRegex(p.Rechazo, texto):
@@ -176,11 +256,17 @@ class Ensayo(unittest.TestCase):
         self.github.publicada("1.4.0", self.sha)
         self.assertTrue(self.validar())
         self.publicar()
-        self.assertEqual([c for c, _ in self.github.cambios], ["etiqueta", "create", "download", "edit"])
+        ordenes = [c for c, _ in self.github.cambios]
+        self.assertEqual(ordenes, ["etiqueta", "borrador", *["subir"] * 5, "publicar"])
         self.assertEqual(self.github.etiquetas["v1.5.0"], self.sha)
-        self.assertFalse(self.github.releases[-1]["draft"])
-        sumas = self.github.subido[p.SUMAS].decode()
-        self.assertEqual(len(sumas.splitlines()), 4)
+        nueva = self.github.releases[-1]
+        self.assertFalse(nueva["draft"])
+        # Los instaladores de prueba contienen su propio nombre: las sumas se calculan aquí aparte.
+        sumas = "".join(
+            f"{hashlib.sha256(n.encode()).hexdigest()}  {n}\n" for n in sorted(p.instaladores("1.5.0"))
+        )
+        subidas = {a["name"]: self.github.contenido[a["id"]] for a in nueva["assets"]}
+        self.assertEqual(subidas[p.SUMAS], sumas.encode())
 
     def test_repetir_el_mismo_commit_o_seguir_sin_subir_version_no_publica(self):
         self.publicar()
@@ -196,12 +282,15 @@ class Ensayo(unittest.TestCase):
         self.github.etiquetas["v1.5.0"] = self.sha
         self.assertTrue(self.validar())
         self.publicar()
-        self.assertEqual([c for c, _ in self.github.cambios], ["create", "download", "edit"])
+        self.assertEqual([c for c, _ in self.github.cambios], ["borrador", *["subir"] * 5, "publicar"])
 
     def test_repetir_una_version_antigua_ya_publicada_no_hace_nada(self):
         self.github.publicada("1.5.0", self.sha)
         self.github.publicada("1.6.0", self.sha)
-        self.assertFalse(self.validar())
+        try:
+            self.assertFalse(self.validar())
+        except p.Rechazo as error:
+            self.fail(f"el commit ya publicado no debe rechazarse: {error}")
 
     # Conflictos.
 
@@ -245,18 +334,79 @@ class Ensayo(unittest.TestCase):
         self.assertEqual(self.github.cambios, [])
         self.assertEqual(self.github.etiquetas["v1.5.0"], "0" * 40)
 
-    def test_subida_estropeada_se_queda_en_borrador(self):
-        self.github.estropear_subida = True
-        with self.assertRaisesRegex(p.Rechazo, "borrador"):
-            self.publicar()
-        self.assertTrue(self.github.releases[-1]["draft"])
-        self.assertNotIn(("edit", "v1.5.0"), self.github.cambios)
-
-    def test_etiqueta_que_cambia_antes_de_publicar(self):
-        self.github.mover_al_bajar = "0" * 40
+    def test_etiqueta_en_otro_commit_no_llega_a_crear_borrador(self):
+        self.github.mover_al_crear = "0" * 40
         with self.assertRaisesRegex(p.Rechazo, "no apunta"):
             self.publicar()
+        self.assertEqual([c for c, _ in self.github.cambios], ["etiqueta"])
+
+    def test_subida_cortada_deja_borrador_para_revisar(self):
+        self.github.fallar_al_subir = p.instaladores("1.5.0")[2]
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.publicar()
         self.assertTrue(self.github.releases[-1]["draft"])
+        self.github.fallar_al_subir = None
+        self.rechaza("borrador", self.publicar)
+
+    def test_lo_descargado_no_es_lo_compilado(self):
+        self.github.servir_otra_cosa = True
+        with self.assertRaisesRegex(p.Rechazo, "no coincide"):
+            self.publicar()
+        self.assertTrue(self.github.releases[-1]["draft"])
+        self.assertNotIn("publicar", [c for c, _ in self.github.cambios])
+
+    def test_otro_borrador_sustituye_al_nuestro(self):
+        def sustituir():
+            self.github.releases.clear()
+            self.github.release("1.5.0", True)
+
+        self.detiene("otra release", sustituir)
+
+    def test_aparece_un_segundo_borrador(self):
+        self.detiene("otra release", lambda: self.github.release("1.5.0", True))
+
+    def test_borran_nuestro_borrador(self):
+        self.detiene("", self.github.releases.clear, subprocess.CalledProcessError)
+
+    def test_nuestro_borrador_cambia(self):
+        def asset():
+            return self.github.releases[-1]["assets"]
+
+        cambios = {
+            "falta un archivo": lambda: asset().pop(0),
+            "sobra un archivo": lambda: asset().append(self.github.asset("extra.exe", b"x")),
+            "mismo nombre, otro archivo": lambda: asset().__setitem__(
+                0, self.github.asset(asset()[0]["name"], self.github.contenido[asset()[0]["id"]])
+            ),
+            "otra huella": lambda: asset()[0].update(digest="sha256:" + "0" * 64),
+            "sin huella": lambda: asset()[0].update(digest=None),
+            "a medio subir": lambda: asset()[0].update(state="starter"),
+            "publicado desde fuera": lambda: self.github.releases[-1].update(draft=False),
+            "marcado prerelease": lambda: self.github.releases[-1].update(prerelease=True),
+            "otra etiqueta": lambda: self.github.releases[-1].update(tag_name="v1.5.1"),
+        }
+        for nombre, cambio in cambios.items():
+            with self.subTest(nombre):
+                self.github.__init__()
+                self.detiene("cambió", cambio)
+
+    def test_aparece_una_version_superior_durante_la_subida(self):
+        self.detiene("anterior", lambda: self.github.publicada("1.6.0", self.sha))
+        self.rechaza("anterior", self.publicar)
+
+    def test_aparece_solo_la_etiqueta_superior(self):
+        self.detiene("anterior", lambda: self.github.etiquetas.update({"v1.10.0": self.sha}))
+
+    def test_etiqueta_que_cambia_antes_de_publicar(self):
+        self.detiene("no apunta", lambda: self.github.etiquetas.update({"v1.5.0": "0" * 40}))
+
+    def test_cambio_en_la_ventana_final_no_pasa_en_silencio(self):
+        """Entre la última lectura y el PATCH no hay candado: solo queda avisar, sin limpiar nada."""
+        self.github.al_publicar = lambda: self.github.releases[-1]["assets"].pop(0)
+        with self.assertRaisesRegex(p.Rechazo, "se publicó"):
+            self.publicar()
+        self.assertEqual([c for c, _ in self.github.cambios].count("publicar"), 1)
+        self.assertEqual(len(self.github.releases[-1]["assets"]), 4)
 
     def test_commit_que_ya_no_esta_en_main(self):
         self.github.estado_main = "diverged"
@@ -274,7 +424,9 @@ class Ensayo(unittest.TestCase):
         ):
             self.entorno(self.sha, evento, ref)
             self.rechaza("push a main")
-        self.entorno("0" * 40)
+        anterior = self.sha
+        self.commit("1.5.0")
+        self.entorno(anterior)
         self.rechaza("no es el commit")
 
     def test_versiones_que_no_son_estables(self):
@@ -302,21 +454,54 @@ class Ensayo(unittest.TestCase):
 
 
 class Flujo(unittest.TestCase):
-    """Lo que el YAML tiene que seguir cumpliendo."""
+    """Lo que el YAML tiene que seguir cumpliendo. Sin PyYAML: se lee por bloques."""
+
+    def setUp(self):
+        self.flujo = (RAIZ / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.ci = (RAIZ / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+
+    @staticmethod
+    def trabajos(texto):
+        cuerpo = texto.split("\njobs:\n", 1)[1]
+        return dict(re.findall(r"^  (\w+):\n((?:    .*\n|\n)+)", cuerpo, re.MULTILINE))
 
     def test_solo_main_en_serie_y_escribe_un_unico_trabajo(self):
-        flujo = (RAIZ / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        self.assertIn("on:\n  push:\n    branches: [main]\npermissions:\n  contents: read\n", flujo)
-        self.assertIn("  queue: max\n  cancel-in-progress: false\n", flujo)
-        self.assertEqual(flujo.count("contents: write"), 1)
-        antes, publicar = flujo.split("\n  publicar:\n")
-        self.assertNotIn(": write", antes)
-        self.assertIn("needs: [validar, instaladores]", publicar)
-        self.assertIn("needs: [validar, comprobar]", antes)
-        for prohibido in ("always()", "!cancelled()", "continue-on-error"):
-            self.assertNotIn(prohibido, flujo)
-        ci = (RAIZ / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn("on:\n  pull_request:\n  workflow_call:\npermissions:\n", ci)
+        self.assertIn("on:\n  push:\n    branches: [main]\npermissions:\n  contents: read\n", self.flujo)
+        self.assertIn("  queue: max\n  cancel-in-progress: false\n", self.flujo)
+        self.assertEqual(self.flujo.count("contents: write"), 1)
+        for nombre, bloque in self.trabajos(self.flujo).items():
+            self.assertEqual(": write" in bloque, nombre == "publicar", nombre)
+        for prohibido in ("always()", "!cancelled()", "failure()", "continue-on-error"):
+            self.assertNotIn(prohibido, self.flujo + self.ci)
+        self.assertIn("on:\n  pull_request:\n  workflow_call:\npermissions:\n", self.ci)
+
+    def test_la_ci_completa_es_la_puerta(self):
+        trabajos = self.trabajos(self.flujo)
+        self.assertEqual(trabajos["comprobar"].strip(), "uses: ./.github/workflows/ci.yml")
+        self.assertIn("    needs: [validar, comprobar]\n", trabajos["instaladores"])
+        self.assertIn("    needs: [validar, instaladores]\n", trabajos["publicar"])
+        condicion = ["needs.validar.outputs.publicar == 'true'"]
+        for nombre in ("instaladores", "publicar"):
+            self.assertEqual(re.findall(r"^    if: (.*)$", trabajos[nombre], re.MULTILINE), condicion, nombre)
+        for nombre in ("comprobar", "interfaz"):
+            self.assertNotRegex(self.trabajos(self.ci)[nombre], r"(?m)^    if:")
+
+    def test_publicar_prepara_atestigua_y_publica_sin_condiciones(self):
+        bloque = self.trabajos(self.flujo)["publicar"]
+        self.assertNotRegex(bloque, r"(?m)^      (- |  )if:")
+        pasos = re.findall(r"^      (?:- |  )(?:uses|run): ([^@\n]+)", bloque, re.MULTILINE)
+        guion = "python3 scripts/publicar.py "
+        self.assertEqual(
+            pasos,
+            [
+                "actions/checkout",
+                "actions/download-artifact",
+                guion + 'preparar "$RUNNER_TEMP/descargados" "$RUNNER_TEMP/archivos"',
+                "actions/attest-build-provenance",
+                guion + 'publicar "$RUNNER_TEMP/archivos"',
+            ],
+        )
+        self.assertIn("          subject-path: ${{ runner.temp }}/archivos/*\n", bloque)
 
 
 if __name__ == "__main__":
