@@ -4,6 +4,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+
+- Con `actualizar` puedes consultar la última versión estable en GitHub desde la ventana o la terminal. Si eliges descargar un paquete, Maestro comprueba su contenido y procedencia antes de guardarlo. La instalación sigue siendo manual.
+
 ### Cambiado
 
 - Las versiones se publican solas cuando llegan a `main` con un número nuevo, después de pasar las pruebas. No cambia nada de Maestro.

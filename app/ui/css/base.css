@@ -330,6 +330,12 @@ button:disabled {
   background: var(--wine);
   color: var(--ink);
 }
+.card > div > button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin: 10px 8px 0 0;
+}
 .card p {
   margin: 2px 0 0;
   overflow-wrap: anywhere;

@@ -135,8 +135,8 @@ fn think(text: String) -> Option<Answer> {
         | Thing::Routines
         | Thing::WhichRoutine(_)
         | Thing::Settings
-        | Thing::Shortcut(_)
-        | Thing::Update => ("text", Some("Ver")),
+        | Thing::Shortcut(_) => ("text", Some("Ver")),
+        Thing::Update => ("update", Some("Consultar")),
         Thing::Space(_) => ("text", Some("Medir")),
         _ => ("text", None),
     };
@@ -195,6 +195,41 @@ fn limits_read(name: String) -> Option<limits::Report> {
     limits::read_one(&name)
 }
 
+#[tauri::command(async)]
+fn check_update() -> Result<maestro_core::update::Offer, String> {
+    maestro_core::update::check()
+}
+
+type Download = (u64, std::sync::Arc<std::sync::atomic::AtomicBool>);
+static DOWNLOAD: std::sync::Mutex<Option<Download>> = std::sync::Mutex::new(None);
+
+#[tauri::command(async)]
+fn download_update(id: u64, name: String) -> Result<String, String> {
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let mut current = DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
+        if current.is_some() {
+            return Err("Ya hay una descarga en curso. Espera a que termine.".into());
+        }
+        *current = Some((id, stop.clone()));
+    }
+    let result = maestro_core::update::download(&name, &stop);
+    *DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    result
+}
+
+#[tauri::command]
+fn cancel_update(id: u64) -> bool {
+    let current = DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((job, stop)) = current.as_ref()
+        && *job == id
+    {
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        return true;
+    }
+    false
+}
+
 fn main() {
     let mut builder = tauri::Builder::default();
     // Sin documento, una sola ventana: el atajo trae la que ya está abierta.
@@ -227,6 +262,9 @@ fn main() {
             remove_note,
             think,
             act,
+            check_update,
+            download_update,
+            cancel_update,
             viewer::read,
             viewer::compile,
             viewer::print,

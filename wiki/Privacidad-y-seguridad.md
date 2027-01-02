@@ -7,7 +7,8 @@ Maestro no tiene telemetría, cuentas propias ni servidor. Lo que haces se queda
 | Usas Academia | Tu Moodle, directamente y solo por HTTPS |
 | Buscas con `spotify`, `ytmusic` o `youtube` | Tu navegador o la aplicación de Spotify abre la búsqueda con lo que escribiste. Maestro no se conecta |
 | Añades `--r` a `youtube` o `ytmusic`, o guardas tu clave | La API de YouTube, de Google, con tu clave y lo que buscas |
-| Abres un enlace, o `mst actualizar` | Tu navegador abre esa página |
+| Abres un enlace | Tu navegador abre esa página |
+| Pides `actualizar` | Maestro consulta la versión estable en GitHub, sin cuenta. Si eliges descargarla, pide también el paquete, el commit de la etiqueta y la atestación de su huella SHA-256. No envía tus archivos. |
 | Ejecutas una rutina con un proyecto de Git, o actualizas sus ramas | El servidor de ese proyecto, con las credenciales que Git ya tenga. Para los Pull Requests, también GitHub: con tu sesión si tienes GitHub CLI, y sin identificarte si no |
 | Pides `mst limites` | Los agentes de código que tengas instalados. Cada uno consulta a su propio servicio con su sesión |
 
@@ -71,7 +72,7 @@ Solo el archivo que tú guardes o copies. Maestro no lo envía a ningún sitio.
 - Un programa malicioso que ya se ejecute con tu usuario puede leer lo mismo que tú, incluido el almacén de credenciales.
 - Un documento LaTeX en el que confiaste y no debías puede leer tus archivos al compilar.
 - Una rutina ejecuta programas con tu usuario. El código que autorices puede leer tus archivos, igual que si lo ejecutaras tú.
-- El instalador no está firmado. Descárgalo solo de la [página de Releases](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest).
+- La comprobación de procedencia en Maestro no sustituye la firma de código de Windows. Para descargar a mano, usa solo la [página de Releases](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest).
 
 ## Encontré un fallo de seguridad
 
