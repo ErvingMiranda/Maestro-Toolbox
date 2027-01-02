@@ -478,6 +478,8 @@ class Ensayo(unittest.TestCase):
             "sigue en borrador": (con(draft=True), "draft=True"),
             "sin draft": (sin("draft"), "draft=None"),
             "draft de texto": (con(draft="false"), "draft='false'"),
+            "otra etiqueta": (con(tag_name="v1.5.1"), r"release \d+\..*etiqueta v1.5.0.*'v1.5.1'"),
+            "sin etiqueta": (sin("tag_name"), r"release \d+\..*etiqueta v1.5.0.*None"),
         }
         for nombre, (deforme, detalle) in casos.items():
             with self.subTest(nombre):
@@ -485,6 +487,7 @@ class Ensayo(unittest.TestCase):
                 self.assertRegex(aviso, f"(?s)estado sin confirmar.*{detalle}")
                 self.assertNotIn("se publicó", aviso)
                 self.assertEqual(publicadas, 1, "una sola orden, sin reintentos ni limpieza")
+                self.assertEqual(self.github.cambios[-1][0], "publicar", "nada se escribe después")
 
     def test_release_creada_sin_un_id_valido(self):
         for nombre, deforme in (("sin id", sin("id")), ("de texto", con(id="7")), ("sin forma", lambda r: "[]")):

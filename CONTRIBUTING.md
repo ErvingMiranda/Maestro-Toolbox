@@ -61,12 +61,12 @@ Si falla, el flujo no mueve ni borra etiquetas ni releases, y tampoco limpia lo 
 
 | Qué pasó | Qué hacer |
 | --- | --- |
-| Falló una prueba, un instalador o la red | En la ejecución, **Re-run failed jobs**. Usa el mismo commit y sigue donde quedó, aunque la etiqueta ya exista. GitHub lo permite durante 30 días. |
+| Falló una prueba, un instalador o la red (si la orden de publicar pudo salir, manda antes la fila «Estado sin confirmar») | En la ejecución, **Re-run failed jobs**. Usa el mismo commit y sigue donde quedó, aunque la etiqueta ya exista. GitHub lo permite durante 30 días. |
 | Quedó un borrador de release | Revísalo, borra solo el borrador y repite los trabajos fallidos. |
 | Apareció otra release, o el borrador cambió | Averigua quién escribió. Deja una sola situación clara (borra solo el borrador que sobre) y repite los trabajos fallidos. |
 | El borrador se publicó desde fuera | Antes de repetir, baja sus archivos y comprueba `SHA256SUMS.txt` y `gh attestation verify`: al repetir, de una release ya publicada solo se miran los nombres y tamaños. |
 | «Se publicó, pero ya no con lo comprobado» | Revisa la release a mano. Si el contenido no es fiable, avisa en sus notas y publica una versión nueva. |
-| «Estado sin confirmar» (la orden de publicar salió, pero la respuesta no sirve) | Abre la release en GitHub antes de repetir. Si sigue en borrador, borra solo el borrador y repite los trabajos fallidos. Si está publicada, baja sus archivos y comprueba `SHA256SUMS.txt` y `gh attestation verify`, porque al repetir solo se miran nombres y tamaños; si no son fiables, avisa en sus notas y publica una versión nueva. Si GitHub no responde, no repitas todavía. |
+| «Estado sin confirmar», o el paso de publicar se cortó sin decir en qué quedó (la orden pudo salir) | **Antes que cualquier otra fila, y sin repetir todavía:** abre la release en GitHub y comprueba su ID, su etiqueta y su estado. Si la etiqueta no es la de la versión, no repitas hasta aclarar quién la cambió. Si sigue en borrador, borra solo el borrador y repite los trabajos fallidos. Si está publicada, baja sus archivos y comprueba `SHA256SUMS.txt` y `gh attestation verify`, porque al repetir solo se miran nombres y tamaños; si no son fiables, avisa en sus notas y publica una versión nueva. Si GitHub no responde, no repitas todavía. |
 | Apareció una versión superior | No publiques a mano la anterior como la última. Borra su borrador y sigue con la superior. |
 | La etiqueta está en otro commit y no hay release | Repite la ejecución de aquel commit. Si ya no se puede, sube la versión. |
 | GitHub no deja crear la etiqueta (403) | Créala a mano en el commit de esa ejecución y repite los trabajos fallidos. |

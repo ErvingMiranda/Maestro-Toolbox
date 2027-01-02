@@ -238,6 +238,8 @@ def publicar(repo, version, sha, carpeta):
         if hay.get("draft") is not borrador:
             # Antes de publicar es un cambio ajeno; después, GitHub no confirma la publicación.
             raise Rechazo(distinto if borrador else f"{dudoso} GitHub responde draft={hay.get('draft')!r}.")
+        if not borrador and hay.get("tag_name") != etiqueta:
+            raise Rechazo(f"{dudoso} Esperaba la etiqueta {etiqueta} y la respuesta trae {hay.get('tag_name')!r}.")
         adjuntos = hay.get("assets")
         if not isinstance(adjuntos, list) or not all(
             isinstance(a, dict) and isinstance(a.get("name"), str) for a in adjuntos
