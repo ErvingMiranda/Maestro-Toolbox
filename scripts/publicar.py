@@ -21,6 +21,7 @@ from pathlib import Path
 
 ESTABLE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 SUMAS = "SHA256SUMS.txt"
+HUELLA = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class Rechazo(Exception):
@@ -202,7 +203,10 @@ def publicar(repo, version, sha, carpeta):
         "-f", f"tag_name={etiqueta}", "-f", f"name=Maestro {version}",
         "-F", "draft=true", "-F", "generate_release_notes=true",
     )
-    propia = f"repos/{repo}/releases/{release['id']}"
+    creada = release.get("id") if isinstance(release, dict) else None
+    if type(creada) is not int:
+        raise Rechazo(f"GitHub no devolvió el ID de la release creada. Revisa a mano el borrador de {etiqueta}.")
+    propia = f"repos/{repo}/releases/{creada}"
     subida = release["upload_url"].split("{")[0]
     subidos = {
         nombre: api(
@@ -213,11 +217,39 @@ def publicar(repo, version, sha, carpeta):
     }
     debido = {n: (subidos[n], "uploaded", *compilado[n]) for n in archivos}
 
-    def exigir(release, borrador, aviso):
-        hay = {a["name"]: (a["id"], a["state"], a["size"], a["digest"]) for a in release["assets"]}
-        estado = (release["tag_name"], release["draft"], release["prerelease"], hay)
-        if estado != (etiqueta, borrador, False, debido):
-            raise Rechazo(aviso)
+    sin_certificar = f"No se publica {etiqueta}: revisa su borrador a mano."
+    sin_confirmar = (
+        f"{etiqueta}: estado sin confirmar, no la des por publicada ni repitas a ciegas. "
+        f"Mira antes en GitHub la release {creada}."
+    )
+
+    def pedir(aviso, *args):
+        try:
+            return api(propia, *args)
+        except subprocess.CalledProcessError as error:
+            raise Rechazo(f"{aviso} Falló la petición: {error.stderr}")
+        except ValueError:
+            raise Rechazo(f"{aviso} La respuesta no es JSON.")
+
+    def exigir(hay, borrador, dudoso, distinto):
+        """De un GET o PATCH no se cree nada hasta ver que habla de la release creada y que está entero."""
+        if not isinstance(hay, dict) or type(hay.get("id")) is not int or hay["id"] != creada:
+            raise Rechazo(f"{dudoso} La respuesta no identifica la release {creada}.")
+        if hay.get("draft") is not borrador:
+            # Antes de publicar es un cambio ajeno; después, GitHub no confirma la publicación.
+            raise Rechazo(distinto if borrador else f"{dudoso} GitHub responde draft={hay.get('draft')!r}.")
+        adjuntos = hay.get("assets")
+        if not isinstance(adjuntos, list) or not all(
+            isinstance(a, dict) and isinstance(a.get("name"), str) for a in adjuntos
+        ):
+            raise Rechazo(f"{dudoso} La respuesta no trae la lista de archivos.")
+        for a in adjuntos:
+            if not isinstance(a.get("digest"), str) or not HUELLA.fullmatch(a["digest"]):
+                raise Rechazo(f"{dudoso} GitHub no da un digest sha256 válido de {a['name']!r}: {a.get('digest')!r}.")
+        por_nombre = {a["name"]: (a.get("id"), a.get("state"), a.get("size"), a["digest"]) for a in adjuntos}
+        estado = (hay.get("tag_name"), hay.get("prerelease"), len(adjuntos), por_nombre)
+        if estado != (etiqueta, False, len(debido), debido):
+            raise Rechazo(distinto)
 
     with tempfile.TemporaryDirectory() as bajada:
         for nombre, identificador in subidos.items():
@@ -233,11 +265,12 @@ def publicar(repo, version, sha, carpeta):
     # Justo antes de publicar se vuelve a leer todo, y la release propia en último lugar.
     apunta_aqui()
     exigir_la_mayor(version, etiquetas_de(repo))
-    if any(r["tag_name"] == etiqueta and r["id"] != release["id"] for r in listado(f"repos/{repo}/releases")):
+    if any(r["tag_name"] == etiqueta and r["id"] != creada for r in listado(f"repos/{repo}/releases")):
         raise Rechazo(f"Apareció otra release de {etiqueta}. No se publica ni se toca ninguna; revísalas a mano.")
-    exigir(api(propia), True, f"El borrador de {etiqueta} cambió mientras se comprobaba. Revísalo a mano.")
-    publicada = api(propia, "--method", "PATCH", "-F", "draft=false", "-f", "make_latest=true")
-    exigir(publicada, False, f"{etiqueta} se publicó, pero ya no con lo comprobado. Revísala a mano.")
+    cambiado = f"El borrador de {etiqueta} cambió mientras se comprobaba. Revísalo a mano."
+    exigir(pedir(sin_certificar), True, sin_certificar, cambiado)
+    publicada = pedir(sin_confirmar, "--method", "PATCH", "-F", "draft=false", "-f", "make_latest=true")
+    exigir(publicada, False, sin_confirmar, f"{etiqueta} se publicó, pero ya no con lo comprobado. Revísala a mano.")
     print(f"Publicada {etiqueta} en {sha}.")
 
 

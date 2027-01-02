@@ -55,7 +55,7 @@ Se publica sola. Sube la versión en `Cargo.toml` (`[workspace.package]`), actua
 
 **Mientras corre «Publicar versión», solo ese flujo escribe etiquetas `v*` y releases.** Nadie las crea, edita, publica ni borra a mano o con otra herramienta. Quien tiene permiso de escritura lo hace solo para recuperar, y antes comprueba en Actions que no haya ninguna ejecución en marcha o en cola.
 
-El flujo vuelve a leerlo todo justo antes de publicar y se detiene si algo cambió. Pero GitHub no deja comprobar y publicar en una sola operación: entre la última lectura y la publicación quedan instantes en los que un cambio ajeno no se puede impedir. Un cambio en los archivos de la release se avisa después con un error; una etiqueta superior creada justo entonces no se detecta. Por eso la norma de arriba.
+El flujo vuelve a leerlo todo justo antes de publicar y se detiene si algo cambió. Pero GitHub no deja comprobar y publicar en una sola operación: entre la última lectura y la publicación quedan instantes en los que un cambio ajeno no se puede impedir. Un cambio en los archivos de la release solo se avisa después si GitHub lo refleja en su respuesta; una etiqueta superior creada justo entonces no se detecta. Por eso la norma de arriba.
 
 Si falla, el flujo no mueve ni borra etiquetas ni releases, y tampoco limpia lo que otro haya creado:
 
@@ -66,6 +66,7 @@ Si falla, el flujo no mueve ni borra etiquetas ni releases, y tampoco limpia lo 
 | Apareció otra release, o el borrador cambió | Averigua quién escribió. Deja una sola situación clara (borra solo el borrador que sobre) y repite los trabajos fallidos. |
 | El borrador se publicó desde fuera | Antes de repetir, baja sus archivos y comprueba `SHA256SUMS.txt` y `gh attestation verify`: al repetir, de una release ya publicada solo se miran los nombres y tamaños. |
 | «Se publicó, pero ya no con lo comprobado» | Revisa la release a mano. Si el contenido no es fiable, avisa en sus notas y publica una versión nueva. |
+| «Estado sin confirmar» (la orden de publicar salió, pero la respuesta no sirve) | Abre la release en GitHub antes de repetir. Si sigue en borrador, borra solo el borrador y repite los trabajos fallidos. Si está publicada, baja sus archivos y comprueba `SHA256SUMS.txt` y `gh attestation verify`, porque al repetir solo se miran nombres y tamaños; si no son fiables, avisa en sus notas y publica una versión nueva. Si GitHub no responde, no repitas todavía. |
 | Apareció una versión superior | No publiques a mano la anterior como la última. Borra su borrador y sigue con la superior. |
 | La etiqueta está en otro commit y no hay release | Repite la ejecución de aquel commit. Si ya no se puede, sube la versión. |
 | GitHub no deja crear la etiqueta (403) | Créala a mano en el commit de esa ejecución y repite los trabajos fallidos. |

@@ -22,6 +22,48 @@ SUBIDAS = f"https://uploads.github.com/repos/{REPO}/releases/"
 RAIZ = Path(__file__).resolve().parent.parent
 
 
+def con(**campos):
+    return lambda release: json.dumps({**release, **campos})
+
+
+def sin(campo):
+    return lambda release: json.dumps({k: v for k, v in release.items() if k != campo})
+
+
+def huella(valor):
+    return lambda release: release["assets"][0].update(digest=valor) or json.dumps(release)
+
+
+def sin_huella(release):
+    del release["assets"][0]["digest"]
+    return json.dumps(release)
+
+
+def cortada(release):
+    raise subprocess.CalledProcessError(1, ["gh"], stderr="conexión perdida")
+
+
+# Respuestas de las que no se puede dar nada por hecho, y lo que el aviso tiene que decir.
+DUDOSAS = {
+    "sin id": (sin("id"), "no identifica"),
+    "id nulo": (con(id=None), "no identifica"),
+    "id de texto": (lambda r: json.dumps({**r, "id": str(r["id"])}), "no identifica"),
+    "id decimal": (lambda r: json.dumps({**r, "id": float(r["id"])}), "no identifica"),
+    "id de otra": (lambda r: json.dumps({**r, "id": r["id"] + 1}), "no identifica"),
+    "no es un objeto": (lambda r: "[]", "no identifica"),
+    "no es JSON": (lambda r: "<html>", "no es JSON"),
+    "petición cortada": (cortada, "conexión perdida"),
+    "sin lista de archivos": (sin("assets"), "lista de archivos"),
+    "archivo sin forma": (con(assets=[None]), "lista de archivos"),
+    "sin digest": (sin_huella, "digest"),
+    "digest nulo": (huella(None), "digest"),
+    "digest numérico": (huella(7), "digest"),
+    "digest vacío": (huella(""), "digest"),
+    "digest corto": (huella("sha256:abc"), "digest"),
+    "otro algoritmo": (huella("md5:" + "0" * 32), "digest"),
+}
+
+
 class GitHubFalso:
     """Lo justo de `gh` para publicar.py. Apunta cada escritura en `cambios`.
 
@@ -40,6 +82,7 @@ class GitHubFalso:
         self.tras_el_cambio = None
         self.mover_al_crear = None  # commit al que acaba apuntando la etiqueta recién creada
         self.carrera = None  # commit al que otra ejecución pone la etiqueta justo antes
+        self.deforma = {}  # método → cómo llega estropeada la respuesta por ID
 
     def asset(self, nombre, datos):
         identificador = next(self.ids)
@@ -116,13 +159,14 @@ class GitHubFalso:
             assert campos["draft"] == "true" and campos["tag_name"] in self.etiquetas
             nueva = self.release(campos["tag_name"][1:], True)
             self.cambios.append(("borrador", campos["tag_name"]))
-            return json.dumps(nueva)
+            return self.deforma.get("POST", json.dumps)(copy.deepcopy(nueva))
         if ruta.startswith("releases/"):
             if metodo == "PATCH":
                 self.otro_escritor("al_publicar")
                 assert campos == {"draft": "false", "make_latest": "true"}
                 self.publicar_release(self.por_id(ruta.rsplit("/", 1)[1]))
-            return json.dumps(self.por_id(ruta.rsplit("/", 1)[1]))
+            release = copy.deepcopy(self.por_id(ruta.rsplit("/", 1)[1]))
+            return self.deforma.get(metodo, json.dumps)(release)
         if ruta.startswith("compare/"):
             return json.dumps({"status": self.estado_main})
         if ruta.startswith("commits/refs/tags/"):
@@ -236,10 +280,10 @@ class Ensayo(unittest.TestCase):
         self.main("preparar", self.descargados(), str(listos))
         self.main("publicar", str(listos))
 
-    def detiene(self, texto, cambio, error=p.Rechazo):
+    def detiene(self, texto, cambio):
         """Otro escritor actúa tras la descarga: no se publica, ni se toca o limpia nada después."""
         self.github.al_bajar = cambio
-        with self.assertRaisesRegex(error, texto):
+        with self.assertRaisesRegex(p.Rechazo, texto):
             self.publicar()
         self.assertNotIn("publicar", [c for c, _ in self.github.cambios])
         self.assertEqual((self.github.etiquetas, self.github.releases), self.github.tras_el_cambio)
@@ -366,7 +410,7 @@ class Ensayo(unittest.TestCase):
         self.detiene("otra release", lambda: self.github.release("1.5.0", True))
 
     def test_borran_nuestro_borrador(self):
-        self.detiene("", self.github.releases.clear, subprocess.CalledProcessError)
+        self.detiene("No se publica.*Not Found", self.github.releases.clear)
 
     def test_nuestro_borrador_cambia(self):
         def asset():
@@ -379,7 +423,7 @@ class Ensayo(unittest.TestCase):
                 0, self.github.asset(asset()[0]["name"], self.github.contenido[asset()[0]["id"]])
             ),
             "otra huella": lambda: asset()[0].update(digest="sha256:" + "0" * 64),
-            "sin huella": lambda: asset()[0].update(digest=None),
+            "un nombre repetido": lambda: asset().insert(0, self.github.asset(asset()[0]["name"], b"x")),
             "a medio subir": lambda: asset()[0].update(state="starter"),
             "publicado desde fuera": lambda: self.github.releases[-1].update(draft=False),
             "marcado prerelease": lambda: self.github.releases[-1].update(prerelease=True),
@@ -407,6 +451,48 @@ class Ensayo(unittest.TestCase):
             self.publicar()
         self.assertEqual([c for c, _ in self.github.cambios].count("publicar"), 1)
         self.assertEqual(len(self.github.releases[-1]["assets"]), 4)
+
+    def intenta(self, metodo, deforme):
+        """Publica con la respuesta por ID estropeada. Devuelve el aviso y cuántas veces se publicó."""
+        self.github.__init__()
+        self.github.deforma[metodo] = deforme
+        try:
+            self.publicar()
+        except p.Rechazo as error:
+            return str(error), [c for c, _ in self.github.cambios].count("publicar")
+        except Exception as error:
+            self.fail(f"sin diagnóstico: {type(error).__name__} {error}")
+        self.fail("se anunció la publicación")
+
+    def test_borrador_que_no_se_puede_certificar_no_se_publica(self):
+        for nombre, (deforme, detalle) in DUDOSAS.items():
+            with self.subTest(nombre):
+                aviso, publicadas = self.intenta("GET", deforme)
+                self.assertRegex(aviso, f"No se publica.*{detalle}")
+                self.assertEqual(publicadas, 0)
+                self.assertTrue(self.github.releases[-1]["draft"])
+
+    def test_publicacion_que_no_se_puede_certificar_queda_sin_confirmar(self):
+        casos = {
+            **DUDOSAS,
+            "sigue en borrador": (con(draft=True), "draft=True"),
+            "sin draft": (sin("draft"), "draft=None"),
+            "draft de texto": (con(draft="false"), "draft='false'"),
+        }
+        for nombre, (deforme, detalle) in casos.items():
+            with self.subTest(nombre):
+                aviso, publicadas = self.intenta("PATCH", deforme)
+                self.assertRegex(aviso, f"(?s)estado sin confirmar.*{detalle}")
+                self.assertNotIn("se publicó", aviso)
+                self.assertEqual(publicadas, 1, "una sola orden, sin reintentos ni limpieza")
+
+    def test_release_creada_sin_un_id_valido(self):
+        for nombre, deforme in (("sin id", sin("id")), ("de texto", con(id="7")), ("sin forma", lambda r: "[]")):
+            with self.subTest(nombre):
+                aviso, publicadas = self.intenta("POST", deforme)
+                self.assertRegex(aviso, "no devolvió el ID")
+                self.assertEqual(publicadas, 0)
+                self.assertEqual([c for c, _ in self.github.cambios], ["etiqueta", "borrador"])
 
     def test_commit_que_ya_no_esta_en_main(self):
         self.github.estado_main = "diverged"
