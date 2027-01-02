@@ -44,7 +44,8 @@ Escribe algo y Maestro lo resuelve según lo que sea. `maestro` y `mst` son lo m
   mst estilo cuaderno      cómo se ven los documentos: maestro, académico, cuaderno o pizarra
   mst atajo m              Ctrl + Alt + M abrirá Maestro (mst atajo no lo quita)
   mst ajustes              cambia todo esto en la ventana
-  mst actualizar           busca la última versión
+  mst actualizar           consulta GitHub sin instalar nada
+  mst actualizar descargar ARCHIVO   descarga y verifica el paquete indicado
 ";
 
 const MAX_INPUT: u64 = 16 << 20;
@@ -89,6 +90,13 @@ pub fn main() -> ExitCode {
         return done.map_or_else(|e| fail(&e), |()| say(said));
     }
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["actualizar" | "update", "descargar", name] => {
+            return maestro_core::update::download(name, &std::sync::atomic::AtomicBool::new(false))
+                .map_or_else(|e| fail(&e), |s| say(&s));
+        }
+        ["actualizar" | "update", "descargar", ..] => {
+            return fail("Consulta con mst actualizar y copia el nombre exacto del paquete.");
+        }
         ["conectar", "youtube"] => {
             return ask_key()
                 .and_then(|k| youtube::connect(&k))

@@ -37,7 +37,9 @@ pub fn describe(t: &Thing) -> (&'static str, String) {
         Thing::WhichRoutine(list) => ("Varias rutinas encajan", say::which(list)),
         Thing::Space(None) => ("Espacio en disco", "Enter para medir qué lo ocupa.".into()),
         Thing::Space(Some(p)) => ("Una carpeta", format!("Enter para medir qué ocupa {}", p.display())),
-        Thing::Update => ("Actualizar", "Enter para ver la última versión.".into()),
+        Thing::Update => {
+            ("Actualizar", "Enter para consultar la última versión en GitHub. No se instalará nada.".into())
+        }
         Thing::Theme(t) => ("Un tema", t.name()),
         Thing::Style(s) => ("Un estilo de lectura", s.name().into()),
         Thing::Settings => ("Ajustes", "Enter para cambiar el tema, el estilo o el atajo.".into()),
@@ -115,9 +117,7 @@ pub fn run(t: &Thing) -> Result<String, String> {
             let scan = space::Scan::new(&root, &space::Progress::default())?;
             Ok(scan.folder(&root).map(|f| say::folder(&f)).unwrap_or_default())
         }
-        Thing::Update => {
-            system::open_url(RELEASES).map(|_| format!("Tienes la {}. Abriendo {RELEASES}", env!("CARGO_PKG_VERSION")))
-        }
+        Thing::Update => crate::update::summary(),
         Thing::MissingDoc(_)
         | Thing::BadJson
         | Thing::Unknown(..)

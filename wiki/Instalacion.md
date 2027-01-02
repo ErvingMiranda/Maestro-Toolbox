@@ -82,7 +82,11 @@ cp target/release/mst target/release/maestro target/release/maestro-app ~/.local
 
 ## Actualizar
 
-`mst actualizar` te dice qué versión tienes y abre la página de Releases. Descarga el instalador nuevo y ejecútalo encima. Maestro no se actualiza solo ni comprueba versiones por su cuenta.
+Escribe `actualizar` en la ventana y pulsa **Consultar**, o ejecuta `mst actualizar`. Solo entonces se consulta GitHub. Verás tu versión, la última estable y la fecha de publicación.
+
+Si hay una versión más reciente, elige **Descargar y verificar** o copia la orden completa que muestra la terminal. En Linux elige el mismo formato que ya utilizas. Puedes cancelar en la ventana o interrumpir la orden con Ctrl+C. La cancelación puede tardar mientras GitHub responde.
+
+Maestro comprueba el tamaño, la huella SHA-256 y la procedencia firmada del paquete. Guarda la descarga verificada en una carpeta nueva dentro de `descargas`, en la carpeta de datos de Maestro. No abre ni instala el archivo. Si falla la verificación, descarta la descarga. Consulta la [página de versiones](https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest) si necesitas la vía manual.
 
 Cierra Maestro antes. En Windows, el instalador pregunta si quitar primero la versión anterior: elige **No desinstalar** y conservarás también el icono que tengas anclado en la barra de tareas. Con cualquiera de las dos opciones siguen ahí tus notas, ajustes, favoritas, rutinas y el atajo de teclado.
 

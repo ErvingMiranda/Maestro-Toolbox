@@ -2437,3 +2437,66 @@ test('YouTube espera al almacén y no roba el foco al terminar', async () => {
   await settle();
   assert.ok(!label.hidden && drop.hidden);
 });
+
+test('actualizar consulta al pedirlo y solo descarga el paquete elegido', async () => {
+  const p = page({
+    think: () => ({ kind: 'update', action: 'Consultar' }),
+    check_update: () => ({
+      message: 'Versión disponible',
+      packages: [{ name: 'ejemplo.deb', size: 3000000 }],
+    }),
+  });
+  await p.run("$('q').value='actualizar'; think()");
+  assert.equal(p.of('check_update').length, 0);
+  await p.run('go()');
+  assert.equal(p.of('download_update').length, 0);
+  const buttons = () => all(p.ids.get('answer')).filter(n => n.tag === 'button');
+  const get = buttons().find(b => b.textContent.includes('ejemplo.deb'));
+  get.onclick();
+  get.onclick();
+  assert.equal(p.of('download_update').length, 1);
+  const job = p.of('download_update')[0];
+  assert.equal(job.args.name, 'ejemplo.deb');
+  buttons()
+    .find(b => b.textContent === 'Cancelar')
+    .onclick();
+  assert.equal(p.of('cancel_update')[0].args.id, job.args.id);
+  job.fail('Descarga cancelada.');
+  await settle();
+  assert.match(texts(p.ids.get('answer')), /cancelada/);
+  assert.equal(p.of('act').length, 0);
+});
+
+test('una consulta tardía no reemplaza lo que se escribió después', async () => {
+  const p = page({
+    think: ({ text }) =>
+      text === 'actualizar' ? { kind: 'update', action: 'Consultar' } : { title: 'Otra cosa', body: 'Nueva' },
+  });
+  p.run("$('q').value='actualizar'; go()");
+  await settle();
+  await p.run("$('q').value='otra'; think()");
+  p.of('check_update')[0].ok({ message: 'Tardía', packages: [] });
+  await settle();
+  assert.match(texts(p.ids.get('answer')), /Nueva/);
+  assert.doesNotMatch(texts(p.ids.get('answer')), /Tardía/);
+});
+
+test('salir de la consulta cancela la descarga sin sustituir la nueva respuesta', async () => {
+  const p = page({
+    think: ({ text }) =>
+      text === 'actualizar'
+        ? { kind: 'update', action: 'Consultar' }
+        : { title: 'Nuevo', body: 'Otro texto' },
+    check_update: () => ({ message: 'Hay una versión', packages: [{ name: 'ejemplo.deb', size: 900 }] }),
+    cancel_update: () => true,
+  });
+  await p.run("$('q').value='actualizar'; go()");
+  all(p.ids.get('answer'))
+    .find(n => n.tag === 'button' && n.textContent.includes('ejemplo.deb'))
+    .onclick();
+  await p.run("$('q').value='texto'; think()");
+  assert.equal(p.of('cancel_update').length, 1);
+  p.of('download_update')[0].fail('Descarga cancelada.');
+  await settle();
+  assert.match(texts(p.ids.get('answer')), /Otro texto/);
+});

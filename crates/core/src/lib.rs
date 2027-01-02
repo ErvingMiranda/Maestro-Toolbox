@@ -22,6 +22,7 @@ pub mod space;
 pub mod store;
 pub mod system;
 pub mod tex;
+pub mod update;
 pub mod when;
 pub mod youtube;
 

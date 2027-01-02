@@ -65,7 +65,11 @@ pub const GUIDE: [Entry; 14] = [
         "Seis temas, o el que salga de tu color favorito, y cuatro estilos para leer documentos.",
         &["tema océano", "tema #a58569", "estilo cuaderno", "ajustes"],
     ),
-    entry("Maestro", "El atajo abre la ventana desde cualquier sitio.", &["atajo", "actualizar"]),
+    entry(
+        "Maestro",
+        "El atajo abre la ventana. Actualizar consulta GitHub y te deja descargar sin instalar.",
+        &["atajo", "actualizar"],
+    ),
 ];
 
 #[test]

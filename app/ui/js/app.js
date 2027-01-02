@@ -43,6 +43,7 @@ async function refresh() {
 
 // Dice si la respuesta es la de lo que hay escrito.
 async function think() {
+  stopUpdate?.();
   const mine = ++turn,
     a = await invoke('think', { text: $('q').value });
   if (mine !== turn) return false; // llegó tarde: ya se escribió otra cosa
@@ -51,11 +52,75 @@ async function think() {
   return true;
 }
 const clear = () => {
+  stopUpdate?.();
   $('q').value = '';
   answer = null;
   turn++;
   $('answer').replaceChildren();
 };
+
+let downloadId = Date.now(),
+  stopUpdate = null;
+async function showUpdate(mine, screen) {
+  const here = () => mine === turn && screen === opening;
+  const manual = () =>
+    link('Ver versiones en GitHub', 'https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest');
+  const failure = e => {
+    if (!here()) return;
+    problem(e);
+    $('answer').firstChild.firstChild.append(manual());
+  };
+  card('Actualizar', 'Consultando GitHub…');
+  try {
+    const offer = await invoke('check_update');
+    if (!here()) return;
+    card('Actualizar', offer.message);
+    const c = $('answer').firstChild;
+    for (const p of offer.packages) {
+      const get = button(`Descargar y verificar ${p.name} (${Math.ceil(p.size / 1000000)} MB)`, async () => {
+        if (!here() || !get.isConnected || get.disabled) return;
+        get.disabled = true;
+        const id = ++downloadId;
+        card('Descargando y verificando', p.name);
+        let finished = false;
+        const cancel = button('Cancelar', async () => {
+          cancel.disabled = true;
+          cancel.textContent = 'Cancelando…';
+          try {
+            // La orden puede llegar antes de que el núcleo registre la descarga.
+            while (!finished && !(await invoke('cancel_update', { id }))) {
+              await new Promise(done => setTimeout(done, 100));
+            }
+          } catch (e) {
+            failure(e);
+          }
+        });
+        $('answer').firstChild.append(cancel);
+        const stop = () => {
+          if (!cancel.disabled && !finished) cancel.onclick();
+        };
+        leave = stopUpdate = stop;
+        cancel.focus();
+        try {
+          const saved = await invoke('download_update', { name: p.name, id });
+          if (here()) card('Listo', saved);
+        } catch (e) {
+          if (here() && e === 'Descarga cancelada.') card('Actualizar', e);
+          else failure(e);
+        } finally {
+          finished = true;
+          if (leave === stop) leave = null;
+          if (stopUpdate === stop) stopUpdate = null;
+          if (here()) $('q').focus();
+        }
+      });
+      c.firstChild.append(get);
+    }
+    c.firstChild.append(manual());
+  } catch (e) {
+    failure(e);
+  }
+}
 
 async function go() {
   if (!(await think())) return; // la de antes ejecutaría otra cosa
@@ -64,6 +129,7 @@ async function go() {
   let mine = turn;
   const screen = opening;
   try {
+    if (a.kind === 'update') return await showUpdate(mine, screen);
     if (a.path && !a.view) return await open(a.path);
     if (a.view) {
       clear();

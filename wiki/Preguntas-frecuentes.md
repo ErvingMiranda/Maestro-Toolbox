@@ -64,7 +64,7 @@ No, usa el que tengas instalado: Tectonic, pdfLaTeX o XeLaTeX. Mira qué puede y
 
 ### ¿Se actualiza solo?
 
-No. `mst actualizar` abre la página de Releases cuando tú quieras.
+No. Solo se consulta GitHub cuando pides `actualizar`. Tú eliges si quieres descargar y verificar un paquete. La instalación sigue siendo manual.
 
 ### ¿Hay versión para el teléfono?
 

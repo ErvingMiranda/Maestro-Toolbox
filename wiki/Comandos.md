@@ -147,7 +147,8 @@ Los detalles están en [[Academia|Academia]] y [[Límites|Limites]].
 | Escribes | Qué pasa |
 | --- | --- |
 | `mst app` | Abre la ventana |
-| `mst actualizar` | Muestra tu versión y abre la página de Releases |
+| `mst actualizar` | Consulta la última versión estable y muestra cómo descargarla |
+| `mst actualizar descargar ARCHIVO` | Descarga y verifica el paquete propuesto sin instalarlo |
 | `mst ayuda` | Resumen de comandos. También `--help` y `-h` |
 | `mst --version` | Número de versión |
 | `mst estado-claude` | Uso interno: línea de estado de Claude Code. Mira la página [Límites](Limites#activar-la-cuota-de-claude-code) |

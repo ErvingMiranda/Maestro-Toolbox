@@ -31,6 +31,7 @@ Las que Maestro usa directamente:
 | [serde](https://crates.io/crates/serde) y [serde_json](https://crates.io/crates/serde_json) | JSON | MIT o Apache-2.0 |
 | [chrono](https://crates.io/crates/chrono) | Fechas | MIT o Apache-2.0 |
 | [regex](https://crates.io/crates/regex) | Búsqueda en texto | MIT o Apache-2.0 |
+| [sigstore-verify](https://crates.io/crates/sigstore-verify), sigstore-types y sigstore-trust-root (0.18.0) | Verificación de procedencia y raíz de confianza incluida | Apache-2.0 |
 | [sha2](https://crates.io/crates/sha2) | Resúmenes SHA-256 | MIT o Apache-2.0 |
 | [getrandom](https://crates.io/crates/getrandom) | Contraseñas desechables de las rutinas | MIT o Apache-2.0 |
 | [sysinfo](https://crates.io/crates/sysinfo) | Procesador, memoria y discos | MIT |
@@ -38,7 +39,7 @@ Las que Maestro usa directamente:
 | [trash](https://crates.io/crates/trash) | Papelera | MIT |
 | [windows](https://crates.io/crates/windows) | Aplicaciones, accesos directos y lo que suena en Windows | MIT o Apache-2.0 |
 | [tauri-plugin-single-instance](https://crates.io/crates/tauri-plugin-single-instance) | Una sola ventana | Apache-2.0 o MIT |
-| [base64](https://crates.io/crates/base64) | Imágenes incrustadas | MIT o Apache-2.0 |
+| [base64](https://crates.io/crates/base64) | Imágenes incrustadas y declaraciones firmadas | MIT o Apache-2.0 |
 
 Entre las que llegan a través de ellas, estas no se ofrecen bajo la licencia MIT, o piden algo más. La tabla corresponde a la versión de Windows:
 
