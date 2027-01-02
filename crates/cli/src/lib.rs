@@ -44,7 +44,7 @@ Escribe algo y Maestro lo resuelve según lo que sea. `maestro` y `mst` son lo m
   mst estilo cuaderno      cómo se ven los documentos: maestro, académico, cuaderno o pizarra
   mst atajo m              Ctrl + Alt + M abrirá Maestro (mst atajo no lo quita)
   mst ajustes              cambia todo esto en la ventana
-  mst actualizar           busca la última versión
+  mst actualizar           abre las versiones. Cierra Maestro antes de instalar
 ";
 
 const MAX_INPUT: u64 = 16 << 20;

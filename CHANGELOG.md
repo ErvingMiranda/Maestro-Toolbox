@@ -4,6 +4,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [1.4.1] - 2027-01-02
+
+### Corregido
+
+- En Windows, el instalador conserva el lugar de Maestro en el PATH al actualizar en la misma carpeta. También recuerda el atajo de teclado en modo silencioso. Cierra los tres programas antes de instalar.
+
 ### Cambiado
 
 - Las versiones se publican solas cuando llegan a `main` con un número nuevo, después de pasar las pruebas. No cambia nada de Maestro.
@@ -125,7 +131,8 @@ Primera versión en Rust.
 - **Delegar** y la agenda clásica con token manual, en Academia.
 - LuaLaTeX, `latexmk` y la opción `--engine`.
 
-[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.4.0...HEAD
+[Sin publicar]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/ErvingMiranda/Maestro-Toolbox/compare/v1.2.0...v1.3.0
