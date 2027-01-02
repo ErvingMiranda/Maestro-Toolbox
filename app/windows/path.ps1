@@ -1,10 +1,12 @@
 param([ValidateSet('add', 'remove', 'remember')][string]$Action, [string]$Dir)
 $ErrorActionPreference = 'Stop'
 
+# La posición cuenta solo entradas no vacías: hasta la 1.4.0, desinstalar también quitaba los huecos.
 function Get-MaestroPosition([string]$Value, [string]$Folder) {
-    $parts = $Value -split ';'
-    for ($i = 0; $i -lt $parts.Count; $i++) {
-        if ($parts[$i].TrimEnd('\') -eq $Folder.TrimEnd('\')) { return $i }
+    $before = 0
+    foreach ($item in ($Value -split ';')) {
+        if ($item.TrimEnd('\') -eq $Folder.TrimEnd('\')) { return $before }
+        if ($item) { $before++ }
     }
     return -1
 }
@@ -22,8 +24,17 @@ function Get-MaestroPath([string]$Value, [string]$Folder, [string]$Mode, [int]$P
         }
     }
     if ($Mode -eq 'add') {
-        if ($Position -lt 0 -or $Position -gt $parts.Count) { $Position = $parts.Count }
-        $parts.Insert($Position, $Folder)
+        # Delante de la entrada que le seguía; sin posición o sin esa entrada, al final.
+        $at = 0
+        $before = 0
+        while ($at -lt $parts.Count) {
+            if ($parts[$at]) {
+                if ($before -eq $Position) { break }
+                $before++
+            }
+            $at++
+        }
+        $parts.Insert($at, $Folder)
     }
     return $parts -join ';'
 }

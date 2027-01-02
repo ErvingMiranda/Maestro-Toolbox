@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../app/windows/path.ps1')
 function Assert-MaestroEqual($Actual, $Expected) {
-    if ($Actual -cne $Expected) { throw "Se esperaba «$Expected» y se obtuvo «$Actual»." }
+    if ($Actual -cne $Expected) { throw "Se esperaba «${Expected}» y se obtuvo «${Actual}»." }
 }
 $folder = 'C:\Mis programas\Maestro'
 $old = "%USERPROFILE%\bin;$folder;D:\otra"
@@ -19,6 +19,17 @@ Assert-MaestroEqual (Get-MaestroPath $removed $folder add 1) $old
 Assert-MaestroEqual (Get-MaestroPath 'C:\otra' $folder add 9) "C:\otra;$folder"
 Assert-MaestroEqual (Get-MaestroPath "$folder;C:\otra;$folder" $folder remove) 'C:\otra'
 Assert-MaestroEqual (Get-MaestroPath "$folder;C:\otra" $folder add 1) "$folder;C:\otra"
+
+# Actualizar desinstalando antes: recordar, quitar y volver a añadir con un hueco delante.
+$gap = "C:\Antes;;$folder;C:\Segunda;%USERPROFILE%\Herramientas"
+$position = Get-MaestroPosition $gap $folder
+# Así quita la 1.4.0: además de su carpeta, se lleva los huecos.
+$compacted = @($gap -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $folder }) -join ';'
+Assert-MaestroEqual (Get-MaestroPath $compacted $folder add $position) "C:\Antes;$folder;C:\Segunda;%USERPROFILE%\Herramientas"
+# Desde la 1.4.1 los huecos se quedan y el PATH vuelve tal cual.
+Assert-MaestroEqual (Get-MaestroPath (Get-MaestroPath $gap $folder remove) $folder add $position) $gap
+# Sin desinstalar no se toca.
+Assert-MaestroEqual (Get-MaestroPath $gap $folder add $position) $gap
 $hooks = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../app/windows/hooks.nsh') -Raw
 if ($hooks -notmatch '(?s)!macro NSIS_HOOK_PREINSTALL\b(?:(?!!macroend).)*\$\{Silent\}\s+Call MaestroAnotaAtajo') {
     throw 'En modo silencioso hay que leer el atajo antes de copiar los archivos.'
