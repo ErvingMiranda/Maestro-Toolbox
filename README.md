@@ -6,7 +6,7 @@
 </picture>
 
 <p>
-  <a href="https://github.com/ErvingMiranda/Maestro-Toolbox/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ErvingMiranda/Maestro-Toolbox/ci.yml?branch=main&style=flat-square&label=pruebas&labelColor=21392d" alt="Estado de las pruebas en main"></a>
+  <a href="https://github.com/ErvingMiranda/Maestro-Toolbox/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/ErvingMiranda/Maestro-Toolbox/release.yml?branch=main&style=flat-square&label=pruebas&labelColor=21392d" alt="Estado de las pruebas en main"></a>
   <a href="https://github.com/ErvingMiranda/Maestro-Toolbox/releases/latest"><img src="https://img.shields.io/github/v/release/ErvingMiranda/Maestro-Toolbox?style=flat-square&label=versi%C3%B3n&labelColor=21392d&color=5d8570" alt="Última versión publicada"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-MIT-5d8570?style=flat-square&labelColor=21392d" alt="Licencia MIT"></a>
 </p>

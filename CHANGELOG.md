@@ -2,6 +2,12 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Cambiado
+
+- Las versiones se publican solas cuando llegan a `main` con un número nuevo, después de pasar las pruebas. No cambia nada de Maestro.
+
 ## [1.4.0] - 2027-01-01
 
 ### Añadido
