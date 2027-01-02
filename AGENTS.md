@@ -46,6 +46,8 @@ Usa `MAESTRO_HOME` con una carpeta temporal para no tocar datos reales. Con `MAE
 9. **La lógica nueva lleva una prueba** que falle sin ella, al final del mismo archivo. La de la ventana va en `app/pruebas`.
 10. **Datos inventados** en pruebas, ejemplos y capturas.
 
+Antes de escribir, cambiar o revisar una prueba, lee [TESTS.md](TESTS.md): cómo elegirla y cuándo ampliar.
+
 ## Textos
 
 La interfaz, los commits y la documentación van en español, de tú y sin jerga. Un error dice qué pasó y qué hacer ahora.
